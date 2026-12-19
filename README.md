@@ -11,8 +11,8 @@
 项目通过 wayfinder 地图推进产品与技术决策，所有决策记录在 GitHub Issues：
 
 - **Wayfinder Map**: https://github.com/titantang/paper_reading_assistant/issues/1
-- 已迁移 14 张 tickets：01–11 已解决，12–14 待解决
-- 当前 frontier：**#13 — 12 — Architecture, stack & provider boundaries**
+- 已迁移 15 张 tickets：01–12 已解决，13–15 待解决
+- 当前 frontier：**#14 — 13 — MVP acceptance criteria & non-functional requirements**、**#16 — 15 — Settings & onboarding UX decision**
 - 目的地产物：一份可直接交给实现者/agent 开工的产品 + 技术规格；实现本身不在地图范围内
 
 ## MVP 目标功能
@@ -26,7 +26,7 @@
 
 ## 拟定技术方向
 
-以下方向来自已解决的研究与决策 tickets；最终架构由 ticket 12 锁定：
+以下方向来自已解决的研究与决策 tickets，最终架构由 ticket 12 锁定（见 [`docs/adr/0001-tauri-rust-trust-boundary.md`](./docs/adr/0001-tauri-rust-trust-boundary.md)）：
 
 | 方面 | 方向 |
 | --- | --- |
@@ -35,7 +35,7 @@
 | 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` |
 | AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain |
 | Obsidian | Rust 后端直接读写 vault 文件；`NSFileCoordinator` 协调原子写、hash / `NSFileVersion` 冲突检测 |
-| 许可证姿态 | 倾向 MIT / Apache-2.0 等宽松许可证，避免 AGPL 依赖（待最终确认） |
+| 许可证姿态 | 双许可 `MIT OR Apache-2.0`；依赖白名单仅限 MIT/Apache-2.0/BSD/ISC/0BSD/Zlib/public-domain，排除 GPL/AGPL 等 |
 
 ## 阅读器 UI 原型
 
@@ -51,6 +51,7 @@ python3 -m http.server 4173 --directory prototype/reader-ux
 ## 项目文档
 
 - [`GLOSSARY.md`](./GLOSSARY.md)：项目领域术语（Paper、Text Block、Highlight、AI Excerpt、Paper Note 等）
+- [`docs/adr/`](./docs/adr)：架构决策记录（[ADR-0001](./docs/adr/0001-tauri-rust-trust-boundary.md)：Tauri 2 thin webview + Rust 信任边界）
 - [`docs/agents/`](./docs/agents)：agent 工作流配置（GitHub issue tracker、triage labels、single-context domain docs）
 - [`.scratch/paper-reading-assistant/research/`](./.scratch/paper-reading-assistant/research)：01–05 号 tickets 的调研报告（PDF 引擎、Obsidian 集成、AI Provider、Tauri 栈、同类产品工作流）
 - [GitHub Issues](https://github.com/titantang/paper_reading_assistant/issues)：wayfinder map 与全部决策 tickets
