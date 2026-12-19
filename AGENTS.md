@@ -1,3 +1,7 @@
+## Communication
+
+默认使用中文沟通。
+
 ## Agent skills
 
 ### Issue tracker
