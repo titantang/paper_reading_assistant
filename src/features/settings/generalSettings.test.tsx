@@ -129,6 +129,63 @@ describe("General settings", () => {
     expect(await screen.findByText("已保存")).toBeInTheDocument();
   });
 
+  it("saves optional translation prices used for whole-paper cost estimates and rejects invalid values inline", async () => {
+    const settingsUpdateGeneral = vi.fn(
+      async (input: Record<string, unknown>) => ({
+        ...makeGeneralSettings(),
+        ...input,
+      }),
+    );
+    const backend = makeBackend({ settingsUpdateGeneral });
+    const user = await openGeneralSection(backend);
+
+    const inputPrice = await screen.findByLabelText(
+      "翻译输入价格（USD / 百万 token，可选）",
+    );
+    const outputPrice = screen.getByLabelText(
+      "翻译输出价格（USD / 百万 token，可选）",
+    );
+    expect(inputPrice).toHaveValue("");
+    expect(outputPrice).toHaveValue("");
+
+    fireEvent.change(inputPrice, { target: { value: "2" } });
+    await waitFor(
+      () =>
+        expect(settingsUpdateGeneral).toHaveBeenCalledWith({
+          translationInputPricePerMillion: 2,
+        }),
+      { timeout: 1500 },
+    );
+
+    fireEvent.change(outputPrice, { target: { value: "8.5" } });
+    await waitFor(
+      () =>
+        expect(settingsUpdateGeneral).toHaveBeenCalledWith({
+          translationOutputPricePerMillion: 8.5,
+        }),
+      { timeout: 1500 },
+    );
+
+    const callsBeforeInvalid = settingsUpdateGeneral.mock.calls.length;
+    fireEvent.change(inputPrice, { target: { value: "-1" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /0 到 100000/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    expect(settingsUpdateGeneral).toHaveBeenCalledTimes(callsBeforeInvalid);
+
+    // Clearing a price sends null so the estimate is omitted again.
+    fireEvent.change(inputPrice, { target: { value: "" } });
+    await waitFor(
+      () =>
+        expect(settingsUpdateGeneral).toHaveBeenCalledWith({
+          translationInputPricePerMillion: null,
+        }),
+      { timeout: 1500 },
+    );
+    expect(user).toBeDefined();
+  });
+
   it("shows a lightweight failure status when a general setting cannot be saved", async () => {
     const settingsUpdateGeneral = vi
       .fn()

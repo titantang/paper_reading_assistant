@@ -16,6 +16,30 @@ export function validateCustomInstructions(value: string): string | null {
   return null;
 }
 
+export const MAX_PRICE_PER_MILLION = 100000;
+
+export function parsePriceInput(value: string): {
+  value: number | null;
+  error: string | null;
+} {
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return { value: null, error: null };
+  }
+  const parsed = Number(trimmed);
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < 0 ||
+    parsed > MAX_PRICE_PER_MILLION
+  ) {
+    return {
+      value: null,
+      error: `价格必须是 0 到 ${MAX_PRICE_PER_MILLION} 之间的有限数值（USD / 百万 token）`,
+    };
+  }
+  return { value: parsed, error: null };
+}
+
 function languageOptions(current: string) {
   if (SUPPORTED_LANGUAGES.some((option) => option.code === current)) {
     return SUPPORTED_LANGUAGES;
@@ -38,6 +62,32 @@ export function GeneralSection({ backend }: { backend: Backend }) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef(false);
   const lastServerTextRef = useRef(general?.customInstructions ?? "");
+  const [inputPriceText, setInputPriceText] = useState(
+    general?.translationInputPricePerMillion == null
+      ? ""
+      : String(general.translationInputPricePerMillion),
+  );
+  const [outputPriceText, setOutputPriceText] = useState(
+    general?.translationOutputPricePerMillion == null
+      ? ""
+      : String(general.translationOutputPricePerMillion),
+  );
+  const [inputPriceError, setInputPriceError] = useState<string | null>(null);
+  const [outputPriceError, setOutputPriceError] = useState<string | null>(null);
+  const inputPriceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const outputPriceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const inputPricePendingRef = useRef(false);
+  const outputPricePendingRef = useRef(false);
+  const lastServerInputPriceRef = useRef(
+    general?.translationInputPricePerMillion ?? null,
+  );
+  const lastServerOutputPriceRef = useRef(
+    general?.translationOutputPricePerMillion ?? null,
+  );
 
   useEffect(() => {
     void loadGeneral(backend);
@@ -53,15 +103,91 @@ export function GeneralSection({ backend }: { backend: Backend }) {
     }
   }, [general?.customInstructions]);
 
+  useEffect(() => {
+    const serverPrice = general?.translationInputPricePerMillion ?? null;
+    if (serverPrice === lastServerInputPriceRef.current) return;
+    lastServerInputPriceRef.current = serverPrice;
+    if (!inputPricePendingRef.current && inputPriceTimerRef.current === null) {
+      setInputPriceText(serverPrice === null ? "" : String(serverPrice));
+      if (serverPrice === null) setInputPriceError(null);
+    }
+  }, [general?.translationInputPricePerMillion]);
+
+  useEffect(() => {
+    const serverPrice = general?.translationOutputPricePerMillion ?? null;
+    if (serverPrice === lastServerOutputPriceRef.current) return;
+    lastServerOutputPriceRef.current = serverPrice;
+    if (!outputPricePendingRef.current && outputPriceTimerRef.current === null) {
+      setOutputPriceText(serverPrice === null ? "" : String(serverPrice));
+      if (serverPrice === null) setOutputPriceError(null);
+    }
+  }, [general?.translationOutputPricePerMillion]);
+
   useEffect(
     () => () => {
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      if (inputPriceTimerRef.current !== null) {
+        clearTimeout(inputPriceTimerRef.current);
+        inputPriceTimerRef.current = null;
+      }
+      if (outputPriceTimerRef.current !== null) {
+        clearTimeout(outputPriceTimerRef.current);
+        outputPriceTimerRef.current = null;
+      }
     },
     [],
   );
+
+  const handlePriceChange = (
+    field: "input" | "output",
+    raw: string,
+  ) => {
+    const parsed = parsePriceInput(raw);
+    if (field === "input") {
+      setInputPriceText(raw);
+      if (inputPriceTimerRef.current !== null) {
+        clearTimeout(inputPriceTimerRef.current);
+        inputPriceTimerRef.current = null;
+      }
+      if (parsed.error) {
+        setInputPriceError(parsed.error);
+        return;
+      }
+      setInputPriceError(null);
+      inputPriceTimerRef.current = setTimeout(() => {
+        inputPriceTimerRef.current = null;
+        inputPricePendingRef.current = true;
+        void updateGeneral(backend, {
+          translationInputPricePerMillion: parsed.value,
+        }).finally(() => {
+          inputPricePendingRef.current = false;
+        });
+      }, GENERAL_TEXT_DEBOUNCE_MS);
+    } else {
+      setOutputPriceText(raw);
+      if (outputPriceTimerRef.current !== null) {
+        clearTimeout(outputPriceTimerRef.current);
+        outputPriceTimerRef.current = null;
+      }
+      if (parsed.error) {
+        setOutputPriceError(parsed.error);
+        return;
+      }
+      setOutputPriceError(null);
+      outputPriceTimerRef.current = setTimeout(() => {
+        outputPriceTimerRef.current = null;
+        outputPricePendingRef.current = true;
+        void updateGeneral(backend, {
+          translationOutputPricePerMillion: parsed.value,
+        }).finally(() => {
+          outputPricePendingRef.current = false;
+        });
+      }, GENERAL_TEXT_DEBOUNCE_MS);
+    }
+  };
 
   const commitCustom = (value: string) => {
     pendingRef.current = true;
@@ -193,6 +319,51 @@ export function GeneralSection({ backend }: { backend: Backend }) {
               <p className="field-hint">
                 默认关闭。开启后仅在打开 Paper
                 时显式触发当前可见页翻译；切换原文/双语/译文仍只改变呈现。
+              </p>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="general-input-price">
+                翻译输入价格（USD / 百万 token，可选）
+              </label>
+              <input
+                id="general-input-price"
+                type="text"
+                inputMode="decimal"
+                value={inputPriceText}
+                onChange={(event) =>
+                  handlePriceChange("input", event.target.value)
+                }
+                aria-invalid={inputPriceError ? true : undefined}
+              />
+              {inputPriceError ? (
+                <p className="inline-error" role="alert">
+                  {inputPriceError}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="general-output-price">
+                翻译输出价格（USD / 百万 token，可选）
+              </label>
+              <input
+                id="general-output-price"
+                type="text"
+                inputMode="decimal"
+                value={outputPriceText}
+                onChange={(event) =>
+                  handlePriceChange("output", event.target.value)
+                }
+                aria-invalid={outputPriceError ? true : undefined}
+              />
+              {outputPriceError ? (
+                <p className="inline-error" role="alert">
+                  {outputPriceError}
+                </p>
+              ) : null}
+              <p className="field-hint">
+                可选：同时填写输入与输出价格后，`翻译整篇` 确认对话框会显示费用估算；留空不显示。
               </p>
             </div>
 

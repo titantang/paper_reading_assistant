@@ -5,7 +5,8 @@ use crate::error::AppError;
 use crate::ids::new_uuid_v7;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 /// Typed progress DTO streamed through a per-request `Channel`.
@@ -34,12 +35,16 @@ pub struct JobRegistration {
     pub job_id: String,
     pub token: CancellationToken,
     pub provider_id: Option<String>,
+    /// Set when the user explicitly pauses this job (distinguishes pause from
+    /// cancel while both interrupt in-flight work through `token`).
+    pub paused: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone)]
 struct ActiveJob {
     token: CancellationToken,
     provider_id: Option<String>,
+    paused: Arc<AtomicBool>,
 }
 
 /// In-memory registry mapping generated `job_id`s to cancellation tokens.
@@ -67,6 +72,7 @@ impl JobRegistry {
     fn register_internal(&self, provider_id: Option<String>) -> JobRegistration {
         let job_id = new_uuid_v7();
         let token = CancellationToken::new();
+        let paused = Arc::new(AtomicBool::new(false));
         self.jobs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -75,12 +81,14 @@ impl JobRegistry {
                 ActiveJob {
                     token: token.clone(),
                     provider_id: provider_id.clone(),
+                    paused: Arc::clone(&paused),
                 },
             );
         JobRegistration {
             job_id,
             token,
             provider_id,
+            paused,
         }
     }
 
@@ -92,6 +100,24 @@ impl JobRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match guard.get(job_id) {
             Some(job) => {
+                job.token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Pause a registered job: mark it paused and interrupt in-flight work so
+    /// completed entries are preserved and resumable. Returns false when the
+    /// id is unknown.
+    pub fn pause(&self, job_id: &str) -> bool {
+        let guard = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.get(job_id) {
+            Some(job) => {
+                job.paused.store(true, Ordering::SeqCst);
                 job.token.cancel();
                 true
             }

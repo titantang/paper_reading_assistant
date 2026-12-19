@@ -15,10 +15,11 @@
 - **ticket 05（#21）Provider、Keychain 与隐私**：Provider 注册表与 OpenAI 兼容 / Anthropic / 本地 Ollama 适配器、模型发现与连接测试、任务默认 Provider 与模型设置；API key 仅存 macOS Keychain；云端 Provider 披露确认/撤销与 DeepSeek 风险提示；设置页的「供应商与模型」「隐私与关于」分区。
 - **ticket 06（#22）通用设置与语言**：全局目标语言、AI 解释语言与自定义解释指令；单篇论文目标语言覆盖；按内容/语言/Provider/模型/提示版本隔离的译文缓存（更改语言不影响已有缓存）。
 - **ticket 07（#23）按页沉浸式翻译流水线**：阅读器内 `翻译本页` 按需翻译当前可见页，滚动时低优先级预取下一页；`原文 / 双语 / 译文` 仍只改变呈现，打开论文与切换视图不触发翻译；通用设置提供默认关闭的「打开论文时自动翻译当前页」可选开关。Rust 侧确定性块策略（翻译标题/摘要/章节标题/正文/caption/脚注；公式、图表内部、代码、参考文献、页眉页脚、纯数字/引用块与目标语言块硬跳过且绝不进入 Provider 请求；扫描页明示跳过）、行内数学/引用占位符保护与令牌计数校验、8–20 短块或约 2–4k token 批处理、按稳定 `blockId` 的严格 JSON 校验（OpenAI/Anthropic strict JSON Schema，DeepSeek `json_object` + JSON 示例）与仅对受影响块的有限校验重试、云端 2 / 本地 1 并发上限、仅瞬态失败自动退避重试（遵守 `Retry-After`）、取消、披露门禁与不静默回退；成功译文按完整内容哈希键（`file_sha256`、`block_id`、源文本哈希、源/目标语言、provider/model、prompt/glossary 版本）写入 `translation_entries`，保留多 Provider/模型变体。阅读器页内覆盖层在源 Text Block 范围内逐块显示 `queued / loading / translated / error(+重试) / skipped(原因)`，长译文可展开/在块内滚动，并提供阅读顺序侧栏回退；翻译触发/进度区常驻显示 Provider、模型与本地/云端徽章，首次云端请求前经过披露确认模态。开发/测试构建提供确定性 mock Provider 验证首批译文上屏。
+- **ticket 08（#24）整篇翻译、选区翻译与自动翻译控制**：`翻译整篇` 在发出任何请求前弹出显式确认对话框，展示页数、Text Block 总数/可翻译/已缓存/待翻译/跳过计数（可选地在通用设置中配置 USD / 百万 token 输入与输出价格后展示费用估算），确认后才开始。整篇翻译在单一可暂停/取消任务下按页执行；暂停或取消会中断在途请求但保留已完成的 Translation Entry，再次开始（暂停后点 `继续翻译` 或重新确认 `翻译整篇`）复用缓存续跑且不重复请求已成功块。阅读器选区工具条接入 `翻译选区`，按需调用翻译路由并临时展示结果，不触发页面翻译请求、不写回 Text Block 译文、不读写 Translation Entries；选区翻译同样经过云端披露门禁并支持显式 `重试`。云端失败后仅提供显式 `重试` 或（已保存并启用本地 Ollama 且已知模型时）显式 `切换到本地 Ollama`；切换仅更新翻译默认，不改解释默认，任何失败都不自动切换 Provider 或自动重放。通用设置继续提供默认关闭的「打开论文时自动翻译当前页」，只影响打开 Paper 时的当前页行为。
 
 **尚未实现**：
 
-- 整篇翻译确认/暂停/取消与费用估算、高亮与标注、AI 解释界面、Obsidian 写入、备份/恢复尚未实现；设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
+- 高亮与标注（含 Selection 工具条的高亮/笔记动作）、AI 解释界面、Obsidian 写入、备份/恢复尚未实现；设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
 
 规划与决策记录在 GitHub Issues：
 
@@ -51,7 +52,7 @@ cargo test --release --test fault_injection_gating
 
 Text Block 提取实现位于 `src/features/reader/text/`：PDF.js 适配器把 positioned text items 归一化为页面坐标，几何流水线按行、栏与阅读顺序合并段落并分类；`pdfjsAdapter.ts` 提供可选标签树提示，`policy.ts` 统一可翻译/硬跳过策略，`extraction.ts` 负责缓存复用与通过 Rust `reader_text_model_load` / `reader_text_model_save` / `reader_thumbnail_save` 命令持久化。冻结语料与人工标注期望位于 `src/features/reader/text/fixtures/acceptance-corpus*.json`，由 `corpus.test.ts` 自动评分。
 
-按页翻译实现位于 Rust `src-tauri/src/translation/`（`policy.rs` 块策略/语言检测/占位符、`batch.rs` 批处理规划、`pipeline.rs` 预检/并发/校验重试/缓存/事件流水线）与前端 `src/features/reader/translation/`（`state.ts` 逐块状态、`TranslationOverlay.tsx` 源块覆盖层）；`ReaderPage` 负责触发、滚动预取队列、披露门禁、Provider 徽章与阅读顺序侧栏。IPC 命令为 `translation_route`、`translation_cached_page`（只读缓存、不发起网络请求）、`translation_translate_page`（`Channel<TranslationEvent>` 渐进事件）与 `translation_cancel`；翻译缓存查找/写入复用 `translation_entries` 与 `translation::lookup_translation` / `store_translation`。
+按页与整篇翻译实现位于 Rust `src-tauri/src/translation/`（`policy.rs` 块策略/语言检测/占位符、`batch.rs` 批处理规划、`pipeline.rs` 预检/并发/校验重试/缓存/逐页与整篇流水线/本地 Ollama 显式切换、`selection.rs` 选区临时翻译）与前端 `src/features/reader/translation/`（`state.ts` 逐块状态、`TranslationOverlay.tsx` 源块覆盖层）；`ReaderPage` 负责触发、整篇确认/暂停/取消/续跑、滚动预取队列、选区工具条与临时结果、披露门禁、Provider 徽章、云端失败动作与阅读顺序侧栏。IPC 命令为 `translation_route`、`translation_cached_page`（只读缓存、不发起网络请求）、`translation_translate_page`（`Channel<TranslationEvent>` 渐进事件）、`translation_cancel`、`translation_pause`、`translation_whole_paper_plan`（只读页/块计数与可选费用估算）、`translation_translate_whole_paper`（`Channel<WholePaperEvent>`）、`translation_translate_selection`（不读写缓存）与 `translation_switch_to_local_ollama`（显式切换翻译默认）；翻译缓存查找/写入复用 `translation_entries` 与 `translation::lookup_translation` / `store_translation`。通用设置新增可选的 `translationInputPricePerMillion` / `translationOutputPricePerMillion`，仅用于整篇翻译确认中的费用估算。
 
 ## MVP 目标功能
 
@@ -73,7 +74,7 @@ Text Block 提取实现位于 `src/features/reader/text/`：PDF.js 适配器把 
 | 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite 8 + Zustand 5（macOS 优先，保持跨平台可能） | 已实现 |
 | PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） | 阅读器与 Text Block 提取/缓存已实现 |
 | 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` | 已实现 |
-| AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain | Provider、译文缓存与按页沉浸式翻译流水线/阅读器交互已实现；AI 解释与整篇翻译待实现 |
+| AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain | Provider、译文缓存、按页与整篇沉浸式翻译（确认/暂停/取消/缓存续跑/费用估算）、选区临时翻译与显式本地 Ollama 切换已实现；AI 解释待实现 |
 | Obsidian | Rust 后端直接读写 vault 文件；`NSFileCoordinator` 协调原子写、hash / `NSFileVersion` 冲突检测 | 未实现（仅模块占位） |
 | 许可证姿态 | 双许可 `MIT OR Apache-2.0`；依赖白名单仅限 MIT/Apache-2.0/BSD/ISC/0BSD/Zlib/public-domain，排除 GPL/AGPL 等 | 已通过 `pnpm check:licenses` |
 

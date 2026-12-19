@@ -8,6 +8,7 @@
 pub mod batch;
 pub mod pipeline;
 pub mod policy;
+pub mod selection;
 
 use crate::clock::now_utc_millis;
 use crate::error::AppError;

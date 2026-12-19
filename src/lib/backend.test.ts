@@ -356,6 +356,101 @@ describe("tauriBackend", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("translation_cancel", {
       jobId: "0193b1a0-0000-7000-8000-000000000099",
     });
+    await tauriBackend.translationPause("0193b1a0-0000-7000-8000-000000000099");
+    expect(invokeMock).toHaveBeenLastCalledWith("translation_pause", {
+      jobId: "0193b1a0-0000-7000-8000-000000000099",
+    });
+
+    const plan = {
+      paperId: "paper-1",
+      targetLanguage: "zh-CN",
+      followsGlobal: true,
+      routeConfigured: true,
+      local: true,
+      cloud: false,
+      deepseekRisk: false,
+      totalPages: 3,
+      scannedPages: [],
+      totalBlocks: 8,
+      translatableBlocks: 7,
+      cachedBlocks: 1,
+      pendingBlocks: 6,
+      skippedBlocks: 1,
+      pendingPages: 2,
+      estimatedInputTokens: 1000,
+      estimatedOutputTokens: 1200,
+      costEstimate: null,
+    };
+    invokeMock.mockResolvedValue(plan);
+    await tauriBackend.translationWholePaperPlan("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("translation_whole_paper_plan", {
+      paperId: "paper-1",
+    });
+
+    const wholeEvent = vi.fn();
+    const wholeSummary = {
+      jobId: "0193b1a0-0000-7000-8000-000000000098",
+      providerId: "mock",
+      providerLabel: "Deterministic Mock",
+      model: "mock-fast",
+      targetLanguage: "zh-CN",
+      totalPages: 3,
+      translatedCount: 6,
+      cachedCount: 1,
+      skippedCount: 1,
+      failedCount: 0,
+      scannedPages: [],
+      paused: false,
+      cancelled: false,
+    };
+    invokeMock.mockResolvedValue(wholeSummary);
+    const wholeResult = await tauriBackend.translateWholePaper("paper-1", wholeEvent);
+    expect(wholeResult).toEqual(wholeSummary);
+    const [wholeCommand, wholeArgs] = invokeMock.mock.calls.at(-1)!;
+    expect(wholeCommand).toBe("translation_translate_whole_paper");
+    expect(wholeArgs.paperId).toBe("paper-1");
+    const wholeChannel = wholeArgs.onEvent as {
+      onmessage: ((event: unknown) => void) | null;
+    };
+    expect(wholeChannel).toBeInstanceOf(MockChannel);
+    expect(wholeChannel.onmessage).toBe(wholeEvent);
+
+    const selectionRequest = { paperId: "paper-1", text: "Selected text" };
+    const selectionResult = {
+      translatedText: "选区译文",
+      targetLanguage: "zh-CN",
+      providerId: "mock",
+      providerLabel: "Deterministic Mock",
+      model: "mock-fast",
+      local: true,
+      cloud: false,
+      promptVersion: "translation-v1",
+    };
+    invokeMock.mockResolvedValue(selectionResult);
+    const selection = await tauriBackend.translateSelection(selectionRequest);
+    expect(selection).toEqual(selectionResult);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "translation_translate_selection",
+      { request: selectionRequest },
+    );
+
+    invokeMock.mockResolvedValue({
+      configured: true,
+      providerId: "ollama",
+      providerLabel: "Ollama（本地）",
+      model: "translategemma:12b",
+      local: true,
+      cloud: false,
+      deepseekRisk: false,
+      targetLanguage: "zh-CN",
+      followsGlobal: true,
+      promptVersion: "translation-v1",
+    });
+    await tauriBackend.translationSwitchToLocalOllama("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "translation_switch_to_local_ollama",
+      { paperId: "paper-1" },
+    );
   });
 
   it("updates metadata through the allowlisted command", async () => {

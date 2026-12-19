@@ -34,6 +34,11 @@ fn main() {
             "translation_cached_page",
             "translation_translate_page",
             "translation_cancel",
+            "translation_pause",
+            "translation_whole_paper_plan",
+            "translation_translate_whole_paper",
+            "translation_translate_selection",
+            "translation_switch_to_local_ollama",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

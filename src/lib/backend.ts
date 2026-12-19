@@ -15,10 +15,15 @@ import type {
 import type { DocumentTextModel } from "../features/reader/text/types";
 import type {
   CachedPageTranslations,
+  SelectionTranslationResult,
   TranslatePageRequest,
+  TranslateSelectionRequest,
   TranslationEvent,
   TranslationRouteInfo,
   TranslationRunSummary,
+  WholePaperEvent,
+  WholePaperPlan,
+  WholePaperSummary,
 } from "../features/reader/translation/types";
 import type {
   DeleteProviderResult,
@@ -82,6 +87,18 @@ export interface Backend {
     onEvent: (event: TranslationEvent) => void,
   ): Promise<TranslationRunSummary>;
   translationCancel(jobId: string): Promise<boolean>;
+  translationPause(jobId: string): Promise<boolean>;
+  translationWholePaperPlan(paperId: string): Promise<WholePaperPlan>;
+  translateWholePaper(
+    paperId: string,
+    onEvent: (event: WholePaperEvent) => void,
+  ): Promise<WholePaperSummary>;
+  translateSelection(
+    request: TranslateSelectionRequest,
+  ): Promise<SelectionTranslationResult>;
+  translationSwitchToLocalOllama(
+    paperId: string,
+  ): Promise<TranslationRouteInfo>;
 }
 
 export const tauriBackend: Backend = {
@@ -158,4 +175,24 @@ export const tauriBackend: Backend = {
   },
   translationCancel: (jobId) =>
     invoke<boolean>("translation_cancel", { jobId }),
+  translationPause: (jobId) =>
+    invoke<boolean>("translation_pause", { jobId }),
+  translationWholePaperPlan: (paperId) =>
+    invoke<WholePaperPlan>("translation_whole_paper_plan", { paperId }),
+  translateWholePaper: (paperId, onEvent) => {
+    const channel = new Channel<WholePaperEvent>();
+    channel.onmessage = onEvent;
+    return invoke<WholePaperSummary>("translation_translate_whole_paper", {
+      paperId,
+      onEvent: channel,
+    });
+  },
+  translateSelection: (request) =>
+    invoke<SelectionTranslationResult>("translation_translate_selection", {
+      request,
+    }),
+  translationSwitchToLocalOllama: (paperId) =>
+    invoke<TranslationRouteInfo>("translation_switch_to_local_ollama", {
+      paperId,
+    }),
 };

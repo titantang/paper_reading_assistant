@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-translation-translate-whole-paper"
+description = "Enables the translation_translate_whole_paper command without any pre-configured scope."
+commands.allow = ["translation_translate_whole_paper"]
+
+[[permission]]
+identifier = "deny-translation-translate-whole-paper"
+description = "Denies the translation_translate_whole_paper command without any pre-configured scope."
+commands.deny = ["translation_translate_whole_paper"]

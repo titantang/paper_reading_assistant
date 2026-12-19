@@ -14,9 +14,11 @@ use crate::providers::translation::{
     PartialTranslationResult, TRANSLATION_PROMPT_VERSION,
 };
 use crate::providers::types::{
-    ProviderRuntime, TranslationBlock, TranslationRequest,
+    ProviderRuntime, SetTaskDefaultInput, TaskDefault, TaskSlot, TranslationBlock,
+    TranslationRequest,
 };
-use crate::translation::batch::plan_batches;
+use crate::settings::general;
+use crate::translation::batch::{estimate_tokens, plan_batches};
 use crate::translation::policy::{
     detect_language, is_target_language_block, policy_for_kind, protect_inline_markers,
     restore_placeholders, target_language_skip_reason, ProtectedText,
@@ -30,6 +32,7 @@ use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -110,6 +113,14 @@ pub struct TranslatePageRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LocalOllamaTarget {
+    pub provider_id: String,
+    pub provider_label: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TranslationRouteInfo {
     pub configured: bool,
     pub provider: Option<ProviderSummary>,
@@ -124,6 +135,49 @@ pub struct TranslationRouteInfo {
     pub prompt_version: String,
     pub message: Option<String>,
     pub action: Option<String>,
+    /// Explicit fallback target offered only when the user has saved and
+    /// enabled local Ollama with a known model. Never used automatically.
+    pub local_ollama: Option<LocalOllamaTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostEstimate {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub input_price_per_million: f64,
+    pub output_price_per_million: f64,
+    pub estimated_cost: f64,
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WholePaperPlan {
+    pub paper_id: String,
+    pub target_language: String,
+    pub follows_global: bool,
+    pub route_configured: bool,
+    pub provider_id: Option<String>,
+    pub provider_label: Option<String>,
+    pub model: Option<String>,
+    pub local: bool,
+    pub cloud: bool,
+    pub deepseek_risk: bool,
+    pub total_pages: u32,
+    pub scanned_pages: Vec<i64>,
+    pub total_blocks: u32,
+    pub translatable_blocks: u32,
+    pub cached_blocks: u32,
+    pub pending_blocks: u32,
+    pub skipped_blocks: u32,
+    pub pending_pages: u32,
+    pub estimated_input_tokens: u64,
+    pub estimated_output_tokens: u64,
+    pub cost_estimate: Option<CostEstimate>,
+    pub message: Option<String>,
+    pub action: Option<String>,
+    pub local_ollama: Option<LocalOllamaTarget>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -188,6 +242,101 @@ pub struct TranslationRunSummary {
     pub cached_count: u32,
     pub skipped_count: u32,
     pub failed_count: u32,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedWholePaper {
+    pub paper_id: String,
+    pub target_language: String,
+    pub follows_global: bool,
+    pub provider_id: String,
+    pub provider_label: String,
+    pub model: String,
+    pub local: bool,
+    pub cloud: bool,
+    pub prompt_version: String,
+    pub runtime: Option<ProviderRuntime>,
+    pub pages: Vec<PreparedTranslation>,
+    pub total_pages: u32,
+    pub total_blocks: u32,
+    pub pending_blocks: u32,
+    pub scanned_pages: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum WholePaperEvent {
+    Started {
+        job_id: String,
+        provider_id: String,
+        provider_label: String,
+        model: String,
+        local: bool,
+        cloud: bool,
+        target_language: String,
+        prompt_version: String,
+        total_pages: u32,
+        total_blocks: u32,
+        pending_blocks: u32,
+    },
+    PageStarted {
+        job_id: String,
+        page_index: i64,
+    },
+    Block {
+        block_id: String,
+        page_index: i64,
+        status: TranslationBlockStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        translated_text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        skip_reason: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<AppError>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cached: Option<bool>,
+    },
+    PageCompleted {
+        page_index: i64,
+        total_blocks: u32,
+        translated_count: u32,
+        cached_count: u32,
+        skipped_count: u32,
+        failed_count: u32,
+        scanned_page: bool,
+        cancelled: bool,
+    },
+    Completed {
+        job_id: String,
+        total_pages: u32,
+        translated_count: u32,
+        cached_count: u32,
+        skipped_count: u32,
+        failed_count: u32,
+        scanned_pages: Vec<i64>,
+        paused: bool,
+        cancelled: bool,
+    },
+}
+
+pub type WholePaperEventSink = Arc<dyn Fn(WholePaperEvent) + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WholePaperSummary {
+    pub job_id: String,
+    pub provider_id: String,
+    pub provider_label: String,
+    pub model: String,
+    pub target_language: String,
+    pub total_pages: u32,
+    pub translated_count: u32,
+    pub cached_count: u32,
+    pub skipped_count: u32,
+    pub failed_count: u32,
+    pub scanned_pages: Vec<i64>,
+    pub paused: bool,
     pub cancelled: bool,
 }
 
@@ -305,27 +454,7 @@ fn load_cached_model(
     })
 }
 
-fn load_page_blocks(
-    model: &serde_json::Value,
-    page_index: i64,
-) -> Result<(bool, Vec<RawBlock>), AppError> {
-    let pages = model
-        .get("pages")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| AppError::validation("文本块模型缺少 pages").with_field("textModel"))?;
-    let page = pages
-        .iter()
-        .find(|page| {
-            page.get("pageIndex").and_then(serde_json::Value::as_i64) == Some(page_index)
-        })
-        .ok_or_else(|| AppError::not_found("找不到指定页的文本块").with_field("pageIndex"))?;
-    let is_scanned = page
-        .get("isScanned")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    if is_scanned {
-        return Ok((true, Vec::new()));
-    }
+fn parse_page_blocks(page: &serde_json::Value) -> Result<Vec<RawBlock>, AppError> {
     let block_values = page
         .get("blocks")
         .and_then(serde_json::Value::as_array)
@@ -357,7 +486,94 @@ fn load_page_blocks(
             text: text.to_string(),
         });
     }
-    Ok((false, blocks))
+    Ok(blocks)
+}
+
+struct RawPage {
+    page_index: i64,
+    is_scanned: bool,
+    blocks: Vec<RawBlock>,
+}
+
+fn load_all_pages(model: &serde_json::Value) -> Result<Vec<RawPage>, AppError> {
+    let pages = model
+        .get("pages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| AppError::validation("文本块模型缺少 pages").with_field("textModel"))?;
+    let mut parsed = Vec::with_capacity(pages.len());
+    let mut seen_pages = BTreeSet::new();
+    for page in pages {
+        let page_index = page
+            .get("pageIndex")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or_else(|| AppError::validation("页面缺少 pageIndex").with_field("textModel"))?;
+        if !seen_pages.insert(page_index) {
+            return Err(
+                AppError::validation("文本块模型包含重复页索引").with_field("textModel")
+            );
+        }
+        let is_scanned = page
+            .get("isScanned")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let blocks = if is_scanned {
+            Vec::new()
+        } else {
+            parse_page_blocks(page)?
+        };
+        parsed.push(RawPage {
+            page_index,
+            is_scanned,
+            blocks,
+        });
+    }
+    parsed.sort_by_key(|page| page.page_index);
+    Ok(parsed)
+}
+
+fn load_page_blocks(
+    model: &serde_json::Value,
+    page_index: i64,
+) -> Result<(bool, Vec<RawBlock>), AppError> {
+    let pages = model
+        .get("pages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| AppError::validation("文本块模型缺少 pages").with_field("textModel"))?;
+    let page = pages
+        .iter()
+        .find(|page| {
+            page.get("pageIndex").and_then(serde_json::Value::as_i64) == Some(page_index)
+        })
+        .ok_or_else(|| AppError::not_found("找不到指定页的文本块").with_field("pageIndex"))?;
+    let is_scanned = page
+        .get("isScanned")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if is_scanned {
+        return Ok((true, Vec::new()));
+    }
+    Ok((false, parse_page_blocks(page)?))
+}
+
+fn build_cache_key(
+    file_sha256: &str,
+    block_id: &str,
+    text: &str,
+    target_language: &str,
+    provider_id: &str,
+    model_id: &str,
+) -> TranslationCacheKey {
+    TranslationCacheKey {
+        file_sha256: file_sha256.to_string(),
+        block_id: block_id.to_string(),
+        source_text_hash: sha256_hex(text),
+        source_language: detect_language(text).to_string(),
+        target_language: target_language.to_string(),
+        provider_id: provider_id.to_string(),
+        model_id: model_id.to_string(),
+        prompt_version: TRANSLATION_PROMPT_VERSION.to_string(),
+        glossary_version: GLOSSARY_VERSION.to_string(),
+    }
 }
 
 /// Read-only route metadata for the reader trigger/progress area. Never calls
@@ -380,6 +596,7 @@ pub fn route_info_in_conn(
     {
         let effective = resolve_target_language_for_paper(conn, paper_id)?;
         let defaults = service::load_task_defaults(conn)?;
+        let local_ollama = local_ollama_target_in_conn(conn)?;
         let Some(default) = defaults.translation else {
             return Ok(TranslationRouteInfo {
                 configured: false,
@@ -395,6 +612,7 @@ pub fn route_info_in_conn(
                 prompt_version: TRANSLATION_PROMPT_VERSION.to_string(),
                 message: Some("尚未配置翻译默认；请在设置中选择 Provider 与模型".to_string()),
                 action: Some("open_settings:providers".to_string()),
+                local_ollama,
             });
         };
         let provider = service::snapshot_provider(conn, &default.provider_id);
@@ -413,6 +631,7 @@ pub fn route_info_in_conn(
                 prompt_version: TRANSLATION_PROMPT_VERSION.to_string(),
                 message: None,
                 action: None,
+                local_ollama,
             }),
             Err(_) => Ok(TranslationRouteInfo {
                 configured: false,
@@ -428,9 +647,66 @@ pub fn route_info_in_conn(
                 prompt_version: TRANSLATION_PROMPT_VERSION.to_string(),
                 message: Some("翻译默认 Provider 不存在；请在设置中重新选择".to_string()),
                 action: Some("open_settings:providers".to_string()),
+                local_ollama,
             }),
         }
     }
+}
+
+/// Local Ollama is offered as an explicit fallback only when the user has
+/// saved and enabled it and a model name is known. Never auto-selected.
+fn local_ollama_target_in_conn(
+    conn: &rusqlite::Connection,
+) -> Result<Option<LocalOllamaTarget>, AppError> {
+    let stored = service::load_stored_providers(conn)?;
+    for config in stored {
+        if !is_ollama(&config) || !config.enabled {
+            continue;
+        }
+        if let Some(model) = config
+            .models
+            .iter()
+            .map(|model| model.trim())
+            .find(|model| !model.is_empty())
+        {
+            return Ok(Some(LocalOllamaTarget {
+                provider_id: config.id,
+                provider_label: config.label,
+                model: model.to_string(),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// Explicitly switch the translation task default to the configured local
+/// Ollama target. Never called automatically on cloud failure; explanation
+/// defaults are untouched.
+pub fn switch_to_local_ollama(
+    db: &Database,
+    paper_id: &str,
+) -> Result<TranslationRouteInfo, AppError> {
+    if !crate::ids::is_uuid_v7(paper_id) {
+        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
+    }
+    db.with_conn(|conn| {
+        let target = local_ollama_target_in_conn(conn)?.ok_or_else(|| {
+            AppError::validation("尚未配置可用的本地 Ollama 模型；请先在设置中启用并选择模型")
+                .with_field("localOllama")
+                .with_action("open_settings:providers")
+        })?;
+        service::set_task_default(
+            conn,
+            SetTaskDefaultInput {
+                task: TaskSlot::Translation,
+                default: Some(TaskDefault {
+                    provider_id: target.provider_id,
+                    model: target.model,
+                }),
+            },
+        )?;
+        route_info_in_conn(conn, paper_id)
+    })
 }
 
 /// Load cached Translation Entries for a page for the current translation
@@ -508,6 +784,339 @@ pub fn cached_page_translations(
             route_configured: true,
             target_language: effective.target_language,
             blocks,
+        })
+    })
+}
+
+/// Read-only whole-paper plan for the explicit confirmation dialog. Never
+/// calls a Provider; computes page/block counts, cache reuse, and an optional
+/// cost estimate when USD prices are configured.
+pub fn whole_paper_plan(
+    db: &Database,
+    paths: &AppPaths,
+    paper_id: &str,
+) -> Result<WholePaperPlan, AppError> {
+    if !crate::ids::is_uuid_v7(paper_id) {
+        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
+    }
+    let file_sha256 = crate::text_cache::lookup_sha256(db, paper_id)?;
+    let model = load_cached_model(db, paths, paper_id)?;
+    let pages = load_all_pages(&model)?;
+    db.with_conn(|conn| {
+        let effective = resolve_target_language_for_paper(conn, paper_id)?;
+        let route = route_info_in_conn(conn, paper_id)?;
+        let defaults = service::load_task_defaults(conn)?;
+        let prices = general::load(conn)?;
+
+        let mut scanned_pages = Vec::new();
+        let mut total_blocks = 0u32;
+        let mut translatable_blocks = 0u32;
+        let mut cached_blocks = 0u32;
+        let mut pending_blocks = 0u32;
+        let mut skipped_blocks = 0u32;
+        let mut pending_pages = 0u32;
+        let mut pending_texts: Vec<String> = Vec::new();
+
+        for page in &pages {
+            if page.is_scanned {
+                scanned_pages.push(page.page_index);
+                continue;
+            }
+            let mut page_pending = 0u32;
+            for raw in &page.blocks {
+                total_blocks += 1;
+                let policy = policy_for_kind(&raw.kind).ok_or_else(|| {
+                    AppError::validation("Text Block kind 不受支持").with_field("textModel")
+                })?;
+                let eligible = policy.translatable
+                    && !raw.text.trim().is_empty()
+                    && !is_target_language_block(&raw.text, &effective.target_language);
+                if !eligible {
+                    skipped_blocks += 1;
+                    continue;
+                }
+                translatable_blocks += 1;
+                let cached = if let Some(default) = defaults.translation.as_ref() {
+                    let key = build_cache_key(
+                        &file_sha256,
+                        &raw.id,
+                        &raw.text,
+                        &effective.target_language,
+                        &default.provider_id,
+                        &default.model,
+                    );
+                    lookup_translation(conn, &key)?.is_some()
+                } else {
+                    false
+                };
+                if cached {
+                    cached_blocks += 1;
+                } else {
+                    pending_blocks += 1;
+                    page_pending += 1;
+                    pending_texts.push(raw.text.clone());
+                }
+            }
+            if page_pending > 0 {
+                pending_pages += 1;
+            }
+        }
+
+        let pending_refs: Vec<&str> = pending_texts.iter().map(String::as_str).collect();
+        let batch_count = plan_batches(&pending_refs).len() as u64;
+        let text_tokens: u64 = pending_texts
+            .iter()
+            .map(|text| estimate_tokens(text) as u64)
+            .sum();
+        let estimated_input_tokens = text_tokens + batch_count * 200;
+        let estimated_output_tokens = text_tokens;
+        let cost_estimate = match (
+            prices.translation_input_price_per_million,
+            prices.translation_output_price_per_million,
+        ) {
+            (Some(input_price), Some(output_price)) => {
+                let estimated_cost = estimated_input_tokens as f64 / 1_000_000.0 * input_price
+                    + estimated_output_tokens as f64 / 1_000_000.0 * output_price;
+                Some(CostEstimate {
+                    input_tokens: estimated_input_tokens,
+                    output_tokens: estimated_output_tokens,
+                    input_price_per_million: input_price,
+                    output_price_per_million: output_price,
+                    estimated_cost,
+                    currency: "USD".to_string(),
+                })
+            }
+            _ => None,
+        };
+
+        Ok(WholePaperPlan {
+            paper_id: paper_id.to_string(),
+            target_language: effective.target_language,
+            follows_global: effective.follows_global,
+            route_configured: route.configured,
+            provider_id: route.provider_id,
+            provider_label: route.provider_label,
+            model: route.model,
+            local: route.local,
+            cloud: route.cloud,
+            deepseek_risk: route.deepseek_risk,
+            total_pages: pages.len() as u32,
+            scanned_pages,
+            total_blocks,
+            translatable_blocks,
+            cached_blocks,
+            pending_blocks,
+            skipped_blocks,
+            pending_pages,
+            estimated_input_tokens,
+            estimated_output_tokens,
+            cost_estimate,
+            message: route.message,
+            action: route.action,
+            local_ollama: route.local_ollama,
+        })
+    })
+}
+
+struct PreparedPageBlocks {
+    page_index: i64,
+    scanned_page: bool,
+    blocks: Vec<PreparedBlock>,
+}
+
+/// Blocking preflight for whole-paper translation: resolve cached entries for
+/// every page, apply skip policy, and validate route/disclosure gates once.
+pub fn prepare_whole_paper(
+    db: &Database,
+    paths: &AppPaths,
+    secrets: &dyn SecretStore,
+    registry: &ProviderRegistry,
+    paper_id: &str,
+) -> Result<PreparedWholePaper, AppError> {
+    if !crate::ids::is_uuid_v7(paper_id) {
+        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
+    }
+    let file_sha256 = crate::text_cache::lookup_sha256(db, paper_id)?;
+    let model = load_cached_model(db, paths, paper_id)?;
+    let raw_pages = load_all_pages(&model)?;
+
+    db.with_conn(|conn| {
+        let effective = resolve_target_language_for_paper(conn, paper_id)?;
+        let defaults = service::load_task_defaults(conn)?;
+        let default = defaults.translation.clone();
+        let mut scanned_pages = Vec::new();
+        let mut total_blocks = 0u32;
+        let mut pending_blocks = 0u32;
+        let mut page_models: Vec<PreparedPageBlocks> = Vec::with_capacity(raw_pages.len());
+
+        for page in &raw_pages {
+            if page.is_scanned {
+                scanned_pages.push(page.page_index);
+                page_models.push(PreparedPageBlocks {
+                    page_index: page.page_index,
+                    scanned_page: true,
+                    blocks: Vec::new(),
+                });
+                continue;
+            }
+            let mut prepared_blocks = Vec::with_capacity(page.blocks.len());
+            for raw in &page.blocks {
+                total_blocks += 1;
+                let policy = policy_for_kind(&raw.kind).ok_or_else(|| {
+                    AppError::validation("Text Block kind 不受支持").with_field("textModel")
+                })?;
+                let source_language = detect_language(&raw.text).to_string();
+                let cache_key = default.as_ref().map(|default| {
+                    build_cache_key(
+                        &file_sha256,
+                        &raw.id,
+                        &raw.text,
+                        &effective.target_language,
+                        &default.provider_id,
+                        &default.model,
+                    )
+                });
+                let decision = if !policy.translatable {
+                    PreparedDecision::Skipped(
+                        policy
+                            .skip_reason
+                            .unwrap_or("该类 Text Block 不翻译")
+                            .to_string(),
+                    )
+                } else if raw.text.trim().is_empty() {
+                    PreparedDecision::Skipped("空文本块".to_string())
+                } else if is_target_language_block(&raw.text, &effective.target_language) {
+                    PreparedDecision::Skipped(target_language_skip_reason(
+                        &effective.target_language,
+                    ))
+                } else if let (Some(key), Some(_)) = (cache_key.as_ref(), default.as_ref()) {
+                    match lookup_translation(conn, key)? {
+                        Some(entry) => PreparedDecision::Cached(entry.translated_text),
+                        None => PreparedDecision::Pending,
+                    }
+                } else {
+                    PreparedDecision::Pending
+                };
+                if matches!(decision, PreparedDecision::Pending) {
+                    pending_blocks += 1;
+                }
+                prepared_blocks.push(PreparedBlock {
+                    id: raw.id.clone(),
+                    page_index: page.page_index,
+                    text: raw.text.clone(),
+                    source_language,
+                    decision,
+                    cache_key,
+                });
+            }
+            page_models.push(PreparedPageBlocks {
+                page_index: page.page_index,
+                scanned_page: false,
+                blocks: prepared_blocks,
+            });
+        }
+
+        let (provider_id, provider_label, model_name, local, cloud, runtime) =
+            if pending_blocks > 0 {
+                let Some(default) = default.as_ref() else {
+                    return Err(AppError::validation(
+                        "尚未配置翻译默认；请在设置中选择 Provider 与模型",
+                    )
+                    .with_field("taskDefaults")
+                    .with_action("open_settings:providers"));
+                };
+                let runtime =
+                    service::load_provider_runtime(conn, secrets, &default.provider_id).map_err(
+                        |err| {
+                            if err.kind == ErrorKind::NotFound {
+                                AppError::not_found("翻译默认 Provider 不存在；请在设置中重新选择")
+                                    .with_provider(default.provider_id.clone())
+                                    .with_field("taskDefaults")
+                                    .with_action("open_settings:providers")
+                            } else {
+                                err
+                            }
+                        },
+                    )?;
+                registry.preflight_translation(&runtime)?;
+                let local = is_ollama(&runtime.config);
+                (
+                    default.provider_id.clone(),
+                    runtime.config.label.clone(),
+                    default.model.clone(),
+                    local,
+                    !local,
+                    Some(runtime),
+                )
+            } else if let Some(default) = default.as_ref() {
+                match service::resolve_config(conn, &default.provider_id) {
+                    Ok(config) => {
+                        let local = is_ollama(&config);
+                        (
+                            config.id,
+                            config.label,
+                            default.model.clone(),
+                            local,
+                            !local,
+                            None,
+                        )
+                    }
+                    Err(_) => (
+                        default.provider_id.clone(),
+                        default.provider_id.clone(),
+                        default.model.clone(),
+                        false,
+                        false,
+                        None,
+                    ),
+                }
+            } else {
+                (
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    false,
+                    false,
+                    None,
+                )
+            };
+
+        let pages = page_models
+            .into_iter()
+            .map(|page| PreparedTranslation {
+                paper_id: paper_id.to_string(),
+                page_index: page.page_index,
+                file_sha256: file_sha256.clone(),
+                target_language: effective.target_language.clone(),
+                follows_global: effective.follows_global,
+                provider_id: provider_id.clone(),
+                provider_label: provider_label.clone(),
+                model: model_name.clone(),
+                local,
+                cloud,
+                prompt_version: TRANSLATION_PROMPT_VERSION.to_string(),
+                runtime: runtime.clone(),
+                scanned_page: page.scanned_page,
+                blocks: page.blocks,
+            })
+            .collect::<Vec<_>>();
+
+        Ok(PreparedWholePaper {
+            paper_id: paper_id.to_string(),
+            target_language: effective.target_language,
+            follows_global: effective.follows_global,
+            provider_id,
+            provider_label,
+            model: model_name,
+            local,
+            cloud,
+            prompt_version: TRANSLATION_PROMPT_VERSION.to_string(),
+            runtime,
+            total_pages: raw_pages.len() as u32,
+            total_blocks,
+            pending_blocks,
+            scanned_pages,
+            pages,
         })
     })
 }
@@ -737,6 +1346,7 @@ impl RunTracker {
     }
 }
 
+#[derive(Clone)]
 struct Emitter {
     sink: EventSink,
     tracker: Arc<Mutex<RunTracker>>,
@@ -1120,6 +1730,89 @@ async fn run_batch(
     }
 }
 
+async fn run_page_blocks(
+    prepared: &PreparedTranslation,
+    emitter: Emitter,
+    db: Arc<Database>,
+    executor: Option<Arc<dyn BatchTranslationExecutor>>,
+    concurrency: Arc<TranslationConcurrency>,
+    cancel: CancellationToken,
+) -> Result<(), AppError> {
+    let meta = RunMeta {
+        paper_id: prepared.paper_id.clone(),
+        page_index: prepared.page_index,
+        target_language: prepared.target_language.clone(),
+        provider_id: prepared.provider_id.clone(),
+        provider_label: prepared.provider_label.clone(),
+        model: prepared.model.clone(),
+        local: prepared.local,
+        cloud: prepared.cloud,
+        prompt_version: prepared.prompt_version.clone(),
+    };
+
+    let mut pending: Vec<PendingWork> = Vec::new();
+    for block in &prepared.blocks {
+        emitter.block_queued(block);
+        if matches!(block.decision, PreparedDecision::Pending) {
+            let Some(cache_key) = block.cache_key.clone() else {
+                continue;
+            };
+            pending.push(PendingWork {
+                id: block.id.clone(),
+                page_index: block.page_index,
+                source_language: block.source_language.clone(),
+                protected: protect_inline_markers(&block.text),
+                cache_key,
+            });
+        }
+    }
+
+    let texts: Vec<&str> = pending
+        .iter()
+        .map(|block| block.protected.protected.as_str())
+        .collect();
+    let ranges = plan_batches(&texts);
+    let batches: Vec<Vec<PendingWork>> = ranges
+        .into_iter()
+        .map(|(start, end)| pending[start..end].to_vec())
+        .collect();
+
+    if !batches.is_empty() {
+        let executor = executor.ok_or_else(|| {
+            AppError::internal("translation executor missing for pending blocks")
+        })?;
+        let limit = concurrency.limit_for(meta.local).max(1);
+        stream::iter(batches)
+            .map(|batch| {
+                let emitter = Emitter {
+                    sink: Arc::clone(&emitter.sink),
+                    tracker: Arc::clone(&emitter.tracker),
+                };
+                let concurrency = Arc::clone(&concurrency);
+                let executor = Arc::clone(&executor);
+                let meta = meta.clone();
+                let db = Arc::clone(&db);
+                let cancel = cancel.clone();
+                async move {
+                    run_batch(
+                        emitter,
+                        concurrency,
+                        executor,
+                        meta,
+                        db,
+                        cancel,
+                        batch,
+                    )
+                    .await;
+                }
+            })
+            .buffer_unordered(limit)
+            .for_each(|_| async {})
+            .await;
+    }
+    Ok(())
+}
+
 /// Execute a prepared translation run. Emits `Completed` before returning.
 pub async fn execute_translation(
     prepared: PreparedTranslation,
@@ -1189,66 +1882,15 @@ pub async fn execute_translation(
         prompt_version: meta.prompt_version.clone(),
     });
 
-    let mut pending: Vec<PendingWork> = Vec::new();
-    for block in &prepared.blocks {
-        emitter.block_queued(block);
-        if matches!(block.decision, PreparedDecision::Pending) {
-            let Some(cache_key) = block.cache_key.clone() else {
-                continue;
-            };
-            pending.push(PendingWork {
-                id: block.id.clone(),
-                page_index: block.page_index,
-                source_language: block.source_language.clone(),
-                protected: protect_inline_markers(&block.text),
-                cache_key,
-            });
-        }
-    }
-
-    let texts: Vec<&str> = pending
-        .iter()
-        .map(|block| block.protected.protected.as_str())
-        .collect();
-    let ranges = plan_batches(&texts);
-    let batches: Vec<Vec<PendingWork>> = ranges
-        .into_iter()
-        .map(|(start, end)| pending[start..end].to_vec())
-        .collect();
-
-    if !batches.is_empty() {
-        let executor = executor.ok_or_else(|| {
-            AppError::internal("translation executor missing for pending blocks")
-        })?;
-        let limit = concurrency.limit_for(meta.local).max(1);
-        stream::iter(batches)
-            .map(|batch| {
-                let emitter = Emitter {
-                    sink: Arc::clone(&emitter.sink),
-                    tracker: Arc::clone(&emitter.tracker),
-                };
-                let concurrency = Arc::clone(&concurrency);
-                let executor = Arc::clone(&executor);
-                let meta = meta.clone();
-                let db = Arc::clone(&db);
-                let cancel = cancel.clone();
-                async move {
-                    run_batch(
-                        emitter,
-                        concurrency,
-                        executor,
-                        meta,
-                        db,
-                        cancel,
-                        batch,
-                    )
-                    .await;
-                }
-            })
-            .buffer_unordered(limit)
-            .for_each(|_| async {})
-            .await;
-    }
+    run_page_blocks(
+        &prepared,
+        emitter.clone(),
+        Arc::clone(&db),
+        executor,
+        Arc::clone(&concurrency),
+        cancel.clone(),
+    )
+    .await?;
 
     jobs.finish(&job_id);
     let cancelled = cancel.is_cancelled();
@@ -1281,6 +1923,162 @@ pub async fn execute_translation(
         failed_count,
         cancelled,
         scanned_page: false,
+    });
+    Ok(summary)
+}
+
+/// Execute a prepared whole-paper run sequentially page by page under one
+/// cancellable/pausable job. Completed blocks persist as Translation Entries
+/// immediately, so a later run resumes from cache without repeating requests.
+pub async fn execute_whole_paper(
+    prepared: PreparedWholePaper,
+    jobs: Arc<JobRegistry>,
+    db: Arc<Database>,
+    executor: Option<Arc<dyn BatchTranslationExecutor>>,
+    concurrency: Arc<TranslationConcurrency>,
+    sink: WholePaperEventSink,
+) -> Result<WholePaperSummary, AppError> {
+    let registration = if prepared.provider_id.is_empty() {
+        jobs.register()
+    } else {
+        jobs.register_for_provider(&prepared.provider_id)
+    };
+    let job_id = registration.job_id.clone();
+    let cancel = registration.token.clone();
+    let paused = Arc::clone(&registration.paused);
+
+    (sink)(WholePaperEvent::Started {
+        job_id: job_id.clone(),
+        provider_id: prepared.provider_id.clone(),
+        provider_label: prepared.provider_label.clone(),
+        model: prepared.model.clone(),
+        local: prepared.local,
+        cloud: prepared.cloud,
+        target_language: prepared.target_language.clone(),
+        prompt_version: prepared.prompt_version.clone(),
+        total_pages: prepared.total_pages,
+        total_blocks: prepared.total_blocks,
+        pending_blocks: prepared.pending_blocks,
+    });
+
+    let mut translated_total = 0u32;
+    let mut cached_total = 0u32;
+    let mut skipped_total = 0u32;
+    let mut failed_total = 0u32;
+
+    for page in &prepared.pages {
+        if cancel.is_cancelled() {
+            break;
+        }
+        (sink)(WholePaperEvent::PageStarted {
+            job_id: job_id.clone(),
+            page_index: page.page_index,
+        });
+        if page.scanned_page {
+            (sink)(WholePaperEvent::PageCompleted {
+                page_index: page.page_index,
+                total_blocks: 0,
+                translated_count: 0,
+                cached_count: 0,
+                skipped_count: 0,
+                failed_count: 0,
+                scanned_page: true,
+                cancelled: false,
+            });
+            continue;
+        }
+
+        let tracker = Arc::new(Mutex::new(RunTracker::default()));
+        let sink_for_blocks = Arc::clone(&sink);
+        let block_sink: EventSink = Arc::new(move |event: TranslationEvent| {
+            if let TranslationEvent::Block {
+                block_id,
+                page_index,
+                status,
+                translated_text,
+                skip_reason,
+                error,
+                cached,
+            } = event
+            {
+                (sink_for_blocks)(WholePaperEvent::Block {
+                    block_id,
+                    page_index,
+                    status,
+                    translated_text,
+                    skip_reason,
+                    error,
+                    cached,
+                });
+            }
+        });
+        let emitter = Emitter {
+            sink: block_sink,
+            tracker: Arc::clone(&tracker),
+        };
+        run_page_blocks(
+            page,
+            emitter,
+            Arc::clone(&db),
+            executor.clone(),
+            Arc::clone(&concurrency),
+            cancel.clone(),
+        )
+        .await?;
+        let (translated_count, cached_count, skipped_count, failed_count) = {
+            let tracker = tracker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            tracker.counts()
+        };
+        translated_total += translated_count;
+        cached_total += cached_count;
+        skipped_total += skipped_count;
+        failed_total += failed_count;
+        let page_cancelled = cancel.is_cancelled();
+        (sink)(WholePaperEvent::PageCompleted {
+            page_index: page.page_index,
+            total_blocks: page.blocks.len() as u32,
+            translated_count,
+            cached_count,
+            skipped_count,
+            failed_count,
+            scanned_page: false,
+            cancelled: page_cancelled,
+        });
+        if page_cancelled {
+            break;
+        }
+    }
+
+    let was_paused = paused.load(Ordering::SeqCst);
+    let was_cancelled = cancel.is_cancelled() && !was_paused;
+    jobs.finish(&job_id);
+    let summary = WholePaperSummary {
+        job_id: job_id.clone(),
+        provider_id: prepared.provider_id.clone(),
+        provider_label: prepared.provider_label.clone(),
+        model: prepared.model.clone(),
+        target_language: prepared.target_language.clone(),
+        total_pages: prepared.total_pages,
+        translated_count: translated_total,
+        cached_count: cached_total,
+        skipped_count: skipped_total,
+        failed_count: failed_total,
+        scanned_pages: prepared.scanned_pages.clone(),
+        paused: was_paused,
+        cancelled: was_cancelled,
+    };
+    (sink)(WholePaperEvent::Completed {
+        job_id,
+        total_pages: summary.total_pages,
+        translated_count: translated_total,
+        cached_count: cached_total,
+        skipped_count: skipped_total,
+        failed_count: failed_total,
+        scanned_pages: prepared.scanned_pages.clone(),
+        paused: was_paused,
+        cancelled: was_cancelled,
     });
     Ok(summary)
 }

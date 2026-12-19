@@ -80,6 +80,11 @@ pub fn run() {
             commands::translation::translation_cached_page,
             commands::translation::translation_translate_page,
             commands::translation::translation_cancel,
+            commands::translation::translation_pause,
+            commands::translation::translation_whole_paper_plan,
+            commands::translation::translation_translate_whole_paper,
+            commands::translation::translation_translate_selection,
+            commands::translation::translation_switch_to_local_ollama,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

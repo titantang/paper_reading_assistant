@@ -36,6 +36,11 @@
     "allow-translation-route",
     "allow-translation-cached-page",
     "allow-translation-translate-page",
-    "allow-translation-cancel"
+    "allow-translation-cancel",
+    "allow-translation-pause",
+    "allow-translation-whole-paper-plan",
+    "allow-translation-translate-whole-paper",
+    "allow-translation-translate-selection",
+    "allow-translation-switch-to-local-ollama"
   ]
 }

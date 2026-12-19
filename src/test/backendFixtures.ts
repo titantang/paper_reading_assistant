@@ -22,10 +22,15 @@ import type {
 } from "../features/reader/types";
 import type {
   CachedPageTranslations,
+  SelectionTranslationResult,
   TranslatePageRequest,
+  TranslateSelectionRequest,
   TranslationEvent,
   TranslationRouteInfo,
   TranslationRunSummary,
+  WholePaperEvent,
+  WholePaperPlan,
+  WholePaperSummary,
 } from "../features/reader/translation/types";
 
 export function makeReadingProgress(
@@ -204,6 +209,8 @@ export function makeGeneralSettings(
     explanationLanguage: "zh-CN",
     customInstructions: "",
     autoTranslateCurrentPage: false,
+    translationInputPricePerMillion: null,
+    translationOutputPricePerMillion: null,
     basePromptVersion: "explanation-v1",
     ...overrides,
   };
@@ -260,6 +267,76 @@ export function makeTranslationRoute(
     promptVersion: "translation-v1",
     message: null,
     action: null,
+    localOllama: null,
+    ...overrides,
+  };
+}
+
+export function makeWholePaperPlan(
+  overrides: Partial<WholePaperPlan> = {},
+): WholePaperPlan {
+  return {
+    paperId: "0193b1a0-0000-7000-8000-000000000001",
+    targetLanguage: "zh-CN",
+    followsGlobal: true,
+    routeConfigured: true,
+    providerId: "mock",
+    providerLabel: "Deterministic Mock",
+    model: "mock-fast",
+    local: true,
+    cloud: false,
+    deepseekRisk: false,
+    totalPages: 3,
+    scannedPages: [],
+    totalBlocks: 8,
+    translatableBlocks: 7,
+    cachedBlocks: 1,
+    pendingBlocks: 6,
+    skippedBlocks: 1,
+    pendingPages: 2,
+    estimatedInputTokens: 1000,
+    estimatedOutputTokens: 1200,
+    costEstimate: null,
+    message: null,
+    action: null,
+    localOllama: null,
+    ...overrides,
+  };
+}
+
+export function makeWholePaperSummary(
+  overrides: Partial<WholePaperSummary> = {},
+): WholePaperSummary {
+  return {
+    jobId: "0193b1a0-0000-7000-8000-000000000098",
+    providerId: "mock",
+    providerLabel: "Deterministic Mock",
+    model: "mock-fast",
+    targetLanguage: "zh-CN",
+    totalPages: 3,
+    translatedCount: 0,
+    cachedCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    scannedPages: [],
+    paused: false,
+    cancelled: false,
+    ...overrides,
+  };
+}
+
+export function makeSelectionTranslationResult(
+  overrides: Partial<SelectionTranslationResult> = {},
+): SelectionTranslationResult {
+  return {
+    translatedText: "选区即时译文",
+    targetLanguage: "zh-CN",
+    providerId: "mock",
+    providerLabel: "Deterministic Mock",
+    model: "mock-fast",
+    local: true,
+    cloud: false,
+    promptVersion: "translation-v1",
     ...overrides,
   };
 }
@@ -498,6 +575,45 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       });
     },
     translationCancel: async () => true,
+    translationPause: async () => true,
+    translationWholePaperPlan: async () => makeWholePaperPlan(),
+    translateWholePaper: async (
+      _paperId: string,
+      onEvent: (event: WholePaperEvent) => void,
+    ): Promise<WholePaperSummary> => {
+      const jobId = "0193b1a0-0000-7000-8000-000000000098";
+      onEvent({
+        type: "started",
+        jobId,
+        providerId: "mock",
+        providerLabel: "Deterministic Mock",
+        model: "mock-fast",
+        local: true,
+        cloud: false,
+        targetLanguage: "zh-CN",
+        promptVersion: "translation-v1",
+        totalPages: 3,
+        totalBlocks: 8,
+        pendingBlocks: 6,
+      });
+      onEvent({
+        type: "completed",
+        jobId,
+        totalPages: 3,
+        translatedCount: 0,
+        cachedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        scannedPages: [],
+        paused: false,
+        cancelled: false,
+      });
+      return makeWholePaperSummary({ jobId });
+    },
+    translateSelection: async (
+      _request: TranslateSelectionRequest,
+    ): Promise<SelectionTranslationResult> => makeSelectionTranslationResult(),
+    translationSwitchToLocalOllama: async () => makeTranslationRoute(),
     ...overrides,
   };
 }

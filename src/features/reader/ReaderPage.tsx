@@ -21,10 +21,14 @@ import {
 } from "./translation/state";
 import type {
   BlockTranslationState,
+  SelectionTranslationResult,
   TranslationEvent,
   TranslationPriority,
   TranslationRouteInfo,
   TranslationStateMap,
+  WholePaperEvent,
+  WholePaperPlan,
+  WholePaperSummary,
 } from "./translation/types";
 import {
   adjustZoom,
@@ -98,6 +102,24 @@ interface PendingTranslation {
   blockIds?: string[];
 }
 
+type PendingAfterDisclosure =
+  | ({ kind: "page" } & PendingTranslation)
+  | { kind: "whole" }
+  | { kind: "selection"; text: string };
+
+interface WholePaperRunState {
+  jobId: string | null;
+  status: "running" | "paused" | "completed";
+  summary: WholePaperSummary | null;
+}
+
+interface SelectionTranslationState {
+  quote: string;
+  status: "loading" | "done" | "error";
+  result: SelectionTranslationResult | null;
+  error: AppErrorEnvelope | null;
+}
+
 export interface ReaderPageProps {
   paper: PaperSummary;
   backend: Backend;
@@ -144,6 +166,15 @@ export function ReaderPage({
   const [disclosureBusy, setDisclosureBusy] = useState(false);
   const [disclosureError, setDisclosureError] =
     useState<AppErrorEnvelope | null>(null);
+  const [wholeDialogOpen, setWholeDialogOpen] = useState(false);
+  const [wholePlan, setWholePlan] = useState<WholePaperPlan | null>(null);
+  const [wholePlanLoading, setWholePlanLoading] = useState(false);
+  const [wholePlanError, setWholePlanError] =
+    useState<AppErrorEnvelope | null>(null);
+  const [wholeRun, setWholeRun] = useState<WholePaperRunState | null>(null);
+  const [selectionTranslation, setSelectionTranslation] =
+    useState<SelectionTranslationState | null>(null);
+  const [switchingProvider, setSwitchingProvider] = useState(false);
 
   const progressRef = useRef<ReadingProgress | null>(null);
   const dirtyRef = useRef(false);
@@ -162,11 +193,19 @@ export function ReaderPage({
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prefetchReadyRef = useRef(false);
   const pumpPrefetchRef = useRef<() => void>(() => {});
-  const pendingTranslationRef = useRef<PendingTranslation | null>(null);
+  const pendingAfterDisclosureRef = useRef<PendingAfterDisclosure | null>(null);
+  const wholePlanSeqRef = useRef(0);
+  const wholeRunEntryRef = useRef<{ jobId: string | null } | null>(null);
+  const wholeActiveRef = useRef(false);
+  const selectionTranslationSeqRef = useRef(0);
+  const selectionTranslationRef = useRef<SelectionTranslationState | null>(null);
+  const wholeRunStateRef = useRef<WholePaperRunState | null>(null);
 
   textModelRef.current = textModel;
   translationRouteRef.current = translationRoute;
   translationStatesRef.current = translationStates;
+  wholeRunStateRef.current = wholeRun;
+  selectionTranslationRef.current = selectionTranslation;
 
   const applyProgressState = useCallback((next: ReadingProgress | null) => {
     progressRef.current = next;
@@ -318,7 +357,12 @@ export function ReaderPage({
         provider.privacy.requiresDisclosure &&
         !provider.privacy.acknowledged
       ) {
-        pendingTranslationRef.current = { pageIndex, priority, blockIds };
+        pendingAfterDisclosureRef.current = {
+          kind: "page",
+          pageIndex,
+          priority,
+          blockIds,
+        };
         setDisclosureProvider(provider);
         setDisclosureError(null);
         setDisclosureOpen(true);
@@ -376,7 +420,8 @@ export function ReaderPage({
             envelope.action === "show_privacy_disclosure" &&
             translationRouteRef.current?.provider
           ) {
-            pendingTranslationRef.current = {
+            pendingAfterDisclosureRef.current = {
+              kind: "page",
               pageIndex,
               priority,
               blockIds,
@@ -410,7 +455,7 @@ export function ReaderPage({
   // Low-priority next-page prefetch: debounced, skipped when complete/in-flight,
   // and deferred while a visible-page request is running.
   const pumpPrefetch = useCallback(() => {
-    if (!prefetchReadyRef.current) return;
+    if (!prefetchReadyRef.current || wholeActiveRef.current) return;
     const pageIndex = pendingPrefetchPageRef.current;
     if (pageIndex === null) return;
     const model = textModelRef.current;
@@ -446,6 +491,7 @@ export function ReaderPage({
   }, [pumpPrefetch]);
 
   const scheduleNextPage = useCallback((pageIndex: number) => {
+    if (wholeActiveRef.current) return;
     const model = textModelRef.current;
     if (!model) return;
     const page = model.pages.find((item) => item.pageIndex === pageIndex);
@@ -475,11 +521,27 @@ export function ReaderPage({
     setTranslationError(null);
     setVisibleRun(null);
     setSidebarOpen(false);
+    setWholeDialogOpen(false);
+    setWholePlan(null);
+    setWholePlanError(null);
+    setWholeRun(null);
+    setSelectionTranslation(null);
+    setSwitchingProvider(false);
+    wholePlanSeqRef.current += 1;
+    selectionTranslationSeqRef.current += 1;
+    wholeActiveRef.current = false;
+    pendingAfterDisclosureRef.current = null;
     translationActivatedRef.current = false;
     autoTriggeredRef.current = false;
     cachedLoadedPagesRef.current.clear();
     pendingPrefetchPageRef.current = null;
     prefetchReadyRef.current = false;
+    if (wholeRunEntryRef.current?.jobId) {
+      void backend
+        .translationCancel(wholeRunEntryRef.current.jobId)
+        .catch(() => {});
+    }
+    wholeRunEntryRef.current = null;
     if (prefetchTimerRef.current !== null) {
       clearTimeout(prefetchTimerRef.current);
       prefetchTimerRef.current = null;
@@ -539,6 +601,13 @@ export function ReaderPage({
         }
       }
       activeRunsRef.current.clear();
+      if (wholeRunEntryRef.current?.jobId) {
+        void backend
+          .translationCancel(wholeRunEntryRef.current.jobId)
+          .catch(() => {});
+      }
+      wholeRunEntryRef.current = null;
+      wholeActiveRef.current = false;
       const snapshot = progressRef.current;
       if (snapshot && dirtyRef.current) {
         dirtyRef.current = false;
@@ -634,12 +703,307 @@ export function ReaderPage({
     void backend.translationCancel(jobId).catch(() => {});
   };
 
+  const openWholePaperDialog = useCallback(() => {
+    setWholeDialogOpen(true);
+    setWholePlan(null);
+    setWholePlanError(null);
+    setWholePlanLoading(true);
+    const seq = ++wholePlanSeqRef.current;
+    backend
+      .translationWholePaperPlan(paper.id)
+      .then((plan) => {
+        if (!mountedRef.current || seq !== wholePlanSeqRef.current) return;
+        setWholePlan(plan);
+      })
+      .catch((error: unknown) => {
+        if (!mountedRef.current || seq !== wholePlanSeqRef.current) return;
+        setWholePlanError(normalizeError(error));
+      })
+      .finally(() => {
+        if (!mountedRef.current || seq !== wholePlanSeqRef.current) return;
+        setWholePlanLoading(false);
+      });
+  }, [backend, paper.id]);
+
+  const startWholePaper = useCallback(async () => {
+    const route = translationRouteRef.current;
+    if (!route) {
+      setTranslationError({
+        kind: "internal",
+        message: "正在读取翻译配置，请稍后重试",
+      });
+      return;
+    }
+    const pendingBlocks = wholePlan?.pendingBlocks ?? 1;
+    if (!route.configured && pendingBlocks > 0) {
+      setTranslationError({
+        kind: "validation",
+        message:
+          route.message ??
+          "尚未配置翻译默认；请在设置中选择 Provider 与模型",
+        field: "taskDefaults",
+        action: route.action ?? "open_settings:providers",
+      });
+      return;
+    }
+    const provider = route.provider;
+    if (
+      provider &&
+      provider.cloud &&
+      provider.privacy.requiresDisclosure &&
+      !provider.privacy.acknowledged
+    ) {
+      pendingAfterDisclosureRef.current = { kind: "whole" };
+      setWholeDialogOpen(false);
+      setDisclosureProvider(provider);
+      setDisclosureError(null);
+      setDisclosureOpen(true);
+      return;
+    }
+    setWholeDialogOpen(false);
+    setTranslationError(null);
+    if (prefetchTimerRef.current !== null) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+    pendingPrefetchPageRef.current = null;
+    prefetchReadyRef.current = false;
+    const model = textModelRef.current;
+    if (model) {
+      setTranslationStates((previous) => {
+        let next = previous;
+        for (const page of model.pages) {
+          if (!page.isScanned) {
+            next = preparePageForTranslation(page, next);
+          }
+        }
+        return next;
+      });
+    }
+    wholeActiveRef.current = true;
+    const entry = { jobId: null as string | null };
+    wholeRunEntryRef.current = entry;
+    setWholeRun({ jobId: null, status: "running", summary: null });
+    try {
+      const summary = await backend.translateWholePaper(
+        paper.id,
+        (event: WholePaperEvent) => {
+          if (!mountedRef.current) return;
+          if (event.type === "started") {
+            entry.jobId = event.jobId;
+            setWholeRun((current) =>
+              current && current.status === "running"
+                ? { ...current, jobId: event.jobId }
+                : current,
+            );
+          } else if (event.type === "block") {
+            if (
+              event.status === "error" &&
+              event.error?.kind === "cancelled"
+            ) {
+              // Paused/cancelled work returns to queued so resume reuses
+              // completed translations without showing false failures.
+              setTranslationStates((previous) => ({
+                ...previous,
+                [event.blockId]: {
+                  status: "queued",
+                  translatedText: null,
+                  skipReason: null,
+                  error: null,
+                  cached: false,
+                  expanded: previous[event.blockId]?.expanded ?? false,
+                },
+              }));
+            } else {
+              setTranslationStates((previous) =>
+                applyTranslationEvent(previous, event),
+              );
+              if (event.status === "error" && event.error) {
+                setTranslationError(event.error);
+              }
+            }
+          }
+        },
+      );
+      if (!mountedRef.current) return;
+      wholeRunEntryRef.current = null;
+      wholeActiveRef.current = false;
+      if (summary.cancelled) {
+        setWholeRun(null);
+        setTranslationError(null);
+        return;
+      }
+      setWholeRun({
+        jobId: summary.jobId,
+        status: summary.paused ? "paused" : "completed",
+        summary,
+      });
+    } catch (error: unknown) {
+      const envelope = normalizeError(error);
+      if (!mountedRef.current) return;
+      wholeRunEntryRef.current = null;
+      wholeActiveRef.current = false;
+      setWholeRun(null);
+      if (
+        envelope.action === "show_privacy_disclosure" &&
+        translationRouteRef.current?.provider
+      ) {
+        pendingAfterDisclosureRef.current = { kind: "whole" };
+        setDisclosureProvider(translationRouteRef.current.provider);
+        setDisclosureError(null);
+        setDisclosureOpen(true);
+      } else if (envelope.kind !== "cancelled") {
+        setTranslationError(envelope);
+        const currentModel = textModelRef.current;
+        if (currentModel) {
+          setTranslationStates((previous) => {
+            let next = previous;
+            for (const page of currentModel.pages) {
+              next = failPendingBlocks(next, page, envelope);
+            }
+            return next;
+          });
+        }
+      }
+    }
+  }, [backend, paper.id, wholePlan]);
+
+  const handlePauseWholePaper = () => {
+    const jobId = wholeRunStateRef.current?.jobId;
+    if (!jobId) return;
+    void backend.translationPause(jobId).catch(() => {});
+  };
+
+  const handleCancelWholePaper = () => {
+    const jobId = wholeRunStateRef.current?.jobId;
+    if (!jobId) return;
+    void backend.translationCancel(jobId).catch(() => {});
+  };
+
+  const runSelectionTranslation = useCallback(
+    async (text: string) => {
+      const route = translationRouteRef.current;
+      const provider = route?.provider;
+      if (
+        provider &&
+        provider.cloud &&
+        provider.privacy.requiresDisclosure &&
+        !provider.privacy.acknowledged
+      ) {
+        pendingAfterDisclosureRef.current = { kind: "selection", text };
+        setSelectionTranslation(null);
+        setDisclosureProvider(provider);
+        setDisclosureError(null);
+        setDisclosureOpen(true);
+        return;
+      }
+      const seq = ++selectionTranslationSeqRef.current;
+      setSelectionTranslation({
+        quote: text,
+        status: "loading",
+        result: null,
+        error: null,
+      });
+      try {
+        const result = await backend.translateSelection({
+          paperId: paper.id,
+          text,
+        });
+        if (
+          !mountedRef.current ||
+          seq !== selectionTranslationSeqRef.current
+        ) {
+          return;
+        }
+        setSelectionTranslation({
+          quote: text,
+          status: "done",
+          result,
+          error: null,
+        });
+      } catch (error: unknown) {
+        const envelope = normalizeError(error);
+        if (
+          !mountedRef.current ||
+          seq !== selectionTranslationSeqRef.current
+        ) {
+          return;
+        }
+        if (
+          envelope.action === "show_privacy_disclosure" &&
+          translationRouteRef.current?.provider
+        ) {
+          pendingAfterDisclosureRef.current = { kind: "selection", text };
+          setSelectionTranslation(null);
+          setDisclosureProvider(translationRouteRef.current.provider);
+          setDisclosureError(null);
+          setDisclosureOpen(true);
+          return;
+        }
+        setSelectionTranslation({
+          quote: text,
+          status: "error",
+          result: null,
+          error: envelope,
+        });
+      }
+    },
+    [backend, paper.id],
+  );
+
+  const handleRetryTranslationError = () => {
+    const whole = wholeRunStateRef.current;
+    if (whole?.summary && whole.summary.failedCount > 0) {
+      void startWholePaper();
+      return;
+    }
+    void runTranslation(progressRef.current?.pageIndex ?? 0, "visible");
+  };
+
+  const handleSwitchToLocalOllama = async (selectionText?: string) => {
+    if (switchingProvider) return;
+    setSwitchingProvider(true);
+    try {
+      const refreshed = await backend.translationSwitchToLocalOllama(paper.id);
+      if (!mountedRef.current) return;
+      translationRouteRef.current = refreshed;
+      setTranslationRoute(refreshed);
+      setTranslationError(null);
+      if (selectionText !== undefined) {
+        await runSelectionTranslation(selectionText);
+      } else if (
+        wholeRunStateRef.current?.status === "paused" ||
+        (wholeRunStateRef.current?.summary?.failedCount ?? 0) > 0
+      ) {
+        await startWholePaper();
+      } else {
+        await runTranslation(progressRef.current?.pageIndex ?? 0, "visible");
+      }
+    } catch (error: unknown) {
+      const envelope = normalizeError(error);
+      if (!mountedRef.current) return;
+      if (selectionText !== undefined) {
+        setSelectionTranslation((current) =>
+          current
+            ? { ...current, status: "error", error: envelope }
+            : current,
+        );
+      } else {
+        setTranslationError(envelope);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSwitchingProvider(false);
+      }
+    }
+  };
+
   const handleCancelDisclosure = () => {
     if (disclosureBusy) return;
     setDisclosureOpen(false);
     setDisclosureProvider(null);
     setDisclosureError(null);
-    pendingTranslationRef.current = null;
+    pendingAfterDisclosureRef.current = null;
   };
 
   const handleConfirmDisclosure = async () => {
@@ -674,12 +1038,22 @@ export function ReaderPage({
         translationRouteRef.current = refreshed;
         setTranslationRoute(refreshed);
       }
-      const pending = pendingTranslationRef.current;
-      pendingTranslationRef.current = null;
+      const pending = pendingAfterDisclosureRef.current;
+      pendingAfterDisclosureRef.current = null;
       setDisclosureOpen(false);
       setDisclosureProvider(null);
       if (pending) {
-        void runTranslation(pending.pageIndex, pending.priority, pending.blockIds);
+        if (pending.kind === "page") {
+          void runTranslation(
+            pending.pageIndex,
+            pending.priority,
+            pending.blockIds,
+          );
+        } else if (pending.kind === "whole") {
+          void startWholePaper();
+        } else {
+          void runSelectionTranslation(pending.text);
+        }
       }
     } catch (error) {
       setDisclosureError(normalizeError(error));
@@ -801,9 +1175,26 @@ export function ReaderPage({
               type="button"
               className="primary-button translate-page-button"
               onClick={() => void runTranslation(currentPage, "visible")}
-              disabled={!textModel || !currentPageModel || currentPageScanned}
+              disabled={
+                !textModel ||
+                !currentPageModel ||
+                currentPageScanned ||
+                wholeRun?.status === "running"
+              }
             >
               翻译本页
+            </button>
+            <button
+              type="button"
+              className="secondary-button translate-whole-button"
+              onClick={openWholePaperDialog}
+              disabled={
+                !textModel ||
+                wholeRun?.status === "running" ||
+                visibleRun !== null
+              }
+            >
+              翻译整篇
             </button>
             {visibleRun ? (
               <button
@@ -908,6 +1299,43 @@ export function ReaderPage({
         )}
       </div>
 
+      {wholeRun?.status === "running" ? (
+        <div className="whole-paper-controls" role="group" aria-label="整篇翻译控制">
+          <span role="status">整篇翻译进行中…</span>
+          <button
+            type="button"
+            onClick={handlePauseWholePaper}
+            disabled={!wholeRun.jobId}
+          >
+            暂停
+          </button>
+          <button
+            type="button"
+            onClick={handleCancelWholePaper}
+            disabled={!wholeRun.jobId}
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
+      {wholeRun?.status === "paused" ? (
+        <div className="whole-paper-controls" role="group" aria-label="整篇翻译控制">
+          <span role="status">
+            整篇翻译已暂停，已完成译文已保留；继续时复用缓存。
+          </span>
+          <button type="button" onClick={() => void startWholePaper()}>
+            继续翻译
+          </button>
+        </div>
+      ) : null}
+      {wholeRun?.status === "completed" && wholeRun.summary ? (
+        <p className="whole-paper-complete" role="status" aria-live="polite">
+          整篇翻译完成：已译 {wholeRun.summary.translatedCount}（缓存{" "}
+          {wholeRun.summary.cachedCount}）· 跳过 {wholeRun.summary.skippedCount} ·
+          失败 {wholeRun.summary.failedCount}
+        </p>
+      ) : null}
+
       {translationError ? (
         <div className="translation-error-banner" role="alert">
           <span>
@@ -921,20 +1349,109 @@ export function ReaderPage({
               打开设置
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => void runTranslation(currentPage, "visible")}
-          >
+          <button type="button" onClick={handleRetryTranslationError}>
             重试
           </button>
+          {translationRoute?.cloud &&
+          translationRoute.localOllama &&
+          translationError.kind !== "cancelled" ? (
+            <button
+              type="button"
+              onClick={() => void handleSwitchToLocalOllama()}
+              disabled={switchingProvider}
+            >
+              切换到本地 Ollama
+            </button>
+          ) : null}
         </div>
       ) : null}
 
       {selection ? (
-        <p className="selection-status" role="status" aria-live="polite">
-          选区：第 {selection.pageIndex + 1} 页，字符 {selection.textStart}–
-          {selection.textEnd}（{selection.quoteExact.length} 字符）
-        </p>
+        <>
+          <p className="selection-status" role="status" aria-live="polite">
+            选区：第 {selection.pageIndex + 1} 页，字符 {selection.textStart}–
+            {selection.textEnd}（{selection.quoteExact.length} 字符）
+          </p>
+          <div className="selection-toolbar" role="toolbar" aria-label="选区工具">
+            <span className="selection-toolbar-quote">
+              “{selection.quoteExact.slice(0, 80)}
+              {selection.quoteExact.length > 80 ? "…" : ""}”
+            </span>
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() =>
+                void runSelectionTranslation(selection.quoteExact)
+              }
+            >
+              翻译选区
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {selectionTranslation ? (
+        <section
+          className="selection-translation-panel"
+          role="region"
+          aria-label="选区翻译结果"
+          aria-live="polite"
+        >
+          <div className="selection-translation-header">
+            <strong>选区翻译（临时展示，不写回、不持久化）</strong>
+            <button
+              type="button"
+              aria-label="关闭选区翻译"
+              onClick={() => setSelectionTranslation(null)}
+            >
+              关闭
+            </button>
+          </div>
+          <p className="selection-translation-quote">
+            “{selectionTranslation.quote}”
+          </p>
+          {selectionTranslation.status === "loading" ? (
+            <p role="status">正在翻译选区…</p>
+          ) : null}
+          {selectionTranslation.status === "done" &&
+          selectionTranslation.result ? (
+            <p className="selection-translation-text">
+              {selectionTranslation.result.translatedText}
+            </p>
+          ) : null}
+          {selectionTranslation.status === "error" &&
+          selectionTranslation.error ? (
+            <div className="selection-translation-error" role="alert">
+              <span>
+                {selectionTranslation.error.message}
+                <span className="error-kind-inline">
+                  （{selectionTranslation.error.kind}）
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void runSelectionTranslation(selectionTranslation.quote)
+                }
+              >
+                重试
+              </button>
+              {translationRoute?.cloud && translationRoute.localOllama ? (
+                <button
+                  type="button"
+                  disabled={switchingProvider}
+                  onClick={() =>
+                    void handleSwitchToLocalOllama(
+                      selectionTranslation.quote,
+                    )
+                  }
+                >
+                  切换到本地 Ollama
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       {textModel && textModel.scannedPages.length > 0 ? (
@@ -1070,6 +1587,110 @@ export function ReaderPage({
               )}
             </aside>
           ) : null}
+        </div>
+      ) : null}
+
+      {wholeDialogOpen ? (
+        <div
+          className="dialog-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setWholeDialogOpen(false);
+            }
+          }}
+        >
+          <section
+            className="metadata-dialog whole-paper-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="整篇翻译确认"
+          >
+            <h2>整篇翻译确认</h2>
+            {wholePlanLoading ? (
+              <p role="status">正在统计页数与 Text Block…</p>
+            ) : null}
+            {wholePlanError ? (
+              <div role="alert" className="inline-error">
+                <p>无法读取整篇翻译计划：{wholePlanError.message}</p>
+                <button type="button" onClick={openWholePaperDialog}>
+                  重试
+                </button>
+              </div>
+            ) : null}
+            {wholePlan ? (
+              <>
+                <p>
+                  共 {wholePlan.totalPages} 页 · {wholePlan.totalBlocks} 个 Text
+                  Block
+                </p>
+                <p>
+                  可翻译 {wholePlan.translatableBlocks} · 已有缓存{" "}
+                  {wholePlan.cachedBlocks} · 待翻译 {wholePlan.pendingBlocks} ·
+                  跳过 {wholePlan.skippedBlocks}
+                </p>
+                {wholePlan.scannedPages.length > 0 ? (
+                  <p>
+                    扫描页（无文本层）已跳过：第{" "}
+                    {wholePlan.scannedPages
+                      .map((pageIndex) => pageIndex + 1)
+                      .join("、")}{" "}
+                    页
+                  </p>
+                ) : null}
+                {wholePlan.costEstimate ? (
+                  <p className="whole-paper-cost">
+                    预计费用：$
+                    {wholePlan.costEstimate.estimatedCost.toFixed(4)}
+                    （输入约 {wholePlan.costEstimate.inputTokens} tokens，输出约{" "}
+                    {wholePlan.costEstimate.outputTokens} tokens；USD / 百万
+                    token：输入 $
+                    {wholePlan.costEstimate.inputPricePerMillion}，输出 $
+                    {wholePlan.costEstimate.outputPricePerMillion}）
+                  </p>
+                ) : null}
+                {!wholePlan.routeConfigured &&
+                wholePlan.pendingBlocks > 0 ? (
+                  <div role="alert" className="inline-error">
+                    <span>
+                      {wholePlan.message ??
+                        "尚未配置翻译默认；请在设置中选择 Provider 与模型"}
+                    </span>
+                    {onOpenSettings ? (
+                      <button type="button" onClick={onOpenSettings}>
+                        打开设置
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className="field-hint">
+                  确认后才会向 Provider 发起请求；已成功的 Text Block
+                  会复用缓存，暂停或取消不会丢失已完成译文。
+                </p>
+              </>
+            ) : null}
+            <div className="dialog-actions">
+              <button
+                type="button"
+                onClick={() => setWholeDialogOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={
+                  !wholePlan ||
+                  wholePlanLoading ||
+                  (!wholePlan.routeConfigured &&
+                    wholePlan.pendingBlocks > 0)
+                }
+                onClick={() => void startWholePaper()}
+              >
+                开始翻译
+              </button>
+            </div>
+          </section>
         </div>
       ) : null}
 

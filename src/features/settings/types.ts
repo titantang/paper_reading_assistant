@@ -135,6 +135,8 @@ export interface GeneralSettings {
   explanationLanguage: string;
   customInstructions: string;
   autoTranslateCurrentPage: boolean;
+  translationInputPricePerMillion?: number | null;
+  translationOutputPricePerMillion?: number | null;
   basePromptVersion: string;
 }
 
@@ -143,4 +145,6 @@ export interface UpdateGeneralSettingsInput {
   explanationLanguage?: string;
   customInstructions?: string;
   autoTranslateCurrentPage?: boolean;
+  translationInputPricePerMillion?: number | null;
+  translationOutputPricePerMillion?: number | null;
 }

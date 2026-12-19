@@ -7,8 +7,11 @@ import {
   makeBackend as makeFixtureBackend,
   makeGeneralSettings,
   makeProvider,
+  makeSelectionTranslationResult,
   makeTranslationRoute,
   makeTranslationSummary,
+  makeWholePaperPlan,
+  makeWholePaperSummary,
 } from "../../test/backendFixtures";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
@@ -16,14 +19,18 @@ import { useNavigationStore } from "../settings/navigationStore";
 import { useSettingsStore } from "../settings/settingsStore";
 import type { PdfViewerProps } from "./PdfViewer";
 import type { DocumentTextModel } from "./text/types";
+import type { PageTextSelection } from "./types";
 import type {
   TranslationEvent,
   TranslationRunSummary,
+  WholePaperEvent,
+  WholePaperSummary,
 } from "./translation/types";
 
 const harness = vi.hoisted(() => ({
   model: null as unknown,
   scrollTarget: { pageIndex: 0, pageOffset: 0 },
+  selection: null as unknown,
 }));
 
 vi.mock("./PdfViewer", async () => {
@@ -56,6 +63,17 @@ vi.mock("./PdfViewer", async () => {
               }),
           },
           "模拟滚动进度",
+        ),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () =>
+              props.onSelectionChange?.(
+                harness.selection as PageTextSelection | null,
+              ),
+          },
+          "模拟文本选区",
         ),
       ),
   };
@@ -208,6 +226,7 @@ describe("Reader immersive translation", () => {
     resetStores();
     harness.model = makeModel();
     harness.scrollTarget = { pageIndex: 0, pageOffset: 0 };
+    harness.selection = null;
   });
 
   it("shows the provider and local/cloud badge and never translates on open or mode switching", async () => {
@@ -643,5 +662,583 @@ describe("Reader immersive translation", () => {
       }),
       expect.any(Function),
     );
+  });
+
+  it("confirms whole-paper translation with page/block counts and configured cost estimate", async () => {
+    const translationWholePaperPlan = vi.fn().mockResolvedValue(
+      makeWholePaperPlan({
+        costEstimate: {
+          inputTokens: 1000,
+          outputTokens: 1200,
+          inputPricePerMillion: 2,
+          outputPricePerMillion: 8,
+          estimatedCost: 0.0116,
+          currency: "USD",
+        },
+      }),
+    );
+    const translateWholePaper = vi.fn(
+      async (
+        _paperId: string,
+        onEvent: (event: WholePaperEvent) => void,
+      ): Promise<WholePaperSummary> => {
+        const jobId = "0193b1a0-0000-7000-8000-000000000098";
+        onEvent({
+          type: "started",
+          jobId,
+          providerId: "mock",
+          providerLabel: "Deterministic Mock",
+          model: "mock-fast",
+          local: true,
+          cloud: false,
+          targetLanguage: "zh-CN",
+          promptVersion: "translation-v1",
+          totalPages: 3,
+          totalBlocks: 8,
+          pendingBlocks: 6,
+        });
+        onEvent({
+          type: "completed",
+          jobId,
+          totalPages: 3,
+          translatedCount: 0,
+          cachedCount: 0,
+          skippedCount: 0,
+          failedCount: 0,
+          scannedPages: [],
+          paused: false,
+          cancelled: false,
+        });
+        return makeWholePaperSummary({ jobId });
+      },
+    );
+    const backend = baseBackend({
+      translationWholePaperPlan,
+      translateWholePaper,
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+
+    await user.click(screen.getByRole("button", { name: "翻译整篇" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "整篇翻译确认",
+    });
+    expect(await within(dialog).findByText(/共 3 页/)).toHaveTextContent(
+      "8 个 Text Block",
+    );
+    expect(within(dialog).getByText(/已有缓存 1/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/待翻译 6/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/预计费用：\$0\.0116/)).toBeInTheDocument();
+    expect(translationWholePaperPlan).toHaveBeenCalledWith(PAPER_ID);
+    expect(translateWholePaper).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "开始翻译" }));
+    await waitFor(() =>
+      expect(translateWholePaper).toHaveBeenCalledWith(
+        PAPER_ID,
+        expect.any(Function),
+      ),
+    );
+  });
+
+  it("omits the cost estimate when prices are not configured", async () => {
+    const backend = baseBackend({
+      translationWholePaperPlan: vi
+        .fn()
+        .mockResolvedValue(makeWholePaperPlan({ costEstimate: null })),
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+    await user.click(screen.getByRole("button", { name: "翻译整篇" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "整篇翻译确认",
+    });
+    expect(await within(dialog).findByText(/共 3 页/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/预计费用/)).toBeNull();
+  });
+
+  it("pauses whole-paper translation, resumes from cache, and cancels explicitly", async () => {
+    const events: Array<(event: WholePaperEvent) => void> = [];
+    let resolveFirst: (summary: WholePaperSummary) => void = () => {};
+    const translateWholePaper = vi.fn(
+      (
+        _paperId: string,
+        onEvent: (event: WholePaperEvent) => void,
+      ): Promise<WholePaperSummary> => {
+        events.push(onEvent);
+        if (events.length === 1) {
+          return new Promise<WholePaperSummary>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        if (events.length === 2) {
+          onEvent({
+            type: "block",
+            blockId: "p1-b0-body",
+            pageIndex: 1,
+            status: "translated",
+            translatedText: "恢复后的第二页译文",
+          });
+          return Promise.resolve(
+            makeWholePaperSummary({
+              jobId: "0193b1a0-0000-7000-8000-000000000097",
+              translatedCount: 4,
+              cachedCount: 2,
+            }),
+          );
+        }
+        return new Promise<WholePaperSummary>(() => {});
+      },
+    );
+    const translationPause = vi.fn().mockResolvedValue(true);
+    const translationCancel = vi.fn().mockResolvedValue(true);
+    const backend = baseBackend({
+      translateWholePaper,
+      translationPause,
+      translationCancel,
+      translationWholePaperPlan: vi
+        .fn()
+        .mockResolvedValue(makeWholePaperPlan({ costEstimate: null })),
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+
+    await user.click(screen.getByRole("button", { name: "翻译整篇" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "整篇翻译确认",
+    });
+    await within(dialog).findByText(/共 3 页/);
+    await user.click(within(dialog).getByRole("button", { name: "开始翻译" }));
+    await waitFor(() => expect(translateWholePaper).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      events[0]({
+        type: "started",
+        jobId: "0193b1a0-0000-7000-8000-000000000096",
+        providerId: "mock",
+        providerLabel: "Deterministic Mock",
+        model: "mock-fast",
+        local: true,
+        cloud: false,
+        targetLanguage: "zh-CN",
+        promptVersion: "translation-v1",
+        totalPages: 3,
+        totalBlocks: 8,
+        pendingBlocks: 6,
+      });
+      events[0]({
+        type: "block",
+        blockId: "p0-b0-title",
+        pageIndex: 0,
+        status: "translated",
+        translatedText: "已完成的标题译文",
+      });
+    });
+    const controls = await screen.findByRole("group", {
+      name: "整篇翻译控制",
+    });
+    await user.click(within(controls).getByRole("button", { name: "暂停" }));
+    expect(translationPause).toHaveBeenCalledWith(
+      "0193b1a0-0000-7000-8000-000000000096",
+    );
+    await act(async () => {
+      events[0]({
+        type: "completed",
+        jobId: "0193b1a0-0000-7000-8000-000000000096",
+        totalPages: 3,
+        translatedCount: 1,
+        cachedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        scannedPages: [],
+        paused: true,
+        cancelled: false,
+      });
+      resolveFirst(makeWholePaperSummary({ paused: true, translatedCount: 1 }));
+    });
+
+    const resume = await screen.findByRole("button", { name: "继续翻译" });
+    await user.click(resume);
+    await waitFor(() => expect(translateWholePaper).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText(/整篇翻译完成：已译 4（缓存 2）/),
+    ).toBeInTheDocument();
+
+    // Start a fresh confirmed run to verify explicit cancellation.
+    await user.click(screen.getByRole("button", { name: "翻译整篇" }));
+    const dialogAgain = await screen.findByRole("dialog", {
+      name: "整篇翻译确认",
+    });
+    await within(dialogAgain).findByText(/共 3 页/);
+    await user.click(
+      within(dialogAgain).getByRole("button", { name: "开始翻译" }),
+    );
+    await waitFor(() => expect(translateWholePaper).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      events[2]({
+        type: "started",
+        jobId: "0193b1a0-0000-7000-8000-000000000095",
+        providerId: "mock",
+        providerLabel: "Deterministic Mock",
+        model: "mock-fast",
+        local: true,
+        cloud: false,
+        targetLanguage: "zh-CN",
+        promptVersion: "translation-v1",
+        totalPages: 3,
+        totalBlocks: 8,
+        pendingBlocks: 6,
+      });
+    });
+    const cancelControls = await screen.findByRole("group", {
+      name: "整篇翻译控制",
+    });
+    await user.click(within(cancelControls).getByRole("button", { name: "取消" }));
+    expect(translationCancel).toHaveBeenCalledWith(
+      "0193b1a0-0000-7000-8000-000000000095",
+    );
+  });
+
+  it("offers explicit retry and switch to local Ollama after cloud failure without auto switching", async () => {
+    const cloudProvider = makeProvider({
+      id: "openai",
+      label: "OpenAI",
+      cloud: true,
+      local: false,
+      saved: true,
+      hasKey: true,
+      keyHint: "…abcd",
+      privacy: {
+        requiresDisclosure: true,
+        acknowledged: true,
+        acknowledgedVersion: "2026-12-19.1",
+        acknowledgementOutdated: false,
+        disclosure: {
+          version: "2026-12-19.1",
+          providerLabel: "OpenAI",
+          endpoint: "https://api.openai.com/v1",
+          whatIsSent: "发送当前页 Text Block",
+          neverSent: "绝不发送整份 PDF",
+          trainingRetention: "OpenAI 留存说明",
+          deepseekWarning: null,
+        },
+      },
+    });
+    const cloudRoute = makeTranslationRoute({
+      provider: cloudProvider,
+      providerId: "openai",
+      providerLabel: "OpenAI",
+      model: "gpt-6-luna",
+      local: false,
+      cloud: true,
+      localOllama: {
+        providerId: "ollama",
+        providerLabel: "Ollama（本地）",
+        model: "translategemma:12b",
+      },
+    });
+    const localRoute = makeTranslationRoute();
+    const translatePage = vi
+      .fn()
+      .mockRejectedValueOnce({ kind: "network", message: "云端连接失败" })
+      .mockResolvedValue(makeTranslationSummary({ jobId: "job-local" }));
+    const translationSwitchToLocalOllama = vi
+      .fn()
+      .mockResolvedValue(localRoute);
+    const backend = baseBackend({
+      translationRoute: vi.fn().mockResolvedValue(cloudRoute),
+      translatePage,
+      translationSwitchToLocalOllama,
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+    const bar = await screen.findByLabelText("翻译状态与 Provider");
+    expect(await within(bar).findByText("云端")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "翻译本页" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("云端连接失败");
+    expect(
+      within(alert).getByRole("button", { name: "重试" }),
+    ).toBeInTheDocument();
+    const switchButton = within(alert).getByRole("button", {
+      name: "切换到本地 Ollama",
+    });
+    expect(translationSwitchToLocalOllama).not.toHaveBeenCalled();
+
+    await user.click(switchButton);
+    await waitFor(() =>
+      expect(translationSwitchToLocalOllama).toHaveBeenCalledWith(PAPER_ID),
+    );
+    await waitFor(() => expect(translatePage).toHaveBeenCalledTimes(2));
+    expect(await within(bar).findByText("本地")).toBeInTheDocument();
+  });
+
+  it("hides the local Ollama switch when local Ollama is not configured", async () => {
+    const cloudProvider = makeProvider({
+      id: "openai",
+      label: "OpenAI",
+      cloud: true,
+      local: false,
+      saved: true,
+      hasKey: true,
+      keyHint: "…abcd",
+      privacy: {
+        requiresDisclosure: true,
+        acknowledged: true,
+        acknowledgementOutdated: false,
+        acknowledgedVersion: "2026-12-19.1",
+        disclosure: {
+          version: "2026-12-19.1",
+          providerLabel: "OpenAI",
+          endpoint: "https://api.openai.com/v1",
+          whatIsSent: "发送当前页 Text Block",
+          neverSent: "绝不发送整份 PDF",
+          trainingRetention: "OpenAI 留存说明",
+          deepseekWarning: null,
+        },
+      },
+    });
+    const cloudRoute = makeTranslationRoute({
+      provider: cloudProvider,
+      providerId: "openai",
+      providerLabel: "OpenAI",
+      model: "gpt-6-luna",
+      local: false,
+      cloud: true,
+      localOllama: null,
+    });
+    const backend = baseBackend({
+      translationRoute: vi.fn().mockResolvedValue(cloudRoute),
+      translatePage: vi
+        .fn()
+        .mockRejectedValue({ kind: "network", message: "云端连接失败" }),
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+    await user.click(screen.getByRole("button", { name: "翻译本页" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("button", { name: "重试" })).toBeInTheDocument();
+    expect(
+      within(alert).queryByRole("button", { name: "切换到本地 Ollama" }),
+    ).toBeNull();
+  });
+
+  it("translates a Selection on demand as a transient result without page requests or writeback", async () => {
+    harness.selection = {
+      pageIndex: 0,
+      textStart: 0,
+      textEnd: 16,
+      quoteExact: "A body paragraph.",
+      rects: [[0.1, 0.2, 0.5, 0.3]],
+    };
+    const translateSelection = vi
+      .fn()
+      .mockResolvedValue(
+        makeSelectionTranslationResult({ translatedText: "选区即时译文" }),
+      );
+    const translatePage = vi.fn();
+    const translationCachedPage = vi.fn().mockResolvedValue({
+      routeConfigured: true,
+      targetLanguage: "zh-CN",
+      blocks: [],
+    });
+    const backend = baseBackend({
+      translateSelection,
+      translatePage,
+      translationCachedPage,
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+    const cachedCallsBefore = translationCachedPage.mock.calls.length;
+
+    await user.click(screen.getByRole("button", { name: "模拟文本选区" }));
+    const toolbar = await screen.findByRole("toolbar", { name: "选区工具" });
+    await user.click(within(toolbar).getByRole("button", { name: "翻译选区" }));
+    await waitFor(() =>
+      expect(translateSelection).toHaveBeenCalledWith({
+        paperId: PAPER_ID,
+        text: "A body paragraph.",
+      }),
+    );
+    expect(await screen.findByText("选区即时译文")).toBeInTheDocument();
+    expect(translatePage).not.toHaveBeenCalled();
+    expect(translationCachedPage.mock.calls.length).toBe(cachedCallsBefore);
+
+    await user.click(screen.getByRole("button", { name: "阅读顺序侧栏" }));
+    const sidebar = screen.getByLabelText("翻译阅读顺序侧栏");
+    expect(
+      within(sidebar).getByTestId("sidebar-block-p0-b1-body"),
+    ).toHaveAttribute("data-status", "untranslated");
+  });
+
+  it("shows retry and optional local Ollama switch for a failed Selection translation", async () => {
+    harness.selection = {
+      pageIndex: 0,
+      textStart: 0,
+      textEnd: 16,
+      quoteExact: "A body paragraph.",
+      rects: [[0.1, 0.2, 0.5, 0.3]],
+    };
+    const cloudProvider = makeProvider({
+      id: "openai",
+      label: "OpenAI",
+      cloud: true,
+      local: false,
+      saved: true,
+      hasKey: true,
+      keyHint: "…abcd",
+      privacy: {
+        requiresDisclosure: true,
+        acknowledged: true,
+        acknowledgementOutdated: false,
+        acknowledgedVersion: "2026-12-19.1",
+        disclosure: {
+          version: "2026-12-19.1",
+          providerLabel: "OpenAI",
+          endpoint: "https://api.openai.com/v1",
+          whatIsSent: "发送选区文本",
+          neverSent: "绝不发送整份 PDF",
+          trainingRetention: "OpenAI 留存说明",
+          deepseekWarning: null,
+        },
+      },
+    });
+    const cloudRoute = makeTranslationRoute({
+      provider: cloudProvider,
+      providerId: "openai",
+      providerLabel: "OpenAI",
+      model: "gpt-6-luna",
+      local: false,
+      cloud: true,
+      localOllama: {
+        providerId: "ollama",
+        providerLabel: "Ollama（本地）",
+        model: "translategemma:12b",
+      },
+    });
+    const translateSelection = vi
+      .fn()
+      .mockRejectedValueOnce({ kind: "auth", message: "云端认证失败" })
+      .mockResolvedValue(
+        makeSelectionTranslationResult({ translatedText: "重试后的选区译文" }),
+      );
+    const translationSwitchToLocalOllama = vi.fn();
+    const backend = baseBackend({
+      translationRoute: vi.fn().mockResolvedValue(cloudRoute),
+      translateSelection,
+      translationSwitchToLocalOllama,
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+    await user.click(screen.getByRole("button", { name: "模拟文本选区" }));
+    const toolbar = await screen.findByRole("toolbar", { name: "选区工具" });
+    await user.click(within(toolbar).getByRole("button", { name: "翻译选区" }));
+    const region = await screen.findByRole("region", { name: "选区翻译结果" });
+    expect(await within(region).findByText(/云端认证失败/)).toBeInTheDocument();
+    expect(
+      within(region).getByRole("button", { name: "重试" }),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByRole("button", { name: "切换到本地 Ollama" }),
+    ).toBeInTheDocument();
+    expect(translationSwitchToLocalOllama).not.toHaveBeenCalled();
+
+    await user.click(within(region).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(translateSelection).toHaveBeenCalledTimes(2));
+    expect(
+      await within(region).findByText("重试后的选区译文"),
+    ).toBeInTheDocument();
+  });
+
+  it("gates first cloud Selection translation behind the disclosure modal", async () => {
+    harness.selection = {
+      pageIndex: 0,
+      textStart: 0,
+      textEnd: 16,
+      quoteExact: "A body paragraph.",
+      rects: [[0.1, 0.2, 0.5, 0.3]],
+    };
+    const cloudProvider = makeProvider({
+      id: "openai",
+      label: "OpenAI",
+      cloud: true,
+      local: false,
+      saved: true,
+      hasKey: true,
+      keyHint: "…abcd",
+      privacy: {
+        requiresDisclosure: true,
+        acknowledged: false,
+        acknowledgementOutdated: false,
+        acknowledgedVersion: null,
+        disclosure: {
+          version: "2026-12-19.1",
+          providerLabel: "OpenAI",
+          endpoint: "https://api.openai.com/v1",
+          whatIsSent: "发送选区文本",
+          neverSent: "绝不发送整份 PDF",
+          trainingRetention: "OpenAI 留存说明",
+          deepseekWarning: null,
+        },
+      },
+    });
+    const unacknowledgedRoute = makeTranslationRoute({
+      provider: cloudProvider,
+      providerId: "openai",
+      providerLabel: "OpenAI",
+      model: "gpt-6-luna",
+      local: false,
+      cloud: true,
+    });
+    const acknowledgedRoute = makeTranslationRoute({
+      ...unacknowledgedRoute,
+      provider: {
+        ...cloudProvider,
+        privacy: {
+          ...cloudProvider.privacy,
+          acknowledged: true,
+          acknowledgedVersion: "2026-12-19.1",
+        },
+      },
+    });
+    const translationRoute = vi
+      .fn()
+      .mockResolvedValueOnce(unacknowledgedRoute)
+      .mockResolvedValue(acknowledgedRoute);
+    const settingsAcknowledgeDisclosure = vi
+      .fn()
+      .mockResolvedValue({ providers: [], taskDefaults: {}, privacyAcknowledgements: [] });
+    const translateSelection = vi
+      .fn()
+      .mockResolvedValue(
+        makeSelectionTranslationResult({ translatedText: "披露后的选区译文" }),
+      );
+    const backend = baseBackend({
+      translationRoute,
+      settingsAcknowledgeDisclosure,
+      translateSelection,
+    });
+    const user = await openReader(backend);
+    await loadModel(user);
+    await user.click(screen.getByRole("button", { name: "模拟文本选区" }));
+    const toolbar = await screen.findByRole("toolbar", { name: "选区工具" });
+    await user.click(within(toolbar).getByRole("button", { name: "翻译选区" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /云端隐私披露 — OpenAI/,
+    });
+    expect(translateSelection).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "我已知悉并继续" }),
+    );
+    await waitFor(() =>
+      expect(settingsAcknowledgeDisclosure).toHaveBeenCalledWith("openai"),
+    );
+    await waitFor(() =>
+      expect(translateSelection).toHaveBeenCalledWith({
+        paperId: PAPER_ID,
+        text: "A body paragraph.",
+      }),
+    );
+    expect(await screen.findByText("披露后的选区译文")).toBeInTheDocument();
   });
 });

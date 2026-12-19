@@ -125,6 +125,11 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-translation-cached-page",
             "allow-translation-translate-page",
             "allow-translation-cancel",
+            "allow-translation-pause",
+            "allow-translation-whole-paper-plan",
+            "allow-translation-translate-whole-paper",
+            "allow-translation-translate-selection",
+            "allow-translation-switch-to-local-ollama",
         ]
     );
     let forbidden = [
@@ -197,6 +202,11 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "translation_cached_page",
         "translation_translate_page",
         "translation_cancel",
+        "translation_pause",
+        "translation_whole_paper_plan",
+        "translation_translate_whole_paper",
+        "translation_translate_selection",
+        "translation_switch_to_local_ollama",
     ] {
         assert!(
             build_rs.contains(&format!("\"{command}\"")),
@@ -248,6 +258,11 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::translation::translation_cached_page"));
     assert!(lib_rs.contains("commands::translation::translation_translate_page"));
     assert!(lib_rs.contains("commands::translation::translation_cancel"));
+    assert!(lib_rs.contains("commands::translation::translation_pause"));
+    assert!(lib_rs.contains("commands::translation::translation_whole_paper_plan"));
+    assert!(lib_rs.contains("commands::translation::translation_translate_whole_paper"));
+    assert!(lib_rs.contains("commands::translation::translation_translate_selection"));
+    assert!(lib_rs.contains("commands::translation::translation_switch_to_local_ollama"));
     for forbidden in [
         "tauri_plugin_fs",
         "tauri_plugin_http",
