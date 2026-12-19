@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal capability set for the main window: core plus native dialog open/save and the allowlisted library/job commands.",
+  "description": "Minimal capability set for the main window: core plus native dialog open/save and the allowlisted library, reader, job, provider, and privacy commands.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -15,6 +15,17 @@
     "allow-reader-open-paper",
     "allow-reader-save-progress",
     "allow-reader-pdf-bytes",
-    "allow-job-cancel"
+    "allow-job-cancel",
+    "allow-providers-snapshot",
+    "allow-provider-save-config",
+    "allow-provider-save-key",
+    "allow-provider-delete-key",
+    "allow-provider-delete",
+    "allow-provider-test-connection",
+    "allow-provider-refresh-models",
+    "allow-provider-ollama-probe",
+    "allow-settings-set-task-default",
+    "allow-settings-privacy-acknowledge",
+    "allow-settings-privacy-revoke"
   ]
 }

@@ -3,6 +3,8 @@ import { LibraryPage } from "./features/library/LibraryPage";
 import { MetadataDialog } from "./features/library/MetadataDialog";
 import { useLibraryStore } from "./features/library/libraryStore";
 import { ReaderPage } from "./features/reader/ReaderPage";
+import { useNavigationStore } from "./features/settings/navigationStore";
+import { SettingsView } from "./features/settings/SettingsView";
 import { tauriBackend, type Backend } from "./lib/backend";
 import { subscribeTauriFileDrop, type FileDropSubscription } from "./lib/fileDrop";
 import "./app.css";
@@ -18,6 +20,8 @@ export function App({
 }: AppProps) {
   const papers = useLibraryStore((state) => state.papers);
   const load = useLibraryStore((state) => state.load);
+  const view = useNavigationStore((state) => state.view);
+  const openSettings = useNavigationStore((state) => state.openSettings);
 
   const importPhase = useLibraryStore((state) => state.importPhase);
   const draft = useLibraryStore((state) => state.draft);
@@ -38,6 +42,17 @@ export function App({
   useEffect(() => {
     void load(backend);
   }, [backend, load]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        openSettings();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openSettings]);
 
   useEffect(() => {
     let disposed = false;
@@ -63,6 +78,10 @@ export function App({
     };
   }, [backend, subscribeFileDrop]);
 
+  if (view === "settings") {
+    return <SettingsView backend={backend} />;
+  }
+
   return (
     <div className={`app-shell${openedPaper ? " app-shell-reader" : ""}`}>
       {openedPaper ? null : (
@@ -71,9 +90,14 @@ export function App({
             <p className="eyebrow">Paper Reading Assistant</p>
             <h1>文库</h1>
           </div>
-          <span className="paper-count" aria-live="polite">
-            {papers.length} 篇论文
-          </span>
+          <div className="header-actions">
+            <span className="paper-count" aria-live="polite">
+              {papers.length} 篇论文
+            </span>
+            <button type="button" onClick={() => openSettings()}>
+              设置
+            </button>
+          </div>
         </header>
       )}
 
@@ -97,6 +121,7 @@ export function App({
           paper={openedPaper}
           backend={backend}
           onClose={closePaper}
+          onOpenSettings={() => openSettings()}
         />
       ) : (
         <LibraryPage backend={backend} />

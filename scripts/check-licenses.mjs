@@ -39,6 +39,10 @@ const TRANSITIVE_EXCEPTIONS = new Map([
     "blueoak-1.0.0",
     "BlueOak-1.0.0 (permissive; transitive dependency of jsdom's lru-cache)",
   ],
+  [
+    "cdla-permissive-2.0",
+    "CDLA-Permissive-2.0 (permissive data license; transitive dependency of rustls-platform-verifier's bundled root certificates)",
+  ],
 ]);
 
 function tokenize(expression) {

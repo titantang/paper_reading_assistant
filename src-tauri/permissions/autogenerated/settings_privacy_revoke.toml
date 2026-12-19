@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-settings-privacy-revoke"
+description = "Enables the settings_privacy_revoke command without any pre-configured scope."
+commands.allow = ["settings_privacy_revoke"]
+
+[[permission]]
+identifier = "deny-settings-privacy-revoke"
+description = "Denies the settings_privacy_revoke command without any pre-configured scope."
+commands.deny = ["settings_privacy_revoke"]

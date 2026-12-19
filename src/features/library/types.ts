@@ -1,3 +1,5 @@
+export type { AppErrorEnvelope } from "../../lib/errors";
+
 export interface PaperSummary {
   id: string;
   title: string;
@@ -53,14 +55,4 @@ export type ImportOutcome =
 export interface UpdatePaperMetadataRequest {
   paperId: string;
   metadata: PaperMetadata;
-}
-
-export interface AppErrorEnvelope {
-  kind: string;
-  message: string;
-  retryable?: boolean;
-  retryAfterSec?: number;
-  provider?: string;
-  field?: string;
-  action?: string;
 }

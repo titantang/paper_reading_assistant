@@ -1,5 +1,7 @@
 import { useMemo, useState, type DragEvent } from "react";
 import type { Backend } from "../../lib/backend";
+import { parseSettingsAction } from "../../lib/errors";
+import { useNavigationStore } from "../settings/navigationStore";
 import { useLibraryStore } from "./libraryStore";
 import type { PaperSummary } from "./types";
 
@@ -63,6 +65,8 @@ export function LibraryPage({ backend }: { backend: Backend }) {
   const pickAndPrepare = useLibraryStore((state) => state.pickAndPrepare);
   const openPaper = useLibraryStore((state) => state.openPaper);
   const beginEditMetadata = useLibraryStore((state) => state.beginEditMetadata);
+  const openSettings = useNavigationStore((state) => state.openSettings);
+  const errorSettingsSection = error ? parseSettingsAction(error.action) : null;
 
   const [search, setSearch] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
@@ -140,9 +144,19 @@ export function LibraryPage({ backend }: { backend: Backend }) {
           <p className="error-kind">
             错误类型：<span>{error.kind}</span>
           </p>
-          <button type="button" onClick={() => void load(backend)}>
-            重试
-          </button>
+          <div className="provider-actions">
+            <button type="button" onClick={() => void load(backend)}>
+              重试
+            </button>
+            {errorSettingsSection ? (
+              <button
+                type="button"
+                onClick={() => openSettings(errorSettingsSection)}
+              >
+                打开设置
+              </button>
+            ) : null}
+          </div>
         </section>
       ) : null}
 

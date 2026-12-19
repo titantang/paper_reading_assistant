@@ -35,9 +35,15 @@ export interface ReaderPageProps {
   paper: PaperSummary;
   backend: Backend;
   onClose: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function ReaderPage({ paper, backend, onClose }: ReaderPageProps) {
+export function ReaderPage({
+  paper,
+  backend,
+  onClose,
+  onOpenSettings,
+}: ReaderPageProps) {
   const applyPaperUpdate = useLibraryStore((state) => state.applyPaperUpdate);
   const [status, setStatus] = useState<"opening" | "ready" | "error">("opening");
   const [openError, setOpenError] = useState<AppErrorEnvelope | null>(null);
@@ -291,6 +297,15 @@ export function ReaderPage({ paper, backend, onClose }: ReaderPageProps) {
               {pageCount > 0 ? ` / ${pageCount}` : ""} 页
             </span>
           </div>
+        ) : null}
+        {onOpenSettings ? (
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={onOpenSettings}
+          >
+            设置
+          </button>
         ) : null}
       </header>
 

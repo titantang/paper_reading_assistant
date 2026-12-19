@@ -1,0 +1,131 @@
+export type ProviderKind = "openai_compatible" | "anthropic" | "ollama";
+export type ProviderPreset = "openai" | "anthropic" | "deepseek" | "ollama";
+
+export interface Capabilities {
+  local: boolean;
+  cloud: boolean;
+  streaming: boolean;
+  jsonSchema: boolean;
+  jsonObject: boolean;
+  promptCache: boolean;
+  reasoningToggle: boolean;
+  contextWindow: number;
+  maxOutputTokens: number;
+}
+
+export interface DisclosureCopy {
+  version: string;
+  providerLabel: string;
+  endpoint: string;
+  whatIsSent: string;
+  neverSent: string;
+  trainingRetention: string;
+  deepseekWarning?: string | null;
+}
+
+export interface ProviderPrivacyStatus {
+  requiresDisclosure: boolean;
+  acknowledged: boolean;
+  acknowledgementOutdated: boolean;
+  acknowledgedVersion?: string | null;
+  disclosure: DisclosureCopy;
+}
+
+export interface ProviderSummary {
+  id: string;
+  preset?: ProviderPreset | null;
+  kind: ProviderKind;
+  label: string;
+  baseUrl: string;
+  saved: boolean;
+  hasKey: boolean;
+  keyHint?: string | null;
+  models: string[];
+  enabled: boolean;
+  local: boolean;
+  cloud: boolean;
+  deepseekRisk: boolean;
+  riskNotice?: string | null;
+  capabilities: Capabilities;
+  privacy: ProviderPrivacyStatus;
+  isPreset: boolean;
+  canDelete: boolean;
+}
+
+export interface TaskDefault {
+  providerId: string;
+  model: string;
+}
+
+export interface TaskDefaults {
+  translation: TaskDefault | null;
+  explanation: TaskDefault | null;
+}
+
+export interface PrivacyAcknowledgement {
+  providerId: string;
+  baseUrl: string;
+  disclosureVersion: string;
+  acknowledgedAt: string;
+}
+
+export interface ProvidersSnapshot {
+  providers: ProviderSummary[];
+  taskDefaults: TaskDefaults;
+  privacyAcknowledgements: PrivacyAcknowledgement[];
+  disclosureVersion: string;
+}
+
+export interface ProviderConfigInput {
+  id?: string | null;
+  preset?: ProviderPreset | null;
+  kind: ProviderKind;
+  label: string;
+  baseUrl: string;
+  enabled?: boolean | null;
+}
+
+export interface ProviderSaveKeyInput {
+  config: ProviderConfigInput;
+  apiKey: string;
+}
+
+export interface ProviderTestInput {
+  providerId?: string | null;
+  preset?: ProviderPreset | null;
+  kind: ProviderKind;
+  baseUrl: string;
+  apiKey?: string | null;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  models: string[];
+  message: string;
+}
+
+export interface DeleteProviderResult {
+  providerId: string;
+  clearedDefaults: string[];
+  cancelledJobs: string[];
+  message: string;
+}
+
+export interface ProviderDeleteInput {
+  providerId: string;
+  clearDefaults: boolean;
+}
+
+export type OllamaStatus = "running" | "not_detected" | "unavailable";
+
+export interface OllamaProbeResult {
+  status: OllamaStatus;
+  models: string[];
+}
+
+export type TaskSlot = "translation" | "explanation";
+
+export interface SetTaskDefaultInput {
+  task: TaskSlot;
+  default: TaskDefault | null;
+}

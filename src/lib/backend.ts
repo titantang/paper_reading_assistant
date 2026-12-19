@@ -12,6 +12,19 @@ import type {
   ReadingProgress,
   SaveReadingProgressRequest,
 } from "../features/reader/types";
+import type {
+  DeleteProviderResult,
+  OllamaProbeResult,
+  ProviderConfigInput,
+  ProviderDeleteInput,
+  ProviderSaveKeyInput,
+  ProviderSummary,
+  ProvidersSnapshot,
+  ProviderTestInput,
+  SetTaskDefaultInput,
+  TaskDefaults,
+  TestConnectionResult,
+} from "../features/settings/types";
 
 /**
  * Typed seam for Rust-owned commands. The webview only calls allowlisted
@@ -28,6 +41,20 @@ export interface Backend {
     request: SaveReadingProgressRequest,
   ): Promise<ReadingProgress>;
   loadPdfBytes(paperId: string): Promise<Uint8Array>;
+  providersSnapshot(): Promise<ProvidersSnapshot>;
+  providerSaveConfig(input: ProviderConfigInput): Promise<ProviderSummary>;
+  providerSaveKey(input: ProviderSaveKeyInput): Promise<ProviderSummary>;
+  providerDeleteKey(providerId: string): Promise<ProviderSummary>;
+  providerDelete(input: ProviderDeleteInput): Promise<DeleteProviderResult>;
+  providerTestConnection(input: ProviderTestInput): Promise<TestConnectionResult>;
+  providerRefreshModels(providerId: string): Promise<ProviderSummary>;
+  providerProbeOllama(baseUrl?: string | null): Promise<OllamaProbeResult>;
+  settingsSetTaskDefault(input: SetTaskDefaultInput): Promise<TaskDefaults>;
+  settingsAcknowledgeDisclosure(providerId: string): Promise<ProvidersSnapshot>;
+  settingsRevokeDisclosure(
+    providerId: string,
+    baseUrl?: string | null,
+  ): Promise<ProvidersSnapshot>;
 }
 
 export const tauriBackend: Backend = {
@@ -49,4 +76,28 @@ export const tauriBackend: Backend = {
     });
     return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
   },
+  providersSnapshot: () => invoke<ProvidersSnapshot>("providers_snapshot"),
+  providerSaveConfig: (input) =>
+    invoke<ProviderSummary>("provider_save_config", { input }),
+  providerSaveKey: (input) =>
+    invoke<ProviderSummary>("provider_save_key", { input }),
+  providerDeleteKey: (providerId) =>
+    invoke<ProviderSummary>("provider_delete_key", { providerId }),
+  providerDelete: (input) =>
+    invoke<DeleteProviderResult>("provider_delete", { input }),
+  providerTestConnection: (input) =>
+    invoke<TestConnectionResult>("provider_test_connection", { input }),
+  providerRefreshModels: (providerId) =>
+    invoke<ProviderSummary>("provider_refresh_models", { providerId }),
+  providerProbeOllama: (baseUrl) =>
+    invoke<OllamaProbeResult>("provider_ollama_probe", { baseUrl: baseUrl ?? null }),
+  settingsSetTaskDefault: (input) =>
+    invoke<TaskDefaults>("settings_set_task_default", { input }),
+  settingsAcknowledgeDisclosure: (providerId) =>
+    invoke<ProvidersSnapshot>("settings_privacy_acknowledge", { providerId }),
+  settingsRevokeDisclosure: (providerId, baseUrl) =>
+    invoke<ProvidersSnapshot>("settings_privacy_revoke", {
+      providerId,
+      baseUrl: baseUrl ?? null,
+    }),
 };

@@ -33,12 +33,19 @@ pub fn emit_progress(channel: &JobProgressChannel, progress: JobProgress) -> Res
 pub struct JobRegistration {
     pub job_id: String,
     pub token: CancellationToken,
+    pub provider_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct ActiveJob {
+    token: CancellationToken,
+    provider_id: Option<String>,
 }
 
 /// In-memory registry mapping generated `job_id`s to cancellation tokens.
 #[derive(Debug, Default)]
 pub struct JobRegistry {
-    jobs: Mutex<HashMap<String, CancellationToken>>,
+    jobs: Mutex<HashMap<String, ActiveJob>>,
 }
 
 impl JobRegistry {
@@ -48,13 +55,33 @@ impl JobRegistry {
 
     /// Register a new job with a Rust-generated UUIDv7 identifier.
     pub fn register(&self) -> JobRegistration {
+        self.register_internal(None)
+    }
+
+    /// Register a job associated with a Provider so deleting that Provider can
+    /// cancel in-flight work.
+    pub fn register_for_provider(&self, provider_id: &str) -> JobRegistration {
+        self.register_internal(Some(provider_id.to_string()))
+    }
+
+    fn register_internal(&self, provider_id: Option<String>) -> JobRegistration {
         let job_id = new_uuid_v7();
         let token = CancellationToken::new();
         self.jobs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(job_id.clone(), token.clone());
-        JobRegistration { job_id, token }
+            .insert(
+                job_id.clone(),
+                ActiveJob {
+                    token: token.clone(),
+                    provider_id: provider_id.clone(),
+                },
+            );
+        JobRegistration {
+            job_id,
+            token,
+            provider_id,
+        }
     }
 
     /// Cancel a registered job. Returns false when the id is unknown.
@@ -64,12 +91,32 @@ impl JobRegistry {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match guard.get(job_id) {
-            Some(token) => {
-                token.cancel();
+            Some(job) => {
+                job.token.cancel();
                 true
             }
             None => false,
         }
+    }
+
+    /// Cancel every job associated with a Provider and return their ids.
+    pub fn cancel_for_provider(&self, provider_id: &str) -> Vec<String> {
+        let guard = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cancelled: Vec<String> = guard
+            .iter()
+            .filter(|(_, job)| job.provider_id.as_deref() == Some(provider_id))
+            .map(|(job_id, _)| job_id.clone())
+            .collect();
+        for job_id in &cancelled {
+            if let Some(job) = guard.get(job_id) {
+                job.token.cancel();
+            }
+        }
+        cancelled.sort();
+        cancelled
     }
 
     /// Remove a finished job from the registry.

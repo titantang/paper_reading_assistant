@@ -581,3 +581,401 @@ h1 {
     animation-duration: 0.01ms !important;
   }
 }
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+button {
+  padding: 7px 12px;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.primary-button {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.primary-button:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.danger-button {
+  border-color: #b91c1c;
+  color: #991b1b;
+}
+
+.link-button {
+  border: none;
+  background: transparent;
+  color: #1d4ed8;
+  padding-left: 0;
+  text-decoration: underline;
+}
+
+.settings-view {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 32px;
+}
+
+.settings-header,
+.settings-layout {
+  display: flex;
+}
+
+.settings-header {
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.settings-layout {
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.settings-nav {
+  display: grid;
+  gap: 6px;
+  min-width: 190px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: #ffffff;
+}
+
+.settings-nav .nav-item {
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+}
+
+.settings-nav .nav-item.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-weight: 700;
+}
+
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+
+.settings-content h2 {
+  margin-top: 0;
+}
+
+.section-intro {
+  color: #475569;
+  line-height: 1.6;
+}
+
+.provider-grid {
+  display: grid;
+  gap: 16px;
+}
+
+.provider-card {
+  padding: 18px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.provider-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.provider-card h3 {
+  margin: 0 0 6px;
+}
+
+.provider-subtitle,
+.provider-summary,
+.ollama-status {
+  margin: 0;
+  color: #334155;
+  font-size: 13px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge-warning {
+  border-color: #b45309;
+  background: #fffbeb;
+  color: #78350f;
+}
+
+.badge-danger {
+  border-color: #b91c1c;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.deepseek-risk,
+.deepseek-warning {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-left: 4px solid #b91c1c;
+  background: #fef2f2;
+  color: #7f1d1d;
+  line-height: 1.5;
+}
+
+.provider-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.provider-form label,
+.default-controls label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.provider-form input[type="text"],
+.provider-form input[type="password"],
+.default-controls input,
+.default-controls select,
+.settings-content select {
+  width: 100%;
+  max-width: 560px;
+  padding: 8px 10px;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  font: inherit;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.field-hint {
+  font-weight: 400;
+  color: #475569;
+  font-size: 12px;
+}
+
+.checkbox-row {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.checkbox-row input {
+  width: auto;
+}
+
+.provider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ollama-guidance {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ollama-guidance p {
+  margin: 4px 0;
+}
+
+.card-feedback p {
+  margin: 6px 0;
+}
+
+.success-text {
+  color: #166534;
+}
+
+.inline-error {
+  color: #991b1b;
+}
+
+.error-kind-inline {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.confirm-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  background: #fff7f7;
+}
+
+.models-box {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-list li {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.defaults-section {
+  margin-top: 28px;
+}
+
+.default-row {
+  padding: 16px;
+  margin-top: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.default-row h3 {
+  margin: 0 0 8px;
+}
+
+.default-controls {
+  display: grid;
+  gap: 10px;
+}
+
+.custom-provider-box {
+  margin-top: 14px;
+}
+
+.privacy-section section {
+  margin-bottom: 24px;
+}
+
+.privacy-meta,
+.privacy-endpoint {
+  color: #334155;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.privacy-list {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.privacy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.modal-panel {
+  width: min(680px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 24px;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+}
+
+.disclosure-facts {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.disclosure-facts dt {
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.disclosure-facts dd {
+  margin: 2px 0 0;
+  color: #334155;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.notice-warning {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #78350f;
+}

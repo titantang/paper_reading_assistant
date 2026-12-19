@@ -1,4 +1,5 @@
 import type { PaperSummary } from "../library/types";
+export type { AppErrorEnvelope } from "../../lib/errors";
 
 /** Translation Mode: presentation only, never triggers translation. */
 export type ViewMode = "original" | "bilingual" | "translated";
@@ -42,14 +43,4 @@ export interface PageTextSelection {
 export interface ReaderPageProgress {
   pageIndex: number;
   pageOffset: number;
-}
-
-export interface AppErrorEnvelope {
-  kind: string;
-  message: string;
-  retryable?: boolean;
-  retryAfterSec?: number;
-  provider?: string;
-  field?: string;
-  action?: string;
 }

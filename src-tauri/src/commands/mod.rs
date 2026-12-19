@@ -14,6 +14,7 @@ pub mod cache;
 pub mod jobs;
 pub mod library;
 pub mod obsidian;
+pub mod providers;
 pub mod reader;
 pub mod settings;
 pub mod translation;

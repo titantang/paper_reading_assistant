@@ -13,6 +13,17 @@ fn main() {
             "reader_save_progress",
             "reader_pdf_bytes",
             "job_cancel",
+            "providers_snapshot",
+            "provider_save_config",
+            "provider_save_key",
+            "provider_delete_key",
+            "provider_delete",
+            "provider_test_connection",
+            "provider_refresh_models",
+            "provider_ollama_probe",
+            "settings_set_task_default",
+            "settings_privacy_acknowledge",
+            "settings_privacy_revoke",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

@@ -5,6 +5,7 @@ import { App } from "../../App";
 import type { Backend } from "../../lib/backend";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
+import { makeBackend as makeFixtureBackend } from "../../test/backendFixtures";
 import type { PdfViewerProps } from "./PdfViewer";
 import type { ReadingProgress, ViewMode } from "./types";
 
@@ -91,12 +92,8 @@ function makeProgress(overrides: Partial<ReadingProgress> = {}): ReadingProgress
 }
 
 function makeBackend(overrides: Partial<Backend> = {}): Backend {
-  return {
+  return makeFixtureBackend({
     listLibrary: vi.fn().mockResolvedValue({ papers: [] }),
-    pickPdf: vi.fn().mockResolvedValue(null),
-    prepareImport: vi.fn(),
-    importPaper: vi.fn(),
-    updatePaperMetadata: vi.fn(),
     openPaper: vi.fn(async (paperId: string) => ({
       paper: makePaper({
         id: paperId,
@@ -113,7 +110,7 @@ function makeBackend(overrides: Partial<Backend> = {}): Backend {
     })),
     loadPdfBytes: vi.fn(async () => new Uint8Array([0x25, 0x50, 0x44, 0x46])),
     ...overrides,
-  };
+  });
 }
 
 function viewModeButton(name: string) {

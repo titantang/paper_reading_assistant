@@ -2,9 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
-import type { Backend } from "../../lib/backend";
 import type { ImportDraft, PaperSummary } from "./types";
 import { useLibraryStore } from "./libraryStore";
+import { makeBackend } from "../../test/backendFixtures";
 
 vi.mock("../reader/PdfViewer", () => ({
   PdfViewer: () => null,
@@ -56,26 +56,6 @@ function defaultProgress() {
     zoom: null,
     lastOpenedAt: "2026-12-19T00:00:00.000Z",
     updatedAt: "2026-12-19T00:00:00.000Z",
-  };
-}
-
-function makeBackend(overrides: Partial<Backend> = {}): Backend {
-  return {
-    listLibrary: vi.fn().mockResolvedValue({ papers: [] }),
-    pickPdf: vi.fn().mockResolvedValue(null),
-    prepareImport: vi.fn(),
-    importPaper: vi.fn(),
-    updatePaperMetadata: vi.fn(),
-    openPaper: vi.fn(async () => ({
-      paper: makePaper({ lastOpenedAt: "2026-12-19T00:00:00.000Z" }),
-      progress: defaultProgress(),
-    })),
-    saveReadingProgress: vi.fn(async (request) => ({
-      ...defaultProgress(),
-      ...request,
-    })),
-    loadPdfBytes: vi.fn(async () => new Uint8Array()),
-    ...overrides,
   };
 }
 
