@@ -14,6 +14,7 @@ pub mod providers;
 pub mod reader;
 pub mod settings;
 pub mod state;
+pub mod text_cache;
 
 use crate::error::AppError;
 use crate::platform::paths::AppPaths;
@@ -56,6 +57,9 @@ pub fn run() {
             commands::reader::reader_open_paper,
             commands::reader::reader_save_progress,
             commands::reader::reader_pdf_bytes,
+            commands::reader::reader_text_model_load,
+            commands::reader::reader_text_model_save,
+            commands::reader::reader_thumbnail_save,
             commands::jobs::job_cancel,
             commands::providers::providers_snapshot,
             commands::providers::provider_save_config,

@@ -23,6 +23,9 @@ import {
   type PdfViewportLike,
 } from "./pageRenderer";
 import { mapDomRangeToPageSelection } from "./selectionMapping";
+import { loadOrExtractTextModel } from "./text/extraction";
+import type { PdfTextDocumentLike } from "./text/extraction";
+import type { DocumentTextModel } from "./text/types";
 import type {
   AppErrorEnvelope,
   PageTextSelection,
@@ -76,6 +79,7 @@ export interface PdfViewerProps {
   onProgressChange: (progress: ReaderPageProgress) => void;
   onDocumentLoaded?: (pageCount: number) => void;
   onSelectionChange?: (selection: PageTextSelection | null) => void;
+  onTextModelLoaded?: (model: DocumentTextModel) => void;
   onError?: (error: AppErrorEnvelope) => void;
   onRetry?: () => void;
 }
@@ -121,6 +125,7 @@ export function PdfViewer({
   onProgressChange,
   onDocumentLoaded,
   onSelectionChange,
+  onTextModelLoaded,
   onError,
   onRetry,
 }: PdfViewerProps) {
@@ -137,6 +142,9 @@ export function PdfViewer({
       : 800,
   );
   const [visiblePages, setVisiblePages] = useState<number[]>([]);
+  const [textExtractionError, setTextExtractionError] = useState<string | null>(
+    null,
+  );
 
   const pdfjsRef = useRef<PdfJsApi | null>(null);
   const pdfDocRef = useRef<PdfDocumentHandle | null>(null);
@@ -172,12 +180,14 @@ export function PdfViewer({
     onProgressChange,
     onDocumentLoaded,
     onSelectionChange,
+    onTextModelLoaded,
     onError,
   });
   callbacksRef.current = {
     onProgressChange,
     onDocumentLoaded,
     onSelectionChange,
+    onTextModelLoaded,
     onError,
   };
 
@@ -191,6 +201,7 @@ export function PdfViewer({
     setDocState("loading");
     setErrorMessage(null);
     setRenderError(null);
+    setTextExtractionError(null);
     setPageCount(0);
     setPageSizes([]);
     setVisiblePages([]);
@@ -263,6 +274,29 @@ export function PdfViewer({
         setPageCount(doc.numPages);
         setDocState("ready");
         callbacksRef.current.onDocumentLoaded?.(doc.numPages);
+
+        // Extract or reuse the cached Text Block model in the background. This
+        // is deterministic PDF.js geometry in the webview; persistence goes
+        // through Rust cache commands and never touches the filesystem here.
+        void loadOrExtractTextModel(
+          doc as unknown as PdfTextDocumentLike,
+          backend,
+          paperId,
+          { cleanupPages: false },
+        )
+          .then((outcome) => {
+            if (disposed) {
+              return;
+            }
+            callbacksRef.current.onTextModelLoaded?.(outcome.model);
+          })
+          .catch((error: unknown) => {
+            if (disposed) {
+              return;
+            }
+            const envelope = normalizeError(error);
+            setTextExtractionError(envelope.message);
+          });
       } catch (error) {
         if (disposed) {
           return;
@@ -677,6 +711,11 @@ export function PdfViewer({
       {renderError ? (
         <p role="alert" className="pdf-viewer-render-error">
           {renderError}
+        </p>
+      ) : null}
+      {textExtractionError ? (
+        <p role="alert" className="pdf-viewer-text-error">
+          文本块提取失败：{textExtractionError}
         </p>
       ) : null}
     </div>

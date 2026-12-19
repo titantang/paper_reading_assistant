@@ -4,6 +4,7 @@ import { normalizeError } from "../../lib/errors";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
 import { PdfViewer } from "./PdfViewer";
+import type { DocumentTextModel } from "./text/types";
 import {
   adjustZoom,
   MAX_ZOOM,
@@ -51,6 +52,7 @@ export function ReaderPage({
   const [progress, setProgress] = useState<ReadingProgress | null>(null);
   const [pageCount, setPageCount] = useState<number>(paper.pageCount ?? 0);
   const [selection, setSelection] = useState<PageTextSelection | null>(null);
+  const [textModel, setTextModel] = useState<DocumentTextModel | null>(null);
   const [openAttempt, setOpenAttempt] = useState(0);
   const [viewerKey, setViewerKey] = useState(0);
 
@@ -138,6 +140,7 @@ export function ReaderPage({
     setStatus("opening");
     setOpenError(null);
     setSelection(null);
+    setTextModel(null);
     progressRef.current = null;
     dirtyRef.current = false;
     if (timerRef.current !== null) {
@@ -320,6 +323,14 @@ export function ReaderPage({
         </p>
       ) : null}
 
+      {textModel && textModel.scannedPages.length > 0 ? (
+        <p className="scanned-page-notice" role="status" aria-live="polite">
+          检测到扫描页（无文本层），已跳过翻译：第{" "}
+          {textModel.scannedPages.map((pageIndex) => pageIndex + 1).join("、")}{" "}
+          页
+        </p>
+      ) : null}
+
       {saveError ? (
         <p role="alert" className="reader-save-error">
           阅读进度保存失败：{saveError.message}
@@ -359,6 +370,7 @@ export function ReaderPage({
           onProgressChange={handleProgressChange}
           onDocumentLoaded={setPageCount}
           onSelectionChange={setSelection}
+          onTextModelLoaded={setTextModel}
           onRetry={() => setViewerKey((key) => key + 1)}
         />
       ) : null}

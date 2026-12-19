@@ -241,6 +241,42 @@ describe("tauriBackend", () => {
     expect(Array.from(result)).toEqual([0x25, 0x50, 0x44, 0x46, 0x2d]);
   });
 
+  it("loads and persists Text Block models and thumbnails through cache commands", async () => {
+    invokeMock.mockResolvedValue(null);
+    const loaded = await tauriBackend.loadTextModel(
+      "0193b1a0-0000-7000-8000-000000000001",
+    );
+    expect(invokeMock).toHaveBeenLastCalledWith("reader_text_model_load", {
+      paperId: "0193b1a0-0000-7000-8000-000000000001",
+    });
+    expect(loaded).toBeNull();
+
+    const model = {
+      schemaVersion: 1 as const,
+      pipelineVersion: "text-blocks-v1" as const,
+      scannedPages: [],
+      pages: [],
+    };
+    await tauriBackend.saveTextModel(
+      "0193b1a0-0000-7000-8000-000000000001",
+      model,
+    );
+    expect(invokeMock).toHaveBeenLastCalledWith("reader_text_model_save", {
+      paperId: "0193b1a0-0000-7000-8000-000000000001",
+      model,
+    });
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    await tauriBackend.saveThumbnail(
+      "0193b1a0-0000-7000-8000-000000000001",
+      png,
+    );
+    expect(invokeMock).toHaveBeenLastCalledWith("reader_thumbnail_save", {
+      paperId: "0193b1a0-0000-7000-8000-000000000001",
+      pngBytes: [0x89, 0x50, 0x4e, 0x47],
+    });
+  });
+
   it("updates metadata through the allowlisted command", async () => {
     const request = {
       paperId: "0193b1a0-0000-7000-8000-000000000001",

@@ -103,6 +103,9 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-reader-open-paper",
             "allow-reader-save-progress",
             "allow-reader-pdf-bytes",
+            "allow-reader-text-model-load",
+            "allow-reader-text-model-save",
+            "allow-reader-thumbnail-save",
             "allow-job-cancel",
             "allow-providers-snapshot",
             "allow-provider-save-config",
@@ -178,6 +181,9 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "reader_open_paper",
         "reader_save_progress",
         "reader_pdf_bytes",
+        "reader_text_model_load",
+        "reader_text_model_save",
+        "reader_thumbnail_save",
         "job_cancel",
     ] {
         assert!(
@@ -219,6 +225,9 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::reader::reader_open_paper"));
     assert!(lib_rs.contains("commands::reader::reader_save_progress"));
     assert!(lib_rs.contains("commands::reader::reader_pdf_bytes"));
+    assert!(lib_rs.contains("commands::reader::reader_text_model_load"));
+    assert!(lib_rs.contains("commands::reader::reader_text_model_save"));
+    assert!(lib_rs.contains("commands::reader::reader_thumbnail_save"));
     assert!(lib_rs.contains("commands::jobs::job_cancel"));
     for forbidden in [
         "tauri_plugin_fs",

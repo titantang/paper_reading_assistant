@@ -55,6 +55,35 @@ vi.mock("./PdfViewer", async () => {
           },
           "模拟选区",
         ),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () =>
+              props.onTextModelLoaded?.({
+                schemaVersion: 1,
+                pipelineVersion: "text-blocks-v1",
+                scannedPages: [1],
+                pages: [
+                  {
+                    pageIndex: 0,
+                    isScanned: false,
+                    width: 612,
+                    height: 792,
+                    blocks: [],
+                  },
+                  {
+                    pageIndex: 1,
+                    isScanned: true,
+                    width: 612,
+                    height: 792,
+                    blocks: [],
+                  },
+                ],
+              }),
+          },
+          "模拟扫描页模型",
+        ),
       ),
   };
 });
@@ -353,6 +382,25 @@ describe("Reader, Translation Mode, and Reading Progress", () => {
 
     await user.click(screen.getByRole("button", { name: "文库" }));
     await screen.findByRole("heading", { name: "文库", level: 1 });
+  });
+
+  it("explicitly reports scanned pages detected by Text Block extraction", async () => {
+    const user = userEvent.setup();
+    const paper = makePaper();
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [paper] }),
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+    await user.click(
+      screen.getByRole("button", { name: "打开《Attention Is All You Need》" }),
+    );
+    await screen.findByTestId("pdf-viewer");
+
+    await user.click(screen.getByRole("button", { name: "模拟扫描页模型" }));
+    expect(
+      await screen.findByText(/检测到扫描页（无文本层），已跳过翻译：第 2 页/),
+    ).toBeInTheDocument();
   });
 
   it("shows an open error with retry", async () => {

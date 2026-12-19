@@ -8,6 +8,8 @@ use crate::reader::{
     self, ReadingProgress, ReaderOpen, SaveReadingProgressRequest,
 };
 use crate::state::AppState;
+use crate::text_cache;
+use serde_json::Value;
 use std::sync::Arc;
 use tauri::State;
 
@@ -51,4 +53,48 @@ pub async fn reader_pdf_bytes(
     })
     .await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Load the cached Text Block model for a Paper, if one exists.
+#[tauri::command]
+pub async fn reader_text_model_load(
+    paper_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<Value>, AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    super::run_blocking("reader_text_model_load", move || {
+        text_cache::load_text_model(&db, &paths, &paper_id)
+    })
+    .await
+}
+
+/// Persist the webview-extracted Text Block model to the app cache directory.
+#[tauri::command]
+pub async fn reader_text_model_save(
+    paper_id: String,
+    model: Value,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    super::run_blocking("reader_text_model_save", move || {
+        text_cache::save_text_model(&db, &paths, &paper_id, &model)
+    })
+    .await
+}
+
+/// Persist a PNG page thumbnail to the app cache directory.
+#[tauri::command]
+pub async fn reader_thumbnail_save(
+    paper_id: String,
+    png_bytes: Vec<u8>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    super::run_blocking("reader_thumbnail_save", move || {
+        text_cache::save_thumbnail(&db, &paths, &paper_id, &png_bytes)
+    })
+    .await
 }

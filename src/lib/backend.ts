@@ -12,6 +12,7 @@ import type {
   ReadingProgress,
   SaveReadingProgressRequest,
 } from "../features/reader/types";
+import type { DocumentTextModel } from "../features/reader/text/types";
 import type {
   DeleteProviderResult,
   OllamaProbeResult,
@@ -41,6 +42,9 @@ export interface Backend {
     request: SaveReadingProgressRequest,
   ): Promise<ReadingProgress>;
   loadPdfBytes(paperId: string): Promise<Uint8Array>;
+  loadTextModel(paperId: string): Promise<DocumentTextModel | null>;
+  saveTextModel(paperId: string, model: DocumentTextModel): Promise<void>;
+  saveThumbnail(paperId: string, pngBytes: Uint8Array): Promise<void>;
   providersSnapshot(): Promise<ProvidersSnapshot>;
   providerSaveConfig(input: ProviderConfigInput): Promise<ProviderSummary>;
   providerSaveKey(input: ProviderSaveKeyInput): Promise<ProviderSummary>;
@@ -76,6 +80,15 @@ export const tauriBackend: Backend = {
     });
     return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
   },
+  loadTextModel: (paperId) =>
+    invoke<DocumentTextModel | null>("reader_text_model_load", { paperId }),
+  saveTextModel: (paperId, model) =>
+    invoke<void>("reader_text_model_save", { paperId, model }),
+  saveThumbnail: (paperId, pngBytes) =>
+    invoke<void>("reader_thumbnail_save", {
+      paperId,
+      pngBytes: Array.from(pngBytes),
+    }),
   providersSnapshot: () => invoke<ProvidersSnapshot>("providers_snapshot"),
   providerSaveConfig: (input) =>
     invoke<ProviderSummary>("provider_save_config", { input }),

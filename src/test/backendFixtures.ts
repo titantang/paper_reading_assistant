@@ -244,6 +244,9 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
         zoom: request.zoom,
       }),
     loadPdfBytes: async () => new Uint8Array(),
+    loadTextModel: async () => null,
+    saveTextModel: async () => {},
+    saveThumbnail: async () => {},
     providersSnapshot: async () => snapshot,
     providerSaveConfig: async (input) =>
       makeProvider({
