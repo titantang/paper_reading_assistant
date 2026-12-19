@@ -4,6 +4,8 @@
 //! task defaults, and privacy acknowledgements live here. Plaintext API keys
 //! must never be written to this table.
 
+pub mod general;
+
 use crate::clock::now_utc_millis;
 use crate::error::AppError;
 use rusqlite::{params, Connection, OptionalExtension};

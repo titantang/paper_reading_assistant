@@ -45,6 +45,7 @@ export function ReaderPage({
   onOpenSettings,
 }: ReaderPageProps) {
   const applyPaperUpdate = useLibraryStore((state) => state.applyPaperUpdate);
+  const beginEditMetadata = useLibraryStore((state) => state.beginEditMetadata);
   const [status, setStatus] = useState<"opening" | "ready" | "error">("opening");
   const [openError, setOpenError] = useState<AppErrorEnvelope | null>(null);
   const [saveError, setSaveError] = useState<AppErrorEnvelope | null>(null);
@@ -298,6 +299,14 @@ export function ReaderPage({
             </span>
           </div>
         ) : null}
+        <button
+          type="button"
+          className="secondary-button"
+          aria-label="论文信息：编辑元数据"
+          onClick={() => beginEditMetadata(paper)}
+        >
+          论文信息
+        </button>
         {onOpenSettings ? (
           <button
             type="button"

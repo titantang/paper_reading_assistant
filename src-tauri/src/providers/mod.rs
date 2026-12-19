@@ -6,6 +6,7 @@
 
 pub mod anthropic;
 pub mod error;
+pub mod explanation;
 pub mod http;
 #[cfg(debug_assertions)]
 pub mod mock;

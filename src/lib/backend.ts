@@ -14,6 +14,7 @@ import type {
 } from "../features/reader/types";
 import type {
   DeleteProviderResult,
+  GeneralSettings,
   OllamaProbeResult,
   ProviderConfigInput,
   ProviderDeleteInput,
@@ -24,6 +25,7 @@ import type {
   SetTaskDefaultInput,
   TaskDefaults,
   TestConnectionResult,
+  UpdateGeneralSettingsInput,
 } from "../features/settings/types";
 
 /**
@@ -55,6 +57,10 @@ export interface Backend {
     providerId: string,
     baseUrl?: string | null,
   ): Promise<ProvidersSnapshot>;
+  settingsGetGeneral(): Promise<GeneralSettings>;
+  settingsUpdateGeneral(
+    input: UpdateGeneralSettingsInput,
+  ): Promise<GeneralSettings>;
 }
 
 export const tauriBackend: Backend = {
@@ -64,7 +70,9 @@ export const tauriBackend: Backend = {
     invoke<ImportPreparation>("library_prepare_import", { sourcePath }),
   importPaper: (request) => invoke<ImportOutcome>("import_paper", { request }),
   updatePaperMetadata: (request) =>
-    invoke<PaperSummary>("library_update_metadata", { request }),
+    "targetLanguage" in request
+      ? invoke<PaperSummary>("library_update_paper_info", { request })
+      : invoke<PaperSummary>("library_update_metadata", { request }),
   openPaper: (paperId) => invoke<ReaderOpen>("reader_open_paper", { paperId }),
   saveReadingProgress: (request) =>
     invoke<ReadingProgress>("reader_save_progress", { request }),
@@ -100,4 +108,7 @@ export const tauriBackend: Backend = {
       providerId,
       baseUrl: baseUrl ?? null,
     }),
+  settingsGetGeneral: () => invoke<GeneralSettings>("settings_get_general"),
+  settingsUpdateGeneral: (input) =>
+    invoke<GeneralSettings>("settings_update_general", { input }),
 };

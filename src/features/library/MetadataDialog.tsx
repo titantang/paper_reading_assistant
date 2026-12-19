@@ -1,4 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
+import {
+  DEFAULT_TARGET_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  languageLabel,
+} from "../../lib/languages";
 import type { AppErrorEnvelope, PaperMetadata } from "./types";
 
 interface MetadataDialogProps {
@@ -7,7 +12,10 @@ interface MetadataDialogProps {
   initialMetadata: PaperMetadata;
   error: AppErrorEnvelope | null;
   submitting: boolean;
-  onSubmit: (metadata: PaperMetadata) => void;
+  showTargetLanguage?: boolean;
+  initialTargetLanguage?: string | null;
+  globalTargetLanguage?: string;
+  onSubmit: (metadata: PaperMetadata, targetLanguage?: string | null) => void;
   onCancel: () => void;
 }
 
@@ -17,6 +25,9 @@ export function MetadataDialog({
   initialMetadata,
   error,
   submitting,
+  showTargetLanguage = false,
+  initialTargetLanguage = null,
+  globalTargetLanguage = DEFAULT_TARGET_LANGUAGE,
   onSubmit,
   onCancel,
 }: MetadataDialogProps) {
@@ -30,6 +41,9 @@ export function MetadataDialog({
   const [venue, setVenue] = useState(initialMetadata.venue ?? "");
   const [doi, setDoi] = useState(initialMetadata.doi ?? "");
   const [arxiv, setArxiv] = useState(initialMetadata.arxiv ?? "");
+  const [targetLanguage, setTargetLanguage] = useState(
+    initialTargetLanguage ?? "",
+  );
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -73,7 +87,7 @@ export function MetadataDialog({
       return trimmed === "" ? null : trimmed;
     };
 
-    onSubmit({
+    const metadata: PaperMetadata = {
       title: trimmedTitle,
       authors: authorsText
         .split(/[\n;]+/)
@@ -83,8 +97,24 @@ export function MetadataDialog({
       venue: nullable(venue),
       doi: nullable(doi),
       arxiv: nullable(arxiv),
-    });
+    };
+    if (showTargetLanguage) {
+      onSubmit(metadata, targetLanguage === "" ? null : targetLanguage);
+    } else {
+      onSubmit(metadata);
+    }
   };
+
+  const targetOptions = SUPPORTED_LANGUAGES.some(
+    (option) => option.code === initialTargetLanguage,
+  )
+    ? SUPPORTED_LANGUAGES
+    : initialTargetLanguage
+      ? [
+          ...SUPPORTED_LANGUAGES,
+          { code: initialTargetLanguage, label: initialTargetLanguage },
+        ]
+      : SUPPORTED_LANGUAGES;
 
   const errorMessage = localError ?? error?.message ?? null;
 
@@ -163,6 +193,31 @@ export function MetadataDialog({
               />
             </div>
           </div>
+          {showTargetLanguage ? (
+            <div className="form-field">
+              <label htmlFor="metadata-target-language">目标语言</label>
+              <select
+                id="metadata-target-language"
+                value={targetLanguage}
+                onChange={(event) => setTargetLanguage(event.target.value)}
+                aria-describedby="metadata-target-language-hint"
+                disabled={submitting}
+              >
+                <option value="">
+                  跟随全局（{languageLabel(globalTargetLanguage)}）
+                </option>
+                {targetOptions.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <p id="metadata-target-language-hint" className="field-hint">
+                默认跟随全局目标语言。修改只影响后续请求，不清除已有译文；Translation
+                Entry 缓存按目标语言分别保存。
+              </p>
+            </div>
+          ) : null}
           {errorMessage ? (
             <p className="form-error" role="alert">
               {errorMessage}

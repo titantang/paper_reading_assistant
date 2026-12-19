@@ -4,7 +4,7 @@ use crate::db::Database;
 use crate::error::AppError;
 use crate::library::{
     self, ImportOutcome, ImportPaperRequest, ImportPreparation, LibraryState,
-    UpdatePaperMetadataRequest,
+    UpdatePaperInfoRequest, UpdatePaperMetadataRequest,
 };
 use crate::state::AppState;
 use std::path::PathBuf;
@@ -88,6 +88,20 @@ pub async fn library_update_metadata(
     let db = Arc::clone(&state.db);
     super::run_blocking("library_update_metadata", move || {
         library::update_metadata(&db, &request)
+    })
+    .await
+}
+
+/// Update Paper metadata and target language override atomically. A null
+/// `targetLanguage` means follow the global default.
+#[tauri::command]
+pub async fn library_update_paper_info(
+    request: UpdatePaperInfoRequest,
+    state: State<'_, AppState>,
+) -> Result<library::PaperSummary, AppError> {
+    let db = Arc::clone(&state.db);
+    super::run_blocking("library_update_paper_info", move || {
+        library::update_paper_info(&db, &request)
     })
     .await
 }
