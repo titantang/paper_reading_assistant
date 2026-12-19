@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-thread-detail"
+description = "Enables the ai_thread_detail command without any pre-configured scope."
+commands.allow = ["ai_thread_detail"]
+
+[[permission]]
+identifier = "deny-ai-thread-detail"
+description = "Denies the ai_thread_detail command without any pre-configured scope."
+commands.deny = ["ai_thread_detail"]

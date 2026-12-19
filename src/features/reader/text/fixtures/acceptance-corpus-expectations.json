@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "description": "Manually annotated expectations for the frozen English acceptance corpus (ticket 04, AC-TXT-02 and AC-TRN-12 classification basis). Paragraph start/end snippets are transcribed from the rendered paper pages; scoring requires an exact boundary match (startsWith + endsWith on a body Text Block).",
+  "documents": {
+    "attention-is-all-you-need": {
+      "1": {
+        "qualitative": [
+          { "kind": "title", "contains": "Attention Is All You Need" },
+          { "kind": "abstract", "contains": "The dominant sequence transduction models" },
+          { "kind": "abstract", "contains": "Abstract" },
+          { "kind": "footnote", "contains": "Equal contribution" },
+          { "kind": "header", "contains": "Provided proper attribution" },
+          { "kind": "footer", "contains": "31st Conference on Neural Information Processing Systems" }
+        ],
+        "hardSkip": []
+      },
+      "2": {
+        "bodyParagraphs": [
+          {
+            "start": "Recurrent neural networks, long short-term memory",
+            "end": "architectures [38, 24, 15]."
+          },
+          {
+            "start": "Recurrent models typically factor computation",
+            "end": "constraint of sequential computation, however, remains."
+          },
+          {
+            "start": "Attention mechanisms have become an integral part",
+            "end": "used in conjunction with a recurrent network."
+          },
+          {
+            "start": "In this work we propose the Transformer",
+            "end": "eight P100 GPUs."
+          },
+          {
+            "start": "The goal of reducing sequential computation",
+            "end": "as described in section 3.2."
+          },
+          {
+            "start": "Self-attention, sometimes called intra-attention",
+            "end": "learning task-independent sentence representations [4, 27, 28, 22]."
+          },
+          {
+            "start": "End-to-end memory networks are based",
+            "end": "language modeling tasks [34]."
+          },
+          {
+            "start": "To the best of our knowledge, however",
+            "end": "models such as [17, 18] and [9]."
+          },
+          {
+            "start": "Most competitive neural sequence transduction models",
+            "end": "when generating the next."
+          }
+        ],
+        "qualitative": [
+          { "kind": "section_heading", "contains": "1 Introduction" },
+          { "kind": "section_heading", "contains": "2 Background" },
+          { "kind": "section_heading", "contains": "3 Model Architecture" }
+        ],
+        "hardSkip": []
+      },
+      "4": {
+        "bodyParagraphs": [
+          {
+            "start": "We call our particular attention",
+            "end": "weights on the values."
+          },
+          {
+            "start": "In practice, we compute the attention function",
+            "end": "matrix of outputs as:"
+          },
+          {
+            "start": "The two most commonly used attention functions",
+            "end": "matrix multiplication code."
+          },
+          {
+            "start": "While for small values of",
+            "end": "scale the dot products by √1dk ."
+          }
+        ],
+        "qualitative": [
+          { "kind": "caption", "contains": "Figure 2:" },
+          { "kind": "section_heading", "contains": "3.2.1 Scaled Dot-Product Attention" },
+          { "kind": "section_heading", "contains": "3.2.2 Multi-Head Attention" }
+        ],
+        "hardSkip": [
+          {
+            "kind": "formula",
+            "contains": "Attention(Q, K, V ) = softmax"
+          },
+          {
+            "kind": "figure_table_internal",
+            "contains": "Scaled Dot-Product Attention Multi-Head Attention"
+          }
+        ]
+      },
+      "6": {
+        "bodyParagraphs": [
+          {
+            "start": "Since our model contains no recurrence",
+            "end": "learned and fixed [9]."
+          },
+          {
+            "start": "In this work, we use sine and cosine",
+            "end": "functions of different frequencies:"
+          },
+          {
+            "start": "where pos is the position and i is the dimension.",
+            "end": "linear function of P Epos."
+          },
+          {
+            "start": "We also experimented with using learned positional embeddings",
+            "end": "encountered during training."
+          },
+          {
+            "start": "In this section we compare various aspects",
+            "end": "we consider three desiderata."
+          },
+          {
+            "start": "One is the total computational complexity per layer.",
+            "end": "minimum number of sequential operations required."
+          },
+          {
+            "start": "The third is the path length between long-range dependencies",
+            "end": "composed of the different layer types."
+          }
+        ],
+        "qualitative": [
+          { "kind": "caption", "contains": "Table 1:" },
+          { "kind": "section_heading", "contains": "3.5 Positional Encoding" },
+          { "kind": "section_heading", "contains": "4 Why Self-Attention" }
+        ],
+        "hardSkip": [
+          {
+            "kind": "figure_table_internal",
+            "contains": "O(n2 · d)"
+          },
+          {
+            "kind": "formula",
+            "contains": "P E(pos,2i) = sin"
+          }
+        ]
+      },
+      "11": {
+        "qualitative": [
+          { "kind": "reference_entry", "contains": "[5] Kyunghyun Cho" },
+          { "kind": "reference_entry", "contains": "[24] Minh-Thang Luong" }
+        ],
+        "hardSkip": [
+          {
+            "kind": "reference_entry",
+            "contains": "[5] Kyunghyun Cho"
+          },
+          {
+            "kind": "reference_entry",
+            "contains": "[11] Kaiming He"
+          }
+        ]
+      }
+    },
+    "squeeze-and-excitation-networks": {
+      "1": {
+        "qualitative": [
+          { "kind": "title", "contains": "Squeeze-and-Excitation Networks" },
+          { "kind": "abstract", "contains": "The central building block" },
+          { "kind": "section_heading", "contains": "1 INTRODUCTION" },
+          { "kind": "caption", "contains": "Fig. 1." }
+        ],
+        "hardSkip": []
+      },
+      "2": {
+        "bodyParagraphs": [
+          {
+            "start": "The design and development of new CNN architectures",
+            "end": "model complexity and computational burden."
+          },
+          {
+            "start": "To provide evidence for these claims",
+            "end": "top-5 error of 2.991%)."
+          },
+          {
+            "start": "Deeper architectures. VGGNets",
+            "end": "representational properties of deep networks."
+          },
+          {
+            "start": "An alternative, but closely related line of research",
+            "end": "representational power of the network."
+          },
+          {
+            "start": "Algorithmic Architecture Search. Alongside the works",
+            "end": "differentiable architecture search [33]."
+          }
+        ],
+        "qualitative": [
+          { "kind": "caption", "contains": "Fig. 1." },
+          { "kind": "section_heading", "contains": "2 RELATED WORK" },
+          { "kind": "footnote", "contains": "image-net.org" }
+        ],
+        "hardSkip": []
+      }
+    },
+    "bert-pretraining": {
+      "2": {
+        "bodyParagraphs": [
+          {
+            "start": "• We demonstrate the importance of bidirectional",
+            "end": "right-to-left LMs."
+          },
+          {
+            "start": "• We show that pre-trained representations reduce",
+            "end": "task-speciﬁc architectures."
+          },
+          {
+            "start": "• BERT advances the state of the art for eleven",
+            "end": "google-research/bert."
+          },
+          {
+            "start": "There is a long history of pre-training general language",
+            "end": "in this section."
+          },
+          {
+            "start": "Learning widely applicable representations of words",
+            "end": "left and right context (Mikolov et al., 2013)."
+          },
+          {
+            "start": "These approaches have been generalized to coarser granularities",
+            "end": "objectives (Hill et al., 2016)."
+          },
+          {
+            "start": "ELMo and its predecessor",
+            "end": "robustness of text generation models."
+          },
+          {
+            "start": "As with the feature-based approaches",
+            "end": "(Collobert and Weston, 2008)."
+          }
+        ],
+        "qualitative": [
+          { "kind": "section_heading", "contains": "2 Related Work" },
+          { "kind": "section_heading", "contains": "2.1 Unsupervised Feature-based Approaches" },
+          { "kind": "section_heading", "contains": "2.2 Unsupervised Fine-tuning Approaches" }
+        ],
+        "hardSkip": []
+      },
+      "10": {
+        "qualitative": [
+          { "kind": "section_heading", "contains": "References" },
+          { "kind": "reference_entry", "contains": "Alan Akbik" },
+          { "kind": "reference_entry", "contains": "Yacine Jernite" }
+        ],
+        "hardSkip": [
+          {
+            "kind": "reference_entry",
+            "contains": "Alan Akbik"
+          },
+          {
+            "kind": "reference_entry",
+            "contains": "Ronan Collobert"
+          }
+        ]
+      }
+    },
+    "deep-residual-learning": {
+      "2": {
+        "bodyParagraphs": [
+          {
+            "start": "In this paper, we address the degradation problem",
+            "end": "stack of nonlinear layers."
+          },
+          {
+            "start": "The formulation of F(x) + x",
+            "end": "without modifying the solvers."
+          },
+          {
+            "start": "We present comprehensive experiments on ImageNet",
+            "end": "substantially better than previous networks."
+          },
+          {
+            "start": "Similar phenomena are also shown on the CIFAR-10 set",
+            "end": "over 1000 layers."
+          },
+          {
+            "start": "On the ImageNet classiﬁcation dataset",
+            "end": "non-vision problems."
+          },
+          {
+            "start": "Residual Representations. In image recognition",
+            "end": "encoding original vectors."
+          },
+          {
+            "start": "In low-level vision and computer graphics",
+            "end": "simplify the optimization."
+          },
+          {
+            "start": "Shortcut Connections. Practices and theories",
+            "end": "a few deeper branches."
+          }
+        ],
+        "qualitative": [
+          { "kind": "caption", "contains": "Figure 2." },
+          { "kind": "section_heading", "contains": "2. Related Work" }
+        ],
+        "hardSkip": [
+          {
+            "kind": "figure_table_internal",
+            "contains": "F(x) relu x"
+          }
+        ]
+      }
+    }
+  }
+}

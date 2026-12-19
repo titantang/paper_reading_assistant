@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-obsidian-sync-status"
+description = "Enables the obsidian_sync_status command without any pre-configured scope."
+commands.allow = ["obsidian_sync_status"]
+
+[[permission]]
+identifier = "deny-obsidian-sync-status"
+description = "Denies the obsidian_sync_status command without any pre-configured scope."
+commands.deny = ["obsidian_sync_status"]

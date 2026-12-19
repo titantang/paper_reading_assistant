@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reader-thumbnail-save"
+description = "Enables the reader_thumbnail_save command without any pre-configured scope."
+commands.allow = ["reader_thumbnail_save"]
+
+[[permission]]
+identifier = "deny-reader-thumbnail-save"
+description = "Denies the reader_thumbnail_save command without any pre-configured scope."
+commands.deny = ["reader_thumbnail_save"]

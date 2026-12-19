@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-highlight-set-note"
+description = "Enables the highlight_set_note command without any pre-configured scope."
+commands.allow = ["highlight_set_note"]
+
+[[permission]]
+identifier = "deny-highlight-set-note"
+description = "Denies the highlight_set_note command without any pre-configured scope."
+commands.deny = ["highlight_set_note"]

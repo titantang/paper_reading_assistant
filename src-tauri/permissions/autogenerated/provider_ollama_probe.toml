@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-provider-ollama-probe"
+description = "Enables the provider_ollama_probe command without any pre-configured scope."
+commands.allow = ["provider_ollama_probe"]
+
+[[permission]]
+identifier = "deny-provider-ollama-probe"
+description = "Denies the provider_ollama_probe command without any pre-configured scope."
+commands.deny = ["provider_ollama_probe"]

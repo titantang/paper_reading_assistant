@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reader-pdf-bytes"
+description = "Enables the reader_pdf_bytes command without any pre-configured scope."
+commands.allow = ["reader_pdf_bytes"]
+
+[[permission]]
+identifier = "deny-reader-pdf-bytes"
+description = "Denies the reader_pdf_bytes command without any pre-configured scope."
+commands.deny = ["reader_pdf_bytes"]

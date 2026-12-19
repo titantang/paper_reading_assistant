@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-obsidian-conflict-resolve"
+description = "Enables the obsidian_conflict_resolve command without any pre-configured scope."
+commands.allow = ["obsidian_conflict_resolve"]
+
+[[permission]]
+identifier = "deny-obsidian-conflict-resolve"
+description = "Denies the obsidian_conflict_resolve command without any pre-configured scope."
+commands.deny = ["obsidian_conflict_resolve"]

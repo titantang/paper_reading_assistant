@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-translation-switch-to-local-ollama"
+description = "Enables the translation_switch_to_local_ollama command without any pre-configured scope."
+commands.allow = ["translation_switch_to_local_ollama"]
+
+[[permission]]
+identifier = "deny-translation-switch-to-local-ollama"
+description = "Denies the translation_switch_to_local_ollama command without any pre-configured scope."
+commands.deny = ["translation_switch_to_local_ollama"]

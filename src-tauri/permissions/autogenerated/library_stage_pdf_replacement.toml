@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-stage-pdf-replacement"
+description = "Enables the library_stage_pdf_replacement command without any pre-configured scope."
+commands.allow = ["library_stage_pdf_replacement"]
+
+[[permission]]
+identifier = "deny-library-stage-pdf-replacement"
+description = "Denies the library_stage_pdf_replacement command without any pre-configured scope."
+commands.deny = ["library_stage_pdf_replacement"]

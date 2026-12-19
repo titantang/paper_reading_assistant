@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/pdfjs/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/vendor/**/target/
+.DS_Store
+*.log
+coverage/

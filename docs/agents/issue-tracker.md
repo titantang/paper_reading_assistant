@@ -13,6 +13,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0. **Closing syncs the repo**: commit the issue's repo changes (for example `GLOSSARY.md`, `docs/`, spec files), then `git push` the current branch (use `git push -u origin <branch>` when it has no upstream). Closing is complete only when `git status` is clean and origin has every local commit.
+- **Mark completed tickets done immediately**: once a ticket's work is merged into the integration branch and verified, push the integration branch, post the closing comment with the integration commit, and close the issue. Do not wait until the whole spec is implemented to close tickets that are already done.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

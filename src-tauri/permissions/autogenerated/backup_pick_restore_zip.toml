@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backup-pick-restore-zip"
+description = "Enables the backup_pick_restore_zip command without any pre-configured scope."
+commands.allow = ["backup_pick_restore_zip"]
+
+[[permission]]
+identifier = "deny-backup-pick-restore-zip"
+description = "Denies the backup_pick_restore_zip command without any pre-configured scope."
+commands.deny = ["backup_pick_restore_zip"]

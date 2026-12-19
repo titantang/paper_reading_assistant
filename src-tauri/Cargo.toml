@@ -1,0 +1,49 @@
+[package]
+name = "paper-reading-assistant"
+version = "0.1.0"
+description = "Local-first paper reading assistant for macOS"
+authors = ["Paper Reading Assistant contributors"]
+license = "MIT OR Apache-2.0"
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+name = "paper_reading_assistant_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+cc = "1.15.0"
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-log = "2.10.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
+rusqlite_migration = "2.9.0"
+log = "0.4.35"
+uuid = { version = "1.29.3", features = ["v7"] }
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
+tokio = { version = "1.54.2", features = ["rt", "sync", "macros", "time"] }
+tokio-util = "0.7.20"
+sha2 = "0.11.3"
+lopdf = { version = "0.48.0", default-features = false }
+roxmltree = "0.21.3"
+reqwest = { version = "0.13.5", features = ["json", "stream"] }
+keyring = "4.2.0"
+async-trait = "0.1.92"
+futures-util = "0.3.34"
+base64 = "0.23.1"
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# rusqlite_migration 2.9.0 upstream pins rusqlite ^0.43, which conflicts with
+# rusqlite 0.44 (both link libsqlite3-sys). The vendored copy is identical except
+# for its rusqlite dependency version (Apache-2.0, see its LICENSE).
+[patch.crates-io]
+rusqlite_migration = { path = "vendor/rusqlite_migration" }

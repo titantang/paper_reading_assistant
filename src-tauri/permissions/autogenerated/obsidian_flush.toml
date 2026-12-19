@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-obsidian-flush"
+description = "Enables the obsidian_flush command without any pre-configured scope."
+commands.allow = ["obsidian_flush"]
+
+[[permission]]
+identifier = "deny-obsidian-flush"
+description = "Denies the obsidian_flush command without any pre-configured scope."
+commands.deny = ["obsidian_flush"]
