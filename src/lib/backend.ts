@@ -58,10 +58,16 @@ import type {
   WholePaperSummary,
 } from "../features/reader/translation/types";
 import type {
+  ConflictResolution,
+  ObsidianConflictResolutionResult,
   ObsidianNoteStatus,
   ObsidianOpenResult,
   ObsidianSettingsInput,
   ObsidianSettingsSnapshot,
+  ObsidianTemplateOptions,
+  ObsidianTemplateOptionsUpdateInput,
+  ObsidianTemplateOptionsUpdateResult,
+  ObsidianTemplatePreview,
   ObsidianValidation,
 } from "../features/obsidian/types";
 import type {
@@ -70,6 +76,7 @@ import type {
   DeleteProviderResult,
   ExtractionCacheCleanupResult,
   GeneralSettings,
+  OnboardingState,
   TranslationCacheCleanupResult,
   OllamaProbeResult,
   ProviderConfigInput,
@@ -82,6 +89,7 @@ import type {
   TaskDefaults,
   TestConnectionResult,
   UpdateGeneralSettingsInput,
+  UpdateOnboardingInput,
 } from "../features/settings/types";
 
 /**
@@ -127,6 +135,10 @@ export interface Backend {
   settingsUpdateGeneral(
     input: UpdateGeneralSettingsInput,
   ): Promise<GeneralSettings>;
+  settingsGetOnboarding(): Promise<OnboardingState>;
+  settingsUpdateOnboarding(
+    input: UpdateOnboardingInput,
+  ): Promise<OnboardingState>;
   cacheUsage(): Promise<CacheDataUsage>;
   cacheClearExtraction(): Promise<ExtractionCacheCleanupResult>;
   cacheClearTranslation(): Promise<TranslationCacheCleanupResult>;
@@ -208,6 +220,18 @@ export interface Backend {
     confirmCreateFolder?: boolean,
   ): Promise<ObsidianNoteStatus>;
   obsidianRecreateNote(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianTemplatePreview(
+    options: ObsidianTemplateOptions,
+  ): Promise<ObsidianTemplatePreview>;
+  obsidianTemplateOptionsUpdate(
+    input: ObsidianTemplateOptionsUpdateInput,
+  ): Promise<ObsidianTemplateOptionsUpdateResult>;
+  obsidianConflictResolve(
+    paperId: string,
+    resolution: ConflictResolution,
+  ): Promise<ObsidianConflictResolutionResult>;
+  obsidianConflictRecheck(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianConflictResume(paperId: string): Promise<ObsidianNoteStatus>;
   obsidianOpenNote(paperId: string): Promise<ObsidianOpenResult>;
 }
 
@@ -283,6 +307,10 @@ export const tauriBackend: Backend = {
   settingsGetGeneral: () => invoke<GeneralSettings>("settings_get_general"),
   settingsUpdateGeneral: (input) =>
     invoke<GeneralSettings>("settings_update_general", { input }),
+  settingsGetOnboarding: () =>
+    invoke<OnboardingState>("settings_get_onboarding"),
+  settingsUpdateOnboarding: (input) =>
+    invoke<OnboardingState>("settings_update_onboarding", { input }),
   cacheUsage: () => invoke<CacheDataUsage>("cache_usage"),
   cacheClearExtraction: () =>
     invoke<ExtractionCacheCleanupResult>("cache_clear_extraction"),
@@ -399,6 +427,22 @@ export const tauriBackend: Backend = {
     }),
   obsidianRecreateNote: (paperId) =>
     invoke<ObsidianNoteStatus>("obsidian_recreate_note", { paperId }),
+  obsidianTemplatePreview: (options) =>
+    invoke<ObsidianTemplatePreview>("obsidian_template_preview", { options }),
+  obsidianTemplateOptionsUpdate: (input) =>
+    invoke<ObsidianTemplateOptionsUpdateResult>(
+      "obsidian_template_options_update",
+      { input },
+    ),
+  obsidianConflictResolve: (paperId, resolution) =>
+    invoke<ObsidianConflictResolutionResult>("obsidian_conflict_resolve", {
+      paperId,
+      resolution,
+    }),
+  obsidianConflictRecheck: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_conflict_recheck", { paperId }),
+  obsidianConflictResume: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_conflict_resume", { paperId }),
   obsidianOpenNote: (paperId) =>
     invoke<ObsidianOpenResult>("obsidian_open_note", { paperId }),
 };

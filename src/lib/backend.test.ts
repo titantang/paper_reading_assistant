@@ -122,6 +122,14 @@ describe("tauriBackend", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("settings_update_general", {
       input: { targetLanguage: "en" },
     });
+
+    await tauriBackend.settingsGetOnboarding();
+    expect(invokeMock).toHaveBeenLastCalledWith("settings_get_onboarding");
+
+    await tauriBackend.settingsUpdateOnboarding({ wizardCompleted: true });
+    expect(invokeMock).toHaveBeenLastCalledWith("settings_update_onboarding", {
+      input: { wizardCompleted: true },
+    });
   });
 
   it("opens the native picker through the allowlisted command", async () => {
@@ -678,6 +686,43 @@ describe("tauriBackend", () => {
 
     await tauriBackend.obsidianRecreateNote("paper-1");
     expect(invokeMock).toHaveBeenLastCalledWith("obsidian_recreate_note", {
+      paperId: "paper-1",
+    });
+
+    const templateOptions = {
+      titleLanguage: "en" as const,
+      includeTranslationSnapshot: false,
+      extraTags: ["paper-reading", "reading"],
+    };
+    await tauriBackend.obsidianTemplatePreview(templateOptions);
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_template_preview", {
+      options: templateOptions,
+    });
+
+    await tauriBackend.obsidianTemplateOptionsUpdate({
+      templateOptions,
+      rerenderExisting: true,
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "obsidian_template_options_update",
+      {
+        input: { templateOptions, rerenderExisting: true },
+      },
+    );
+
+    await tauriBackend.obsidianConflictResolve("paper-1", "save_conflict_copy");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_conflict_resolve", {
+      paperId: "paper-1",
+      resolution: "save_conflict_copy",
+    });
+
+    await tauriBackend.obsidianConflictRecheck("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_conflict_recheck", {
+      paperId: "paper-1",
+    });
+
+    await tauriBackend.obsidianConflictResume("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_conflict_resume", {
       paperId: "paper-1",
     });
 

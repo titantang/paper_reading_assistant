@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import type { Backend } from "../../lib/backend";
 import { parseSettingsAction } from "../../lib/errors";
+import { useObsidianStore } from "../obsidian/obsidianStore";
 import { useNavigationStore } from "../settings/navigationStore";
+import { useSettingsStore } from "../settings/settingsStore";
 import { useLibraryStore } from "./libraryStore";
 import type { PaperSummary } from "./types";
 
@@ -74,6 +76,16 @@ export function LibraryPage({ backend }: { backend: Backend }) {
   );
   const openSettings = useNavigationStore((state) => state.openSettings);
   const errorSettingsSection = error ? parseSettingsAction(error.action) : null;
+  const providerSnapshot = useSettingsStore((state) => state.snapshot);
+  const loadProviders = useSettingsStore((state) => state.load);
+  const obsidianSettings = useObsidianStore((state) => state.settings);
+  const obsidianValidation = useObsidianStore((state) => state.validation);
+  const loadObsidianSettings = useObsidianStore((state) => state.loadSettings);
+
+  useEffect(() => {
+    void loadProviders(backend);
+    void loadObsidianSettings(backend);
+  }, [backend, loadProviders, loadObsidianSettings]);
 
   const [search, setSearch] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
@@ -145,6 +157,40 @@ export function LibraryPage({ backend }: { backend: Backend }) {
       setDeletingPaper(null);
     }
   };
+
+  const checklistItems = [
+    {
+      id: "import",
+      label: "导入第一篇论文",
+      done: papers.length > 0,
+      action: () => void pickAndPrepare(backend),
+      disabled: busy,
+    },
+    {
+      id: "translation",
+      label: "配置翻译",
+      done: Boolean(providerSnapshot?.taskDefaults.translation),
+      action: () => openSettings("providers"),
+      disabled: false,
+    },
+    {
+      id: "explanation",
+      label: "配置 AI 解释",
+      done: Boolean(providerSnapshot?.taskDefaults.explanation),
+      action: () => openSettings("providers"),
+      disabled: false,
+    },
+    {
+      id: "obsidian",
+      label: "连接 Obsidian",
+      done: Boolean(
+        obsidianValidation?.ok ?? obsidianSettings?.validation.ok,
+      ),
+      action: () => openSettings("obsidian"),
+      disabled: false,
+    },
+  ];
+  const allChecklistDone = checklistItems.every((item) => item.done);
 
   return (
     <main className="library-view">
@@ -224,20 +270,40 @@ export function LibraryPage({ backend }: { backend: Backend }) {
           <p>
             导入第一篇论文后，就可以在这里阅读、翻译、标注并写入 Obsidian。
           </p>
+        </section>
+      ) : null}
+
+      {status === "ready" && !allChecklistDone ? (
+        <section
+          className="onboarding-checklist-section"
+          aria-label="开始使用引导清单"
+        >
+          <h2>开始使用</h2>
           <ul className="onboarding-checklist">
-            <li>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => void pickAndPrepare(backend)}
-                disabled={busy}
-              >
-                导入第一篇论文
-              </button>
-            </li>
-            <li>配置翻译</li>
-            <li>配置 AI 解释</li>
-            <li>连接 Obsidian</li>
+            {checklistItems.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="checklist-button"
+                  aria-label={item.label}
+                  data-complete={item.done ? "true" : "false"}
+                  onClick={item.action}
+                  disabled={item.disabled}
+                >
+                  <span aria-hidden="true">{item.done ? "✓" : "○"}</span>{" "}
+                  {item.label}
+                </button>
+                <span
+                  className={
+                    item.done
+                      ? "checklist-status checklist-status-done"
+                      : "checklist-status"
+                  }
+                >
+                  {item.done ? "已完成" : "待完成"}
+                </span>
+              </li>
+            ))}
           </ul>
         </section>
       ) : null}

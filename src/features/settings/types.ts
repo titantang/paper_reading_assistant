@@ -184,3 +184,11 @@ export interface UpdateGeneralSettingsInput {
   translationInputPricePerMillion?: number | null;
   translationOutputPricePerMillion?: number | null;
 }
+
+export interface OnboardingState {
+  wizardCompleted: boolean;
+}
+
+export interface UpdateOnboardingInput {
+  wizardCompleted?: boolean;
+}

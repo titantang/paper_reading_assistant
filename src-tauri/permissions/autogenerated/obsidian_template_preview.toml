@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-obsidian-template-preview"
+description = "Enables the obsidian_template_preview command without any pre-configured scope."
+commands.allow = ["obsidian_template_preview"]
+
+[[permission]]
+identifier = "deny-obsidian-template-preview"
+description = "Denies the obsidian_template_preview command without any pre-configured scope."
+commands.deny = ["obsidian_template_preview"]

@@ -38,6 +38,8 @@
     "allow-settings-privacy-revoke",
     "allow-settings-get-general",
     "allow-settings-update-general",
+    "allow-settings-get-onboarding",
+    "allow-settings-update-onboarding",
     "allow-cache-usage",
     "allow-cache-clear-extraction",
     "allow-cache-clear-translation",
@@ -81,6 +83,11 @@
     "allow-obsidian-flush",
     "allow-obsidian-sync-now",
     "allow-obsidian-recreate-note",
+    "allow-obsidian-template-preview",
+    "allow-obsidian-template-options-update",
+    "allow-obsidian-conflict-resolve",
+    "allow-obsidian-conflict-recheck",
+    "allow-obsidian-conflict-resume",
     "allow-obsidian-open-note"
   ]
 }

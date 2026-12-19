@@ -126,6 +126,8 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-settings-privacy-revoke",
             "allow-settings-get-general",
             "allow-settings-update-general",
+            "allow-settings-get-onboarding",
+            "allow-settings-update-onboarding",
             "allow-cache-usage",
             "allow-cache-clear-extraction",
             "allow-cache-clear-translation",
@@ -169,6 +171,11 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-obsidian-flush",
             "allow-obsidian-sync-now",
             "allow-obsidian-recreate-note",
+            "allow-obsidian-template-preview",
+            "allow-obsidian-template-options-update",
+            "allow-obsidian-conflict-resolve",
+            "allow-obsidian-conflict-recheck",
+            "allow-obsidian-conflict-resume",
             "allow-obsidian-open-note",
         ]
     );
@@ -286,6 +293,11 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "obsidian_flush",
         "obsidian_sync_now",
         "obsidian_recreate_note",
+        "obsidian_template_preview",
+        "obsidian_template_options_update",
+        "obsidian_conflict_resolve",
+        "obsidian_conflict_recheck",
+        "obsidian_conflict_resume",
         "obsidian_open_note",
     ] {
         assert!(
@@ -332,6 +344,8 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::library::library_delete_paper"));
     assert!(lib_rs.contains("commands::settings::settings_get_general"));
     assert!(lib_rs.contains("commands::settings::settings_update_general"));
+    assert!(lib_rs.contains("commands::settings::settings_get_onboarding"));
+    assert!(lib_rs.contains("commands::settings::settings_update_onboarding"));
     assert!(lib_rs.contains("commands::cache::cache_usage"));
     assert!(lib_rs.contains("commands::cache::cache_clear_extraction"));
     assert!(lib_rs.contains("commands::cache::cache_clear_translation"));
@@ -376,6 +390,11 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::obsidian::obsidian_settings_get"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_settings_update"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_sync_now"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_template_preview"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_template_options_update"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_conflict_resolve"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_conflict_recheck"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_conflict_resume"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_open_note"));
     for forbidden in [
         "tauri_plugin_fs",

@@ -168,11 +168,82 @@ h1 {
 }
 
 .onboarding-checklist li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 14px 16px;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #f8fafc;
   font-weight: 600;
+}
+
+.onboarding-checklist-section {
+  margin-top: 20px;
+  padding: 20px 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.onboarding-checklist-section h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.checklist-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #0f172a;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.checklist-button[data-complete="true"] {
+  color: #166534;
+}
+
+.checklist-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: #475569;
+}
+
+.checklist-status-done {
+  color: #166534;
+}
+
+.onboarding-wizard {
+  width: min(640px, 100%);
+}
+
+.onboarding-progress {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.onboarding-step {
+  display: grid;
+  gap: 12px;
+}
+
+.onboarding-privacy-list {
+  margin: 0;
+  padding-left: 20px;
+  color: #334155;
+  line-height: 1.6;
+}
+
+.onboarding-actions {
+  margin-top: 20px;
 }
 
 .library-controls {
@@ -2297,4 +2368,75 @@ button:disabled {
 .obsidian-summary h3 {
   margin: 0 0 8px;
   font-size: 14px;
+}
+
+.obsidian-template-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, #e2e2e2);
+}
+
+.obsidian-template-section h3 {
+  margin: 0 0 8px;
+}
+
+.template-preview-block {
+  margin: 12px 0;
+}
+
+.template-preview-block h4 {
+  margin: 0 0 6px;
+}
+
+.template-preview {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border, #d8d8d8);
+  border-radius: 6px;
+  background: var(--code-bg, #f6f6f6);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.obsidian-switch-confirm {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border, #d8a600);
+  border-radius: 8px;
+  background: var(--warning-bg, #fff9e5);
+}
+
+.obsidian-switch-confirm h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+
+.sync-conflict {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warning-border, #d8a600);
+  border-radius: 8px;
+  background: var(--warning-bg, #fff9e5);
+}
+
+.conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.conflict-options .field-hint {
+  margin: 0 0 8px;
+}
+
+.sync-manual-merge {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border, #d8d8d8);
 }

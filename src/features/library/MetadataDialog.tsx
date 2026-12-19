@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   DEFAULT_TARGET_LANGUAGE,
   SUPPORTED_LANGUAGES,
   languageLabel,
 } from "../../lib/languages";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 import type { AppErrorEnvelope, PaperMetadata } from "./types";
 
 interface MetadataDialogProps {
@@ -45,17 +46,8 @@ export function MetadataDialog({
     initialTargetLanguage ?? "",
   );
   const [localError, setLocalError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onCancel]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, { active: true, onEscape: onCancel });
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -121,10 +113,12 @@ export function MetadataDialog({
   return (
     <div className="dialog-backdrop">
       <div
+        ref={dialogRef}
         className="metadata-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="metadata-dialog-title"
+        tabIndex={-1}
       >
         <h2 id="metadata-dialog-title">{heading}</h2>
         <form onSubmit={handleSubmit}>
@@ -134,7 +128,7 @@ export function MetadataDialog({
               id="metadata-title"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              autoFocus
+              data-autofocus
               disabled={submitting}
             />
           </div>

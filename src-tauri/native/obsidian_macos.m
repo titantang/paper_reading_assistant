@@ -103,6 +103,30 @@ int prpa_obsidian_unresolved_conflicts(const char *path, uint64_t *count, char *
     }
 }
 
+int prpa_obsidian_resolve_conflicts(const char *path, char *errbuf, size_t errlen) {
+    @autoreleasepool {
+        if (!path) {
+            prpa_copy_nsstring(@"invalid path", errbuf, errlen);
+            return 0;
+        }
+        NSString *nsPath = [NSString stringWithUTF8String:path];
+        if (!nsPath) {
+            prpa_copy_nsstring(@"invalid path encoding", errbuf, errlen);
+            return 0;
+        }
+        NSURL *url = [NSURL fileURLWithPath:nsPath];
+        NSArray<NSFileVersion *> *versions = [NSFileVersion unresolvedConflictVersionsOfItemAtURL:url];
+        for (NSFileVersion *version in versions) {
+            NSError *removeError = nil;
+            if (![version removeAndReturnError:&removeError]) {
+                prpa_copy_nserror(removeError, errbuf, errlen);
+                return 0;
+            }
+        }
+        return 1;
+    }
+}
+
 int prpa_obsidian_local_offset_seconds(void) {
     @autoreleasepool {
         NSTimeZone *zone = [NSTimeZone localTimeZone];

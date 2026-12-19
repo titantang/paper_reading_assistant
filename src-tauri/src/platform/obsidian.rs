@@ -25,6 +25,10 @@ pub trait ObsidianPlatform: Send + Sync {
 
     fn unresolved_conflicts(&self, path: &Path) -> Result<u32, AppError>;
 
+    /// Resolve/remove remaining NSFileVersion conflict versions after the user
+    /// chose overwrite, conflict copy, or manual-merge resume.
+    fn resolve_unresolved_conflicts(&self, path: &Path) -> Result<(), AppError>;
+
     fn open_url(&self, url: &str) -> Result<(), AppError>;
 }
 
@@ -67,6 +71,10 @@ impl ObsidianPlatform for PortableObsidianPlatform {
 
     fn unresolved_conflicts(&self, _path: &Path) -> Result<u32, AppError> {
         Ok(0)
+    }
+
+    fn resolve_unresolved_conflicts(&self, _path: &Path) -> Result<(), AppError> {
+        Ok(())
     }
 
     fn open_url(&self, _url: &str) -> Result<(), AppError> {
@@ -117,6 +125,11 @@ mod macos {
         fn prpa_obsidian_unresolved_conflicts(
             path: *const c_char,
             count: *mut u64,
+            errbuf: *mut c_char,
+            errlen: usize,
+        ) -> c_int;
+        fn prpa_obsidian_resolve_conflicts(
+            path: *const c_char,
             errbuf: *mut c_char,
             errlen: usize,
         ) -> c_int;
@@ -286,6 +299,22 @@ mod macos {
             } else {
                 Err(AppError::io(format!(
                     "NSFileVersion 冲突检查失败：{}",
+                    read_err(&errbuf)
+                )))
+            }
+        }
+
+        fn resolve_unresolved_conflicts(&self, path: &Path) -> Result<(), AppError> {
+            let c_path = path_cstring(path)?;
+            let mut errbuf = [0 as c_char; ERR_BUF_LEN];
+            let result = unsafe {
+                prpa_obsidian_resolve_conflicts(c_path.as_ptr(), errbuf.as_mut_ptr(), errbuf.len())
+            };
+            if result == 1 {
+                Ok(())
+            } else {
+                Err(AppError::io(format!(
+                    "NSFileVersion 冲突解决失败：{}",
                     read_err(&errbuf)
                 )))
             }

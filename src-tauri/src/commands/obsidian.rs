@@ -6,8 +6,12 @@
 
 use crate::commands::run_blocking;
 use crate::error::AppError;
+use crate::obsidian::render::TemplateOptions;
 use crate::obsidian::settings::{ObsidianSettingsInput, ObsidianSettingsSnapshot};
-use crate::obsidian::sync::{ObsidianNoteStatus, ObsidianOpenResult};
+use crate::obsidian::sync::{
+    ConflictResolution, ObsidianConflictResolutionResult, ObsidianNoteStatus, ObsidianOpenResult,
+    ObsidianTemplatePreview, TemplateOptionsUpdateInput, TemplateOptionsUpdateResult,
+};
 use crate::obsidian::validation::ObsidianValidation;
 use crate::state::AppState;
 use std::path::PathBuf;
@@ -133,6 +137,75 @@ pub async fn obsidian_recreate_note(
     let service = state.obsidian.clone();
     run_blocking("obsidian_recreate_note", move || {
         service.recreate_note(&paper_id)
+    })
+    .await
+}
+
+/// Render a read-only sample preview for proposed template options and
+/// validate the options without saving.
+#[tauri::command]
+pub async fn obsidian_template_preview(
+    options: TemplateOptions,
+    state: State<'_, AppState>,
+) -> Result<ObsidianTemplatePreview, AppError> {
+    let service = state.obsidian.clone();
+    run_blocking("obsidian_template_preview", move || {
+        service.template_preview(options)
+    })
+    .await
+}
+
+/// Save validated template options; when confirmed, batch re-render linked
+/// Paper Notes under conflict/deleted protection.
+#[tauri::command]
+pub async fn obsidian_template_options_update(
+    input: TemplateOptionsUpdateInput,
+    state: State<'_, AppState>,
+) -> Result<TemplateOptionsUpdateResult, AppError> {
+    let service = state.obsidian.clone();
+    run_blocking("obsidian_template_options_update", move || {
+        service.update_template_options(input)
+    })
+    .await
+}
+
+/// Resolve an Obsidian conflict with one of the three explicit user choices.
+#[tauri::command]
+pub async fn obsidian_conflict_resolve(
+    paper_id: String,
+    resolution: ConflictResolution,
+    state: State<'_, AppState>,
+) -> Result<ObsidianConflictResolutionResult, AppError> {
+    let service = state.obsidian.clone();
+    run_blocking("obsidian_conflict_resolve", move || {
+        service.resolve_conflict(&paper_id, resolution)
+    })
+    .await
+}
+
+/// Re-check the current Obsidian note and NSFileVersion conflicts.
+#[tauri::command]
+pub async fn obsidian_conflict_recheck(
+    paper_id: String,
+    state: State<'_, AppState>,
+) -> Result<ObsidianNoteStatus, AppError> {
+    let service = state.obsidian.clone();
+    run_blocking("obsidian_conflict_recheck", move || {
+        service.conflict_recheck(&paper_id)
+    })
+    .await
+}
+
+/// Resume sync after manual merge, adopting the current Obsidian content as
+/// the baseline and updating only the managed region.
+#[tauri::command]
+pub async fn obsidian_conflict_resume(
+    paper_id: String,
+    state: State<'_, AppState>,
+) -> Result<ObsidianNoteStatus, AppError> {
+    let service = state.obsidian.clone();
+    run_blocking("obsidian_conflict_resume", move || {
+        service.conflict_resume(&paper_id)
     })
     .await
 }

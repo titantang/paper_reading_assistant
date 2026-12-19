@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { LibraryPage } from "./features/library/LibraryPage";
 import { MetadataDialog } from "./features/library/MetadataDialog";
 import { useLibraryStore } from "./features/library/libraryStore";
+import { OnboardingWizard } from "./features/onboarding/OnboardingWizard";
+import { useOnboardingStore } from "./features/onboarding/onboardingStore";
 import { ReaderPage } from "./features/reader/ReaderPage";
 import { useNavigationStore } from "./features/settings/navigationStore";
 import { SettingsView } from "./features/settings/SettingsView";
@@ -26,6 +28,10 @@ export function App({
   const openSettings = useNavigationStore((state) => state.openSettings);
   const general = useSettingsStore((state) => state.general);
   const loadGeneral = useSettingsStore((state) => state.loadGeneral);
+  const onboardingStatus = useOnboardingStore((state) => state.status);
+  const wizardCompleted = useOnboardingStore((state) => state.wizardCompleted);
+  const wizardOpen = useOnboardingStore((state) => state.wizardOpen);
+  const loadOnboarding = useOnboardingStore((state) => state.load);
 
   const importPhase = useLibraryStore((state) => state.importPhase);
   const draft = useLibraryStore((state) => state.draft);
@@ -46,7 +52,8 @@ export function App({
   useEffect(() => {
     void load(backend);
     void loadGeneral(backend);
-  }, [backend, load, loadGeneral]);
+    void loadOnboarding(backend);
+  }, [backend, load, loadGeneral, loadOnboarding]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -83,11 +90,20 @@ export function App({
     };
   }, [backend, subscribeFileDrop]);
 
+  const showWizard =
+    onboardingStatus === "ready" && (!wizardCompleted || wizardOpen);
+
   if (view === "settings") {
-    return <SettingsView backend={backend} />;
+    return (
+      <>
+        <SettingsView backend={backend} />
+        {showWizard ? <OnboardingWizard backend={backend} /> : null}
+      </>
+    );
   }
 
   return (
+    <>
     <div className={`app-shell${openedPaper ? " app-shell-reader" : ""}`}>
       {openedPaper ? null : (
         <header className="app-header">
@@ -126,7 +142,7 @@ export function App({
           paper={openedPaper}
           backend={backend}
           onClose={closePaper}
-          onOpenSettings={() => openSettings()}
+          onOpenSettings={(section) => openSettings(section)}
           autoTranslateCurrentPage={
             general?.autoTranslateCurrentPage ?? false
           }
@@ -176,5 +192,7 @@ export function App({
         />
       ) : null}
     </div>
+    {showWizard ? <OnboardingWizard backend={backend} /> : null}
+    </>
   );
 }

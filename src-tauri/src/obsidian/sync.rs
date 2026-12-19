@@ -10,7 +10,7 @@ use crate::error::{AppError, ErrorKind};
 use crate::ids::is_uuid_v7;
 use crate::obsidian::filename;
 use crate::obsidian::render::{
-    self, RenderExcerpt, RenderHighlight, RenderInput, RenderOptions, RenderPaper,
+    self, RenderExcerpt, RenderHighlight, RenderInput, RenderOptions, RenderPaper, TemplateOptions,
 };
 use crate::obsidian::settings::{
     self, EffectiveObsidianSettings, ObsidianSettingsInput, ObsidianSettingsSnapshot,
@@ -29,6 +29,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(1200);
+pub const MANUAL_MERGE_PREFIX: &str = "已暂停同步以手动合并";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +43,17 @@ pub enum NoteSyncState {
 }
 
 impl NoteSyncState {
+    pub fn label(self) -> &'static str {
+        match self {
+            NoteSyncState::Pending => "保存中",
+            NoteSyncState::Saving => "保存中",
+            NoteSyncState::Synced => "已同步",
+            NoteSyncState::Error => "失败",
+            NoteSyncState::Conflict => "冲突",
+            NoteSyncState::PausedDeleted => "暂停-笔记已删除",
+        }
+    }
+
     fn from_db(status: &str) -> Self {
         match status {
             "synced" => NoteSyncState::Synced,
@@ -66,6 +78,7 @@ pub struct ObsidianNoteStatus {
     pub error_message: Option<String>,
     pub needs_folder_creation: bool,
     pub can_open_in_obsidian: bool,
+    pub manual_merge_paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -73,6 +86,61 @@ pub struct ObsidianNoteStatus {
 pub struct ObsidianOpenResult {
     pub url: String,
     pub opened: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictResolution {
+    OverwriteObsidian,
+    SaveConflictCopy,
+    PauseManual,
+}
+
+impl ConflictResolution {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConflictResolution::OverwriteObsidian => "overwrite_obsidian",
+            ConflictResolution::SaveConflictCopy => "save_conflict_copy",
+            ConflictResolution::PauseManual => "pause_manual",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsidianConflictResolutionResult {
+    pub status: ObsidianNoteStatus,
+    pub resolution: ConflictResolution,
+    pub conflict_copy_path: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsidianTemplatePreview {
+    pub options: TemplateOptions,
+    pub sample_markdown: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateOptionsUpdateInput {
+    pub template_options: TemplateOptions,
+    #[serde(default)]
+    pub rerender_existing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateOptionsUpdateResult {
+    pub settings: ObsidianSettingsSnapshot,
+    pub affected_note_count: usize,
+    pub rerender_requested: bool,
+    pub rerendered_count: usize,
+    pub skipped_conflict_count: usize,
+    pub skipped_deleted_count: usize,
+    pub failed_count: usize,
+    pub message: String,
 }
 
 #[derive(Debug, Clone)]
@@ -329,7 +397,10 @@ fn resolve_existing_note(
             let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
                 continue;
             };
-            if name.starts_with('.') || !name.ends_with(".md") {
+            if name.starts_with('.')
+                || !name.ends_with(".md")
+                || filename::is_conflict_copy_filename(name)
+            {
                 continue;
             }
             if path.is_file() {
@@ -536,6 +607,96 @@ impl ObsidianService {
             .with_conn(|conn| settings::update_with_home(conn, &self.home, input))
     }
 
+    /// Validate template options and render the read-only sample preview.
+    pub fn template_preview(
+        &self,
+        options: TemplateOptions,
+    ) -> Result<ObsidianTemplatePreview, AppError> {
+        let normalized = settings::normalize_template_options(options)?;
+        let sample_markdown = render::render_sample_preview(&normalized.render_options())?;
+        Ok(ObsidianTemplatePreview {
+            options: normalized,
+            sample_markdown,
+        })
+    }
+
+    /// Save template options. With `rerender_existing = true`, every linked
+    /// Paper Note is re-rendered through the normal sync path, so conflict and
+    /// deleted-note protection stay in force. With false (UI cancel), only
+    /// future writes use the new options.
+    pub fn update_template_options(
+        &self,
+        input: TemplateOptionsUpdateInput,
+    ) -> Result<TemplateOptionsUpdateResult, AppError> {
+        let snapshot = self.db.with_conn(|conn| {
+            settings::update_template_options_with_home(
+                conn,
+                &self.home,
+                input.template_options.clone(),
+            )
+        })?;
+        let affected_note_count = snapshot.linked_note_count as usize;
+        let mut rerendered_count = 0usize;
+        let mut skipped_conflict_count = 0usize;
+        let mut skipped_deleted_count = 0usize;
+        let mut failed_count = 0usize;
+
+        if input.rerender_existing {
+            let paper_ids: Vec<String> = self.db.with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT paper_id FROM paper_notes ORDER BY paper_id ASC")
+                    .map_err(|e| AppError::from_sqlite("failed to list linked notes", &e))?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|e| AppError::from_sqlite("failed to query linked notes", &e))?;
+                let mut ids = Vec::new();
+                for row in rows {
+                    ids.push(row.map_err(|e| AppError::from_sqlite("failed to read linked note", &e))?);
+                }
+                Ok(ids)
+            })?;
+            for paper_id in paper_ids {
+                if let Err(err) = self.perform_sync(&paper_id, false) {
+                    failed_count += 1;
+                    crate::logging::log_event(
+                        log::Level::Warn,
+                        "obsidian_template_rerender_failed",
+                        &[("paper_id", &paper_id), ("error_kind", err.kind.as_str())],
+                    );
+                    continue;
+                }
+                match self.status(&paper_id) {
+                    Ok(status) => match status.status {
+                        NoteSyncState::Synced => rerendered_count += 1,
+                        NoteSyncState::Conflict => skipped_conflict_count += 1,
+                        NoteSyncState::PausedDeleted => skipped_deleted_count += 1,
+                        _ => failed_count += 1,
+                    },
+                    Err(_) => failed_count += 1,
+                }
+            }
+        }
+
+        let message = if input.rerender_existing {
+            format!(
+                "模板选项已保存：已重渲染 {rerendered_count} 篇，跳过冲突 {skipped_conflict_count} 篇，跳过已删除 {skipped_deleted_count} 篇，失败 {failed_count} 篇"
+            )
+        } else {
+            "模板选项已保存，仅对新写入生效；未重渲染已链接笔记".to_string()
+        };
+        let latest_snapshot = self.settings_snapshot()?;
+        Ok(TemplateOptionsUpdateResult {
+            settings: latest_snapshot,
+            affected_note_count,
+            rerender_requested: input.rerender_existing,
+            rerendered_count,
+            skipped_conflict_count,
+            skipped_deleted_count,
+            failed_count,
+            message,
+        })
+    }
+
     fn effective_settings(&self) -> Result<EffectiveObsidianSettings, AppError> {
         self.db
             .with_conn(|conn| settings::load_effective(conn, &self.home))
@@ -633,10 +794,17 @@ impl ObsidianService {
             (Some(folder), Some(data)) => Some(planned_relative_path(folder, data)),
             _ => None,
         };
-        let note_relative_path = row
-            .as_ref()
-            .map(|value| value.note_relative_path.clone())
-            .or(planned_rel);
+        let same_location = row.as_ref().is_some_and(|row| {
+            validation_result.canonical_vault_root.as_deref() == Some(row.vault_root.as_str())
+                && normalized_folder
+                    .as_deref()
+                    .is_some_and(|folder| is_safe_stored_relative(&row.note_relative_path, folder))
+        });
+        let note_relative_path = if same_location {
+            row.as_ref().map(|value| value.note_relative_path.clone())
+        } else {
+            planned_rel.or_else(|| row.as_ref().map(|value| value.note_relative_path.clone()))
+        };
         let vault_name = validation_result
             .vault_name
             .clone()
@@ -664,7 +832,15 @@ impl ObsidianService {
             ValidationStatus::Invalid => NoteSyncState::Error,
             ValidationStatus::NeedsFolderCreation => NoteSyncState::Error,
             ValidationStatus::Valid => {
-                if let Some(row) = &row {
+                if !same_location {
+                    // After switching vault/folder the old row is not the
+                    // current link: unmatched papers behave as new Paper Notes.
+                    if pending_or_saving {
+                        NoteSyncState::Saving
+                    } else {
+                        NoteSyncState::Pending
+                    }
+                } else if let Some(row) = &row {
                     match NoteSyncState::from_db(&row.sync_status) {
                         NoteSyncState::Conflict => NoteSyncState::Conflict,
                         NoteSyncState::PausedDeleted => NoteSyncState::PausedDeleted,
@@ -702,7 +878,7 @@ impl ObsidianService {
                     row.as_ref().and_then(|value| value.last_error.clone())
                 }
             }
-            NoteSyncState::Conflict | NoteSyncState::PausedDeleted => {
+            NoteSyncState::Conflict | NoteSyncState::PausedDeleted if same_location => {
                 row.as_ref().and_then(|value| value.last_error.clone())
             }
             _ => None,
@@ -714,9 +890,6 @@ impl ObsidianService {
         let needs_folder_creation =
             validation_result.status == ValidationStatus::NeedsFolderCreation;
         let can_open_in_obsidian = {
-            let matches_location = row.as_ref().is_some_and(|row| {
-                validation_result.canonical_vault_root.as_deref() == Some(row.vault_root.as_str())
-            });
             let file_exists = row.as_ref().is_some_and(|row| {
                 validation_result
                     .canonical_vault_root
@@ -724,7 +897,7 @@ impl ObsidianService {
                     .map(|root| Path::new(root).join(&row.note_relative_path).is_file())
                     .unwrap_or(false)
             });
-            matches_location && file_exists && validation_result.ok
+            same_location && file_exists && validation_result.ok
         };
         if matches!(status, NoteSyncState::Pending)
             && validation_result.status == ValidationStatus::NeedsFolderCreation
@@ -739,6 +912,12 @@ impl ObsidianService {
         {
             error_message = Some(validation_result.message.clone());
         }
+        let manual_merge_paused = status == NoteSyncState::Conflict
+            && same_location
+            && row
+                .as_ref()
+                .and_then(|value| value.last_error.as_deref())
+                .is_some_and(|message| message.starts_with(MANUAL_MERGE_PREFIX));
 
         Ok(ObsidianNoteStatus {
             paper_id: paper_id.to_string(),
@@ -747,10 +926,15 @@ impl ObsidianService {
             vault_root,
             note_folder: effective.note_folder,
             note_relative_path,
-            last_synced_at: row.and_then(|value| value.last_synced_at),
+            last_synced_at: if same_location {
+                row.as_ref().and_then(|value| value.last_synced_at.clone())
+            } else {
+                None
+            },
             error_message,
             needs_folder_creation,
             can_open_in_obsidian,
+            manual_merge_paused,
         })
     }
 
@@ -760,6 +944,7 @@ impl ObsidianService {
             .db
             .with_conn(|conn| load_render_input(conn, paper_id))?;
         let effective = self.effective_settings()?;
+        let render_options = effective.template_options.render_options();
         let normalized_folder = validation::normalize_relative_folder(&effective.note_folder).ok();
 
         let vault = match validation::validate_vault_root(&effective.vault_root) {
@@ -873,7 +1058,7 @@ impl ObsidianService {
                     }
                 }
             };
-            self.sync_locked(paper_id, &vault.root, &folder, &data)
+            self.sync_locked(paper_id, &vault.root, &folder, &data, &render_options)
         });
         result
     }
@@ -884,6 +1069,7 @@ impl ObsidianService {
         vault_root: &Path,
         folder: &validation::ValidatedFolder,
         data: &RenderInput,
+        render_options: &RenderOptions,
     ) -> Result<(), AppError> {
         let vault_root_str = vault_root.to_string_lossy().into_owned();
         let existing_row = self.db.with_conn(|conn| load_row(conn, paper_id))?;
@@ -1067,7 +1253,7 @@ impl ObsidianService {
         let offset = current_utc_offset();
         let now_local = render::format_local_datetime(now_utc, offset);
         let now_utc_str = clock::format_utc_millis(now_utc);
-        let options = RenderOptions::default();
+        let options = render_options.clone();
 
         let existing_updated = existing_string
             .as_deref()
@@ -1359,6 +1545,318 @@ impl ObsidianService {
         self.sync_now(paper_id, false)
     }
 
+    fn conflict_context(
+        &self,
+        paper_id: &str,
+    ) -> Result<
+        (
+            EffectiveObsidianSettings,
+            validation::ValidatedVault,
+            validation::ValidatedFolder,
+            PaperNoteRow,
+            PathBuf,
+            RenderInput,
+        ),
+        AppError,
+    > {
+        validate_paper_id(paper_id)?;
+        let effective = self.effective_settings()?;
+        let vault = validation::validate_vault_root(&effective.vault_root)?;
+        let folder = validation::validate_note_folder(&vault, &effective.note_folder)?;
+        if !folder.exists {
+            return Err(
+                AppError::vault_invalid("目标文件夹不存在，无法处理冲突").with_field("noteFolder")
+            );
+        }
+        let row = self
+            .db
+            .with_conn(|conn| load_row(conn, paper_id))?
+            .ok_or_else(|| AppError::not_found("尚未创建 Paper Note").with_field("paperId"))?;
+        let vault_root_str = vault.root.to_string_lossy().into_owned();
+        if row.vault_root != vault_root_str
+            || !is_safe_stored_relative(&row.note_relative_path, &folder.relative)
+        {
+            return Err(
+                AppError::conflict("笔记尚未在当前 Vault 或文件夹中同步，请先立即同步")
+                    .with_action("sync_now"),
+            );
+        }
+        if row.sync_status != "conflict" {
+            return Err(AppError::conflict("当前没有待处理的笔记冲突"));
+        }
+        let target = vault.root.join(&row.note_relative_path);
+        let data = self.db.with_conn(|conn| load_render_input(conn, paper_id))?;
+        Ok((effective, vault, folder, row, target, data))
+    }
+
+    fn set_conflict_row(
+        &self,
+        paper_id: &str,
+        last_written_hash: Option<&str>,
+        sync_status: &str,
+        last_error: Option<&str>,
+        last_synced_at: Option<&str>,
+    ) -> Result<(), AppError> {
+        self.db.with_conn(|conn| {
+            if last_synced_at.is_some() {
+                conn.execute(
+                    "UPDATE paper_notes
+                     SET last_written_hash = ?2, sync_status = ?3, last_error = ?4, last_synced_at = ?5
+                     WHERE paper_id = ?1",
+                    params![paper_id, last_written_hash, sync_status, last_error, last_synced_at],
+                )
+                .map_err(|e| AppError::from_sqlite("failed to update conflict state", &e))?;
+            } else {
+                conn.execute(
+                    "UPDATE paper_notes
+                     SET last_written_hash = ?2, sync_status = ?3, last_error = ?4
+                     WHERE paper_id = ?1",
+                    params![paper_id, last_written_hash, sync_status, last_error],
+                )
+                .map_err(|e| AppError::from_sqlite("failed to update conflict state", &e))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Resolve an externally-modified/iCloud-conflicted Paper Note with one of
+    /// the three explicit user choices. Never called from automatic sync paths.
+    pub fn resolve_conflict(
+        &self,
+        paper_id: &str,
+        resolution: ConflictResolution,
+    ) -> Result<ObsidianConflictResolutionResult, AppError> {
+        match resolution {
+            ConflictResolution::PauseManual => {
+                self.conflict_context(paper_id)?;
+                let message = format!(
+                    "{MANUAL_MERGE_PREFIX}。请在 Obsidian 中手动合并，完成后重新检查或恢复同步"
+                );
+                self.db.with_conn(|conn| {
+                    update_row_status(conn, paper_id, "conflict", Some(&message))
+                })?;
+                let status = self.status(paper_id)?;
+                Ok(ObsidianConflictResolutionResult {
+                    status,
+                    resolution,
+                    conflict_copy_path: None,
+                    message: message.to_string(),
+                })
+            }
+            ConflictResolution::OverwriteObsidian => {
+                let (effective, vault, folder, _row, target, data) =
+                    self.conflict_context(paper_id)?;
+                let vault_root_str = vault.root.to_string_lossy().into_owned();
+                let lock_key = format!("folder:{}:{}", vault_root_str, folder.relative);
+                self.with_lock(lock_key, || -> Result<(), AppError> {
+                    if !target.is_file() {
+                        return Err(AppError::conflict(
+                            "笔记文件已不存在，无法覆盖；请重新检查同步状态",
+                        ));
+                    }
+                    let existing_bytes = read_coordinated(self.platform.as_ref(), &target)?;
+                    let existing_string = String::from_utf8(existing_bytes).map_err(|_| {
+                        AppError::conflict("现有笔记不是有效的 UTF-8 文本，已暂停同步")
+                    })?;
+                    let now_utc = OffsetDateTime::now_utc();
+                    let offset = current_utc_offset();
+                    let now_local = render::format_local_datetime(now_utc, offset);
+                    let options = effective.template_options.render_options();
+                    let final_content = render::render_note(
+                        &data,
+                        Some(&existing_string),
+                        &now_local,
+                        offset,
+                        &options,
+                    )?;
+                    self.platform.coordinate_write(&target, true, &mut || {
+                        platform_fs::write_atomic(&target, final_content.as_bytes())
+                    })?;
+                    self.platform.resolve_unresolved_conflicts(&target)?;
+                    let hash = sha256_hex(final_content.as_bytes());
+                    let now_utc_str = clock::format_utc_millis(now_utc);
+                    self.set_conflict_row(
+                        paper_id,
+                        Some(&hash),
+                        "synced",
+                        None,
+                        Some(&now_utc_str),
+                    )?;
+                    crate::logging::log_event(
+                        log::Level::Info,
+                        "obsidian_conflict_resolved",
+                        &[
+                            ("paper_id", paper_id),
+                            ("resolution", resolution.as_str()),
+                        ],
+                    );
+                    Ok(())
+                })?;
+                let status = self.status(paper_id)?;
+                Ok(ObsidianConflictResolutionResult {
+                    status,
+                    resolution,
+                    conflict_copy_path: None,
+                    message: "已用应用当前版本覆盖 Obsidian 笔记并更新基线，已恢复同步".to_string(),
+                })
+            }
+            ConflictResolution::SaveConflictCopy => {
+                let (effective, vault, folder, _row, target, data) =
+                    self.conflict_context(paper_id)?;
+                let vault_root_str = vault.root.to_string_lossy().into_owned();
+                let lock_key = format!("folder:{}:{}", vault_root_str, folder.relative);
+                let copy_relative = self.with_lock(lock_key, || -> Result<String, AppError> {
+                    if !target.is_file() {
+                        return Err(AppError::conflict(
+                            "笔记文件已不存在，无法另存冲突副本；请重新检查同步状态",
+                        ));
+                    }
+                    let existing_bytes = read_coordinated(self.platform.as_ref(), &target)?;
+                    let existing_string = String::from_utf8(existing_bytes.clone()).map_err(
+                        |_| AppError::conflict("现有笔记不是有效的 UTF-8 文本，已暂停同步"),
+                    )?;
+                    let now_utc = OffsetDateTime::now_utc();
+                    let offset = current_utc_offset();
+                    let now_local = render::format_local_datetime(now_utc, offset);
+                    let options = effective.template_options.render_options();
+                    let app_version = render::render_note(
+                        &data,
+                        Some(&existing_string),
+                        &now_local,
+                        offset,
+                        &options,
+                    )?;
+                    let note_name = target
+                        .file_name()
+                        .and_then(|value| value.to_str())
+                        .ok_or_else(|| AppError::internal("invalid note filename"))?;
+                    let timestamp = render::format_conflict_timestamp(now_utc, offset);
+                    let mut chosen: Option<(String, PathBuf)> = None;
+                    for index in 1..=10_000u32 {
+                        let candidate_name =
+                            filename::conflict_copy_filename(note_name, &timestamp, index);
+                        let candidate_path = folder.path.join(&candidate_name);
+                        if !candidate_path.exists() {
+                            chosen = Some((candidate_name, candidate_path));
+                            break;
+                        }
+                    }
+                    let (copy_name, copy_path) = chosen.ok_or_else(|| {
+                        AppError::conflict("冲突副本过多，无法生成唯一文件名，请手动处理")
+                    })?;
+                    self.platform.coordinate_write(&copy_path, false, &mut || {
+                        platform_fs::write_atomic(&copy_path, app_version.as_bytes())
+                    })?;
+                    // Adopt the current Obsidian note as the baseline so the
+                    // following sync only updates the managed region while
+                    // preserving external content.
+                    let current_hash = sha256_hex(&existing_bytes);
+                    self.set_conflict_row(paper_id, Some(&current_hash), "pending", None, None)?;
+                    self.platform.resolve_unresolved_conflicts(&target)?;
+                    crate::logging::log_event(
+                        log::Level::Info,
+                        "obsidian_conflict_resolved",
+                        &[
+                            ("paper_id", paper_id),
+                            ("resolution", resolution.as_str()),
+                        ],
+                    );
+                    Ok(format!("{}/{}", folder.relative, copy_name))
+                })?;
+                let status = self.sync_now(paper_id, false)?;
+                let message = if status.status == NoteSyncState::Synced {
+                    format!("已将应用版本另存为冲突副本：{copy_relative}，并恢复同步")
+                } else {
+                    format!(
+                        "已将应用版本另存为冲突副本：{copy_relative}；恢复同步结果：{}",
+                        status
+                            .error_message
+                            .clone()
+                            .unwrap_or_else(|| status.status.label().to_string())
+                    )
+                };
+                Ok(ObsidianConflictResolutionResult {
+                    status,
+                    resolution,
+                    conflict_copy_path: Some(copy_relative),
+                    message,
+                })
+            }
+        }
+    }
+
+    /// Re-read the note and NSFileVersion state without overwriting anything.
+    pub fn conflict_recheck(&self, paper_id: &str) -> Result<ObsidianNoteStatus, AppError> {
+        validate_paper_id(paper_id)?;
+        let effective = self.effective_settings()?;
+        let row = self
+            .db
+            .with_conn(|conn| load_row(conn, paper_id))?
+            .ok_or_else(|| AppError::not_found("尚未创建 Paper Note").with_field("paperId"))?;
+        if row.sync_status != "conflict" {
+            return self.status(paper_id);
+        }
+        let vault = validation::validate_vault_root(&effective.vault_root)?;
+        let folder = validation::validate_note_folder(&vault, &effective.note_folder)?;
+        let vault_root_str = vault.root.to_string_lossy().into_owned();
+        if row.vault_root != vault_root_str
+            || !is_safe_stored_relative(&row.note_relative_path, &folder.relative)
+        {
+            return self.status(paper_id);
+        }
+        let target = vault.root.join(&row.note_relative_path);
+        if !target.is_file() {
+            let message = "笔记已删除，已暂停同步；请在确认后显式重新创建";
+            self.set_status_for_existing(paper_id, "paused_deleted", message)?;
+            return self.status(paper_id);
+        }
+        let bytes = read_coordinated(self.platform.as_ref(), &target)?;
+        let unresolved = self.platform.unresolved_conflicts(&target)?;
+        let current_hash = sha256_hex(&bytes);
+        let baseline = row.last_written_hash.as_deref();
+        let was_manual = row
+            .last_error
+            .as_deref()
+            .is_some_and(|message| message.starts_with(MANUAL_MERGE_PREFIX));
+        if unresolved > 0 || baseline != Some(current_hash.as_str()) {
+            let message = if was_manual {
+                format!(
+                    "{MANUAL_MERGE_PREFIX}：仍检测到外部修改或未解决 iCloud 冲突版本，请继续手动合并后点击恢复同步"
+                )
+            } else if unresolved > 0 {
+                "重新检查：仍检测到 iCloud 未解决冲突版本，已暂停同步".to_string()
+            } else {
+                "重新检查：仍检测到外部修改，已暂停同步".to_string()
+            };
+            self.set_status_for_existing(paper_id, "conflict", &message)?;
+            return self.status(paper_id);
+        }
+        self.set_conflict_row(paper_id, Some(&current_hash), "pending", None, None)?;
+        self.sync_now(paper_id, false)
+    }
+
+    /// Resume sync after manual merge: accept the current Obsidian note as the
+    /// new baseline, clear unresolved iCloud versions, then sync the managed
+    /// region while preserving external content.
+    pub fn conflict_resume(&self, paper_id: &str) -> Result<ObsidianNoteStatus, AppError> {
+        let (_effective, vault, folder, _row, target, _data) = self.conflict_context(paper_id)?;
+        let vault_root_str = vault.root.to_string_lossy().into_owned();
+        let lock_key = format!("folder:{}:{}", vault_root_str, folder.relative);
+        self.with_lock(lock_key, || -> Result<(), AppError> {
+            if !target.is_file() {
+                return Err(AppError::conflict(
+                    "笔记文件已不存在，无法恢复同步；请重新检查同步状态",
+                ));
+            }
+            let bytes = read_coordinated(self.platform.as_ref(), &target)?;
+            self.platform.resolve_unresolved_conflicts(&target)?;
+            let current_hash = sha256_hex(&bytes);
+            self.set_conflict_row(paper_id, Some(&current_hash), "pending", None, None)?;
+            Ok(())
+        })?;
+        self.sync_now(paper_id, false)
+    }
+
     /// Open the linked Paper Note in Obsidian via `obsidian://open` URI.
     pub fn open_note(&self, paper_id: &str) -> Result<ObsidianOpenResult, AppError> {
         validate_paper_id(paper_id)?;
@@ -1377,9 +1875,14 @@ impl ObsidianService {
             .db
             .with_conn(|conn| load_row(conn, paper_id))?
             .ok_or_else(|| AppError::not_found("尚未同步 Paper Note"))?;
-        if row.vault_root != canonical_root {
+        let normalized_folder = validation::normalize_relative_folder(&effective.note_folder).ok();
+        let same_location = row.vault_root == canonical_root
+            && normalized_folder
+                .as_deref()
+                .is_some_and(|folder| is_safe_stored_relative(&row.note_relative_path, folder));
+        if !same_location {
             return Err(AppError::not_found(
-                "笔记尚未在当前 Vault 中同步，请先立即同步",
+                "笔记尚未在当前 Vault 或文件夹中同步，请先立即同步",
             ));
         }
         let target = Path::new(&canonical_root).join(&row.note_relative_path);

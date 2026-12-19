@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AppErrorEnvelope } from "../../../lib/errors";
-import { isSettingsAction } from "../../../lib/errors";
+import {
+  isSettingsAction,
+  parseSettingsAction,
+  type AppErrorEnvelope,
+  type SettingsSection,
+} from "../../../lib/errors";
 import type { ProviderSummary } from "../../settings/types";
 import { AiMarkdown } from "./AiMarkdown";
 import type {
@@ -76,7 +80,7 @@ export interface AiDrawerProps {
   ) => Promise<void> | void;
   onDeleteExcerpt: (excerptId: string) => Promise<void> | void;
   onSwitchModel: (providerId: string, model: string) => Promise<void> | void;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (section?: SettingsSection) => void;
   onOpenModelSwitcher?: () => void;
 }
 
@@ -277,7 +281,7 @@ function MessageError({
   onOpenSettings,
 }: {
   message: AiMessageView;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (section?: SettingsSection) => void;
 }) {
   const error = message.error;
   if (!error || message.status === "superseded") return null;
@@ -300,7 +304,12 @@ function MessageError({
         </span>
       ) : null}
       {onOpenSettings && isSettingsAction(error.action) ? (
-        <button type="button" onClick={onOpenSettings}>
+        <button
+          type="button"
+          onClick={() =>
+            onOpenSettings(parseSettingsAction(error.action) ?? "providers")
+          }
+        >
           打开设置
         </button>
       ) : null}
@@ -603,7 +612,10 @@ export function AiDrawer({
             <div className="ai-route-missing" role="alert">
               <span>尚未配置可用的 Provider；请先在设置中配置 Provider 与密钥。</span>
               {onOpenSettings ? (
-                <button type="button" onClick={onOpenSettings}>
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings("providers")}
+                >
                   打开设置
                 </button>
               ) : null}
@@ -713,7 +725,15 @@ export function AiDrawer({
         <div className="ai-route-missing" role="alert">
           <span>{routeMessage}</span>
           {onOpenSettings ? (
-            <button type="button" onClick={onOpenSettings}>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenSettings(
+                  parseSettingsAction(header.action ?? undefined) ??
+                    "providers",
+                )
+              }
+            >
               打开设置
             </button>
           ) : null}
@@ -732,7 +752,14 @@ export function AiDrawer({
             </span>
           ) : null}
           {onOpenSettings && isSettingsAction(error.action) ? (
-            <button type="button" onClick={onOpenSettings}>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenSettings(
+                  parseSettingsAction(error.action) ?? "providers",
+                )
+              }
+            >
               打开设置
             </button>
           ) : null}

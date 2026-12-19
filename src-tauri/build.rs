@@ -46,6 +46,8 @@ fn main() {
             "settings_privacy_revoke",
             "settings_get_general",
             "settings_update_general",
+            "settings_get_onboarding",
+            "settings_update_onboarding",
             "cache_usage",
             "cache_clear_extraction",
             "cache_clear_translation",
@@ -89,6 +91,11 @@ fn main() {
             "obsidian_flush",
             "obsidian_sync_now",
             "obsidian_recreate_note",
+            "obsidian_template_preview",
+            "obsidian_template_options_update",
+            "obsidian_conflict_resolve",
+            "obsidian_conflict_recheck",
+            "obsidian_conflict_resume",
             "obsidian_open_note",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

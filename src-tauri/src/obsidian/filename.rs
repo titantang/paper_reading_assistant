@@ -143,3 +143,22 @@ pub fn with_collision_suffix(base: &str, n: u32) -> String {
     };
     format!("{stem} ({n}){ext}")
 }
+
+/// Sibling conflict-copy filename:
+/// `{stem} (conflict YYYY-MM-DD HHmm).md`, with a collision suffix
+/// ` ({n})` when a copy for the same minute already exists (n >= 2).
+pub fn conflict_copy_filename(note_file_name: &str, timestamp: &str, n: u32) -> String {
+    let stem = note_file_name.strip_suffix(".md").unwrap_or(note_file_name);
+    let base = format!("{stem} (conflict {timestamp})");
+    if n <= 1 {
+        format!("{base}.md")
+    } else {
+        format!("{base} ({n}).md")
+    }
+}
+
+/// Conflict copies are deliberately excluded from Paper Note matching so they
+/// never enter sync even though they keep the source frontmatter.
+pub fn is_conflict_copy_filename(name: &str) -> bool {
+    name.ends_with(".md") && name.contains(" (conflict ")
+}

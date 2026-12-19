@@ -5,10 +5,16 @@ import {
   type AppErrorEnvelope,
 } from "../../lib/errors";
 import type {
+  ConflictResolution,
+  ObsidianConflictResolutionResult,
   ObsidianNoteStatus,
   ObsidianOpenResult,
   ObsidianSettingsInput,
   ObsidianSettingsSnapshot,
+  ObsidianTemplateOptions,
+  ObsidianTemplateOptionsUpdateInput,
+  ObsidianTemplateOptionsUpdateResult,
+  ObsidianTemplatePreview,
   ObsidianValidation,
 } from "./types";
 
@@ -57,6 +63,27 @@ interface ObsidianStore {
     backend: Backend | undefined,
     paperId: string,
   ) => Promise<ObsidianNoteStatus | null>;
+  previewTemplate: (
+    backend: Backend | undefined,
+    options: ObsidianTemplateOptions,
+  ) => Promise<ObsidianTemplatePreview | null>;
+  updateTemplateOptions: (
+    backend: Backend | undefined,
+    input: ObsidianTemplateOptionsUpdateInput,
+  ) => Promise<ObsidianTemplateOptionsUpdateResult | null>;
+  resolveConflict: (
+    backend: Backend | undefined,
+    paperId: string,
+    resolution: ConflictResolution,
+  ) => Promise<ObsidianConflictResolutionResult | null>;
+  recheckConflict: (
+    backend: Backend | undefined,
+    paperId: string,
+  ) => Promise<ObsidianNoteStatus | null>;
+  resumeConflict: (
+    backend: Backend | undefined,
+    paperId: string,
+  ) => Promise<ObsidianNoteStatus | null>;
   openNote: (
     backend: Backend | undefined,
     paperId: string,
@@ -92,6 +119,7 @@ function optimisticSaving(
     errorMessage: null,
     needsFolderCreation: false,
     canOpenInObsidian: false,
+    manualMergePaused: false,
   };
 }
 
@@ -272,6 +300,117 @@ export const useObsidianStore = create<ObsidianStore>((set, get) => ({
         statuses: { ...state.statuses, [paperId]: failed },
       }));
       return failed;
+    }
+  },
+  previewTemplate: async (backend = tauriBackend, options) => {
+    try {
+      return await backend.obsidianTemplatePreview(options);
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        feedback: { state: "error", message: envelope.message, error: envelope },
+      });
+      return null;
+    }
+  },
+  updateTemplateOptions: async (backend = tauriBackend, input) => {
+    set({ feedback: { state: "saving" } });
+    try {
+      const result = await backend.obsidianTemplateOptionsUpdate(input);
+      set({
+        settings: result.settings,
+        settingsStatus: "ready",
+        settingsError: null,
+        validation: result.settings.validation,
+        feedback: { state: "saved", message: result.message, error: null },
+      });
+      return result;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        feedback: {
+          state: "error",
+          message: envelope.message,
+          error: envelope,
+        },
+      });
+      return null;
+    }
+  },
+  resolveConflict: async (
+    backend = tauriBackend,
+    paperId,
+    resolution,
+  ) => {
+    try {
+      const result = await backend.obsidianConflictResolve(
+        paperId,
+        resolution,
+      );
+      set((state) => ({
+        statuses: { ...state.statuses, [paperId]: result.status },
+      }));
+      return result;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      const failed: ObsidianNoteStatus = {
+        ...optimisticSaving(get().statuses[paperId], paperId),
+        status: "error",
+        errorMessage: envelope.message,
+        manualMergePaused: false,
+      };
+      set((state) => ({
+        statuses: { ...state.statuses, [paperId]: failed },
+      }));
+      return null;
+    }
+  },
+  recheckConflict: async (backend = tauriBackend, paperId) => {
+    try {
+      const status = await backend.obsidianConflictRecheck(paperId);
+      set((state) => ({
+        statuses: { ...state.statuses, [paperId]: status },
+      }));
+      return status;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set((state) => ({
+        statuses: {
+          ...state.statuses,
+          [paperId]: {
+            ...optimisticSaving(state.statuses[paperId], paperId),
+            status: "conflict",
+            errorMessage: envelope.message,
+            manualMergePaused:
+              state.statuses[paperId]?.manualMergePaused ?? false,
+          },
+        },
+      }));
+      return null;
+    }
+  },
+  resumeConflict: async (backend = tauriBackend, paperId) => {
+    try {
+      const status = await backend.obsidianConflictResume(paperId);
+      set((state) => ({
+        statuses: { ...state.statuses, [paperId]: status },
+      }));
+      return status;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set((state) => ({
+        statuses: {
+          ...state.statuses,
+          [paperId]: {
+            ...optimisticSaving(state.statuses[paperId], paperId),
+            status: "conflict",
+            errorMessage: envelope.message,
+            manualMergePaused:
+              state.statuses[paperId]?.manualMergePaused ?? false,
+          },
+        },
+      }));
+      return null;
     }
   },
   openNote: async (backend = tauriBackend, paperId) =>

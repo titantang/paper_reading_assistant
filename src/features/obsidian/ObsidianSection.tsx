@@ -1,14 +1,46 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../../lib/backend";
+import { FocusTrap } from "../../lib/FocusTrap";
+import { normalizeBackendError } from "../../lib/errors";
 import { useObsidianStore } from "./obsidianStore";
-import type { ObsidianValidation } from "./types";
+import type {
+  ObsidianTitleLanguage,
+  ObsidianTemplatePreview,
+  ObsidianValidation,
+} from "./types";
 
 export const OBSIDIAN_FOLDER_DEBOUNCE_MS = 300;
+
+interface PendingSwitch {
+  vaultRoot: string;
+  noteFolder: string;
+}
 
 function validationIcon(validation: ObsidianValidation): string {
   if (validation.icon === "check") return "✓";
   if (validation.icon === "warning") return "⚠";
   return "✕";
+}
+
+function vaultNameFromPath(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? "Obsidian";
+}
+
+function normalizeFolderForCompare(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => segment.length > 0 && segment !== ".")
+    .join("/");
+}
+
+/** Parse the comma/newline separated extra-tags text field, stripping leading #. */
+export function parseTemplateTagsInput(raw: string): string[] {
+  return raw
+    .split(/[,，\n]/)
+    .map((part) => part.trim().replace(/^#+/, "").trim())
+    .filter((part) => part.length > 0);
 }
 
 export function ObsidianSection({ backend }: { backend: Backend }) {
@@ -20,12 +52,34 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
   const loadSettings = useObsidianStore((state) => state.loadSettings);
   const validateSettings = useObsidianStore((state) => state.validateSettings);
   const updateSettings = useObsidianStore((state) => state.updateSettings);
+  const updateTemplateOptions = useObsidianStore(
+    (state) => state.updateTemplateOptions,
+  );
   const pickVault = useObsidianStore((state) => state.pickVault);
 
   const [vaultRoot, setVaultRoot] = useState(settings?.vaultRoot ?? "");
   const [folderInput, setFolderInput] = useState(settings?.noteFolder ?? "");
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(
+    null,
+  );
+  const [switchSaving, setSwitchSaving] = useState(false);
   const [picking, setPicking] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [tagInput, setTagInput] = useState(
+    settings?.templateOptions.extraTags.join(", ") ?? "paper-reading",
+  );
+  const [includeTranslationSnapshot, setIncludeTranslationSnapshot] =
+    useState(settings?.templateOptions.includeTranslationSnapshot ?? true);
+  const [titleLanguage, setTitleLanguage] = useState<ObsidianTitleLanguage>(
+    settings?.templateOptions.titleLanguage ?? "zh",
+  );
+  const [templatePreview, setTemplatePreview] =
+    useState<ObsidianTemplatePreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [templateConfirmOpen, setTemplateConfirmOpen] = useState(false);
+  const [templateBusy, setTemplateBusy] = useState(false);
 
   useEffect(() => {
     void loadSettings(backend);
@@ -37,6 +91,15 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
     setFolderInput(settings.noteFolder);
   }, [settings?.vaultRoot, settings?.noteFolder]);
 
+  useEffect(() => {
+    if (!settings) return;
+    setTagInput(settings.templateOptions.extraTags.join(", "));
+    setIncludeTranslationSnapshot(
+      settings.templateOptions.includeTranslationSnapshot,
+    );
+    setTitleLanguage(settings.templateOptions.titleLanguage);
+  }, [settings?.templateOptions]);
+
   useEffect(
     () => () => {
       if (timerRef.current !== null) {
@@ -47,31 +110,75 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
     [],
   );
 
+  // Keep the read-only sample preview in sync with draft options, validating
+  // tags through Rust before allowing a save.
+  useEffect(() => {
+    if (!settings) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    void (async () => {
+      try {
+        const preview = await backend.obsidianTemplatePreview({
+          titleLanguage,
+          includeTranslationSnapshot,
+          extraTags: parseTemplateTagsInput(tagInput),
+        });
+        if (!cancelled) {
+          setTemplatePreview(preview);
+          setPreviewError(null);
+        }
+      } catch (error: unknown) {
+        if (!cancelled) {
+          setTemplatePreview(null);
+          setPreviewError(normalizeBackendError(error).message);
+        }
+      } finally {
+        if (!cancelled) setPreviewLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, settings !== null, titleLanguage, includeTranslationSnapshot, tagInput]);
+
   const registeredVaults = useMemo(() => {
     const list = settings?.registeredVaults ?? [];
     if (vaultRoot && !list.some((vault) => vault.path === vaultRoot)) {
-      const name = vaultRoot.split("/").filter(Boolean).pop() ?? "Obsidian";
-      return [
-        { id: "current", name, path: vaultRoot, active: true },
-        ...list,
-      ];
+      const name = vaultNameFromPath(vaultRoot);
+      return [{ id: "current", name, path: vaultRoot, active: true }, ...list];
     }
     return list;
   }, [settings?.registeredVaults, vaultRoot]);
 
+  const maybeRequestSwitch = async (nextVault: string, nextFolder: string) => {
+    if (!settings) return;
+    const result = await validateSettings(backend, {
+      vaultRoot: nextVault,
+      noteFolder: nextFolder.trim(),
+    });
+    if (!result?.ok) {
+      setPendingSwitch(null);
+      return;
+    }
+    const sameVault = nextVault === settings.vaultRoot;
+    const sameFolder =
+      normalizeFolderForCompare(nextFolder) ===
+      normalizeFolderForCompare(settings.noteFolder);
+    if (sameVault && sameFolder) {
+      setPendingSwitch(null);
+      return;
+    }
+    // Switching vault/folder always requires an explanatory confirmation
+    // before persisting; old vault files are never moved or deleted.
+    setPendingSwitch({
+      vaultRoot: nextVault,
+      noteFolder: nextFolder.trim(),
+    });
+  };
+
   const applyVaultRoot = async (nextPath: string) => {
     setVaultRoot(nextPath);
-    const result = await validateSettings(backend, {
-      vaultRoot: nextPath,
-      noteFolder: folderInput.trim(),
-    });
-    if (result?.ok) {
-      const saved = await updateSettings(backend, {
-        vaultRoot: nextPath,
-        noteFolder: folderInput.trim(),
-      });
-      if (saved) setVaultRoot(saved.vaultRoot);
-    }
+    await maybeRequestSwitch(nextPath, folderInput);
   };
 
   const handleVaultSelect = (value: string) => {
@@ -99,22 +206,66 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
     }
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      void (async () => {
-        const result = await validateSettings(backend, {
-          vaultRoot,
-          noteFolder: value.trim(),
-        });
-        if (!result?.ok) {
-          return;
-        }
-        const saved = await updateSettings(backend, {
-          vaultRoot,
-          noteFolder: value.trim(),
-        });
-        if (saved) setFolderInput(saved.noteFolder);
-      })();
+      void maybeRequestSwitch(vaultRoot, value);
     }, OBSIDIAN_FOLDER_DEBOUNCE_MS);
   };
+
+  const handleConfirmSwitch = async () => {
+    if (!pendingSwitch || switchSaving) return;
+    setSwitchSaving(true);
+    try {
+      const saved = await updateSettings(backend, pendingSwitch);
+      if (saved) {
+        setPendingSwitch(null);
+        setVaultRoot(saved.vaultRoot);
+        setFolderInput(saved.noteFolder);
+      }
+    } finally {
+      setSwitchSaving(false);
+    }
+  };
+
+  const handleCancelSwitch = () => {
+    if (!settings) return;
+    setPendingSwitch(null);
+    setVaultRoot(settings.vaultRoot);
+    setFolderInput(settings.noteFolder);
+    void validateSettings(backend, {
+      vaultRoot: settings.vaultRoot,
+      noteFolder: settings.noteFolder,
+    });
+  };
+
+  const handleRestoreTemplateDefaults = () => {
+    setTitleLanguage("zh");
+    setIncludeTranslationSnapshot(true);
+    setTagInput("paper-reading");
+    setTemplateConfirmOpen(false);
+  };
+
+  const saveTemplateOptions = async (rerenderExisting: boolean) => {
+    setTemplateBusy(true);
+    try {
+      const options = templatePreview?.options ?? {
+        titleLanguage,
+        includeTranslationSnapshot,
+        extraTags: parseTemplateTagsInput(tagInput),
+      };
+      const result = await updateTemplateOptions(backend, {
+        templateOptions: options,
+        rerenderExisting,
+      });
+      if (result) {
+        setTemplateConfirmOpen(false);
+      }
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const pendingVaultName = pendingSwitch
+    ? vaultNameFromPath(pendingSwitch.vaultRoot)
+    : "";
 
   return (
     <div className="obsidian-section">
@@ -223,6 +374,46 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
               </div>
             ) : null}
 
+            {pendingSwitch ? (
+              <FocusTrap
+                className="sync-confirm obsidian-switch-confirm"
+                role="alertdialog"
+                aria-label="确认切换 Vault 或目标文件夹"
+                onEscape={() => {
+                  if (!switchSaving) handleCancelSwitch();
+                }}
+              >
+                <h3>确认切换位置</h3>
+                <p>
+                  将从 <code>{settings.vaultName} / {settings.noteFolder}</code>{" "}
+                  切换到{" "}
+                  <code>{pendingVaultName} / {pendingSwitch.noteFolder}</code>。
+                </p>
+                <p>
+                  切换后将按 <code>paper_id</code>{" "}
+                  在新位置重新匹配已链接的 Paper Note；未匹配的论文会作为新 Paper Note
+                  创建。不会复用旧路径，也不会移动或删除原 Vault 中的旧笔记文件。
+                </p>
+                <div className="sync-actions">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={switchSaving}
+                    onClick={() => void handleConfirmSwitch()}
+                  >
+                    确认切换
+                  </button>
+                  <button
+                    type="button"
+                    disabled={switchSaving}
+                    onClick={handleCancelSwitch}
+                  >
+                    取消
+                  </button>
+                </div>
+              </FocusTrap>
+            ) : null}
+
             <div className="obsidian-summary" aria-label="Obsidian 配置摘要">
               <h3>摘要</h3>
               <dl className="sync-details">
@@ -243,6 +434,150 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
                 Obsidian 中打开」。
               </p>
             </div>
+
+            <section
+              className="obsidian-template-section"
+              aria-labelledby="obsidian-template-heading"
+            >
+              <h3 id="obsidian-template-heading">模板选项</h3>
+              <p className="field-hint">
+                仅提供安全选项；应用使用内置校验模板，不读取或执行任意用户模板文件。
+                默认包含 <code>paper-reading</code> 标签、包含译文快照、标题语言为中文。
+              </p>
+
+              <div className="form-field">
+                <label htmlFor="obsidian-extra-tags">额外标签</label>
+                <input
+                  id="obsidian-extra-tags"
+                  type="text"
+                  value={tagInput}
+                  onChange={(event) => setTagInput(event.target.value)}
+                  aria-describedby="obsidian-extra-tags-hint"
+                  aria-invalid={previewError ? true : undefined}
+                />
+                <p id="obsidian-extra-tags-hint" className="field-hint">
+                  多个标签用逗号分隔；自动去除 <code>#</code>
+                  。仅允许字母、数字、<code>_</code>、<code>-</code>、
+                  <code>/</code>（嵌套标签），不能含空格或其他符号；默认包含{" "}
+                  <code>paper-reading</code>。
+                </p>
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="obsidian-include-translation">
+                  <input
+                    id="obsidian-include-translation"
+                    type="checkbox"
+                    checked={includeTranslationSnapshot}
+                    onChange={(event) =>
+                      setIncludeTranslationSnapshot(event.target.checked)
+                    }
+                  />{" "}
+                  包含译文快照
+                </label>
+                <p className="field-hint">
+                  关闭后高亮中的 <code>**译文：**</code> 快照不会写入模板托管区。
+                </p>
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="obsidian-title-language">标题语言</label>
+                <select
+                  id="obsidian-title-language"
+                  value={titleLanguage}
+                  onChange={(event) =>
+                    setTitleLanguage(
+                      event.target.value === "en" ? "en" : "zh",
+                    )
+                  }
+                >
+                  <option value="zh">中文（默认）</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+
+              {previewError ? (
+                <p className="inline-error" role="alert">
+                  {previewError}
+                </p>
+              ) : null}
+
+              <div className="template-preview-block">
+                <h4>样例预览（只读）</h4>
+                {previewLoading && !templatePreview ? (
+                  <p role="status">正在生成样例预览…</p>
+                ) : null}
+                {templatePreview ? (
+                  <pre
+                    className="template-preview"
+                    aria-label="模板样例预览"
+                    tabIndex={0}
+                  >
+                    {templatePreview.sampleMarkdown}
+                  </pre>
+                ) : null}
+              </div>
+
+              <div className="provider-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={
+                    !templatePreview ||
+                    previewLoading ||
+                    Boolean(previewError) ||
+                    templateBusy
+                  }
+                  onClick={() => setTemplateConfirmOpen(true)}
+                >
+                  保存模板选项
+                </button>
+                <button
+                  type="button"
+                  disabled={templateBusy}
+                  onClick={handleRestoreTemplateDefaults}
+                >
+                  恢复默认选项
+                </button>
+              </div>
+
+              {templateConfirmOpen ? (
+                <FocusTrap
+                  className="sync-confirm"
+                  role="alertdialog"
+                  aria-label="确认保存模板选项"
+                  onEscape={() => {
+                    if (!templateBusy) setTemplateConfirmOpen(false);
+                  }}
+                >
+                  <p>
+                    保存模板选项将影响{" "}
+                    <strong>{settings.linkedNoteCount}</strong>{" "}
+                    篇已链接笔记。
+                  </p>
+                  <p>
+                    确认后会立即对每篇已链接笔记在冲突/已删保护下重渲染托管区；取消则仅对新写入生效。
+                  </p>
+                  <div className="sync-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={templateBusy}
+                      onClick={() => void saveTemplateOptions(true)}
+                    >
+                      确认并重渲染
+                    </button>
+                    <button
+                      type="button"
+                      disabled={templateBusy}
+                      onClick={() => void saveTemplateOptions(false)}
+                    >
+                      取消（仅对新写入生效）
+                    </button>
+                  </div>
+                </FocusTrap>
+              ) : null}
+            </section>
           </div>
         ) : null}
 
