@@ -10,7 +10,13 @@ export interface ReadingProgress {
   pageIndex: number;
   pageOffset: number;
   viewMode: ViewMode;
+  /** Original-mode PDF zoom; independent from the Reading Flow font scale. */
   zoom: number | null;
+  /** Shared Bilingual/Translated Reading Flow font scale. */
+  readingFontScale: number | null;
+  /** Stable Reading Flow anchor: recent Text Block ID + block-relative offset. */
+  readingFlowBlockId: string | null;
+  readingFlowBlockOffset: number | null;
   lastOpenedAt: string | null;
   updatedAt: string;
 }
@@ -26,6 +32,9 @@ export interface SaveReadingProgressRequest {
   pageOffset: number;
   viewMode: ViewMode;
   zoom: number | null;
+  readingFontScale: number | null;
+  readingFlowBlockId: string | null;
+  readingFlowBlockOffset: number | null;
 }
 
 /** Normalized PDF-space rectangle `[x0, y0, x1, y1]`, origin bottom-left, 0..1. */
@@ -45,4 +54,7 @@ export interface PageTextSelection {
 export interface ReaderPageProgress {
   pageIndex: number;
   pageOffset: number;
+  /** Present when reported by Reading Flow; omitted by Original PDF scroll. */
+  flowBlockId?: string | null;
+  flowBlockOffset?: number | null;
 }

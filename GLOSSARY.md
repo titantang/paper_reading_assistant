@@ -17,7 +17,7 @@ The saved reading position and view state of a **Paper**.
 _Avoid_: Bookmark, scroll position
 
 **Text Block**:
-A paragraph-level, reading-order unit extracted from one PDF page, with a stable identity, kind, position, and confidence; it is the unit of translation, overlay positioning, and annotation anchoring.
+A paragraph-level, reading-order unit extracted from one PDF page, with a stable identity, kind, position, and confidence; it is the unit of translation, Reading Flow rendering, and annotation anchoring.
 _Avoid_: Paragraph, segment, chunk
 
 **Selection**:
@@ -31,6 +31,10 @@ _Avoid_: Translation, result
 **Translation Mode**:
 A rendering view of a **Paper** — Original, Bilingual, or Translated — that only changes presentation and never triggers translation by itself.
 _Avoid_: Language mode
+
+**Reading Flow（阅读流）**:
+The single-column, centered, variable-height reflowed HTML reading surface used by Bilingual and Translated **Translation Modes**, built from one PDF page's **Text Blocks** in reading order; distinct from Original mode's fixed PDF.js page canvas and from **Translation Mode** itself.
+_Avoid_: Overlay, 页内覆盖, mask, translation sidebar
 
 **Provider**:
 A configured model endpoint (OpenAI-compatible API, Anthropic, or local Ollama) used for translation or AI explanation.

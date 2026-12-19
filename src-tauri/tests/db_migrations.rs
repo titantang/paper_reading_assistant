@@ -64,7 +64,13 @@ fn app_migrations_are_append_only_numbered_sql_and_validate() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort();
-    assert_eq!(files, vec!["001_initial_schema.sql"]);
+    assert_eq!(
+        files,
+        vec![
+            "001_initial_schema.sql",
+            "002_reading_flow_progress.sql"
+        ]
+    );
 
     for file in &files {
         assert!(
@@ -89,7 +95,7 @@ fn fresh_database_migrates_to_latest_without_snapshot_and_sets_pragmas() {
 
     let conn = db::open_and_migrate(&db_path, &backups).unwrap();
     assert_eq!(user_version(&conn), db::CURRENT_SCHEMA_VERSION);
-    assert_eq!(db::CURRENT_SCHEMA_VERSION, 1);
+    assert_eq!(db::CURRENT_SCHEMA_VERSION, 2);
     assert!(snapshot_files(&backups).is_empty());
 
     let foreign_keys: i64 = conn
@@ -112,8 +118,91 @@ fn fresh_database_migrates_to_latest_without_snapshot_and_sets_pragmas() {
     // Reopening an up-to-date database is idempotent and creates no snapshot.
     drop(conn);
     let conn = db::open_and_migrate(&db_path, &backups).unwrap();
-    assert_eq!(user_version(&conn), 1);
+    assert_eq!(user_version(&conn), 2);
     assert!(snapshot_files(&backups).is_empty());
+}
+
+#[test]
+fn migration_002_preserves_original_progress_and_adds_reading_flow_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("library.db");
+    let backups = dir.path().join("backups");
+    {
+        let mut conn = Connection::open(&db_path).unwrap();
+        let v1 = Migrations::new(vec![M::up(db::INITIAL_SCHEMA_SQL)]);
+        let mut clock = || "20261219T000000000Z".to_string();
+        db::migrate_with(&mut conn, &v1, 1, &backups, &mut clock).unwrap();
+        db::configure_connection(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO papers (id, title, authors_json, tags_json, created_at, updated_at)
+             VALUES ('0193b1a0-0000-7000-8000-000000000001', 'Paper', '[]', '[]', '2026-12-19T00:00:00.000Z', '2026-12-19T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO reading_progress
+               (paper_id, page_index, page_offset, view_mode, zoom, last_opened_at, updated_at)
+             VALUES ('0193b1a0-0000-7000-8000-000000000001', 4, 0.375, 'translated', 1.5,
+                     '2026-12-19T00:00:00.000Z', '2026-12-19T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        // A v1 database has no Reading Flow columns yet.
+        let columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(reading_progress)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert!(!columns.iter().any(|name| name == "reading_flow_block_id"));
+    }
+
+    let conn = db::open_and_migrate(&db_path, &backups).unwrap();
+    assert_eq!(user_version(&conn), 2);
+    let snapshots = snapshot_files(&backups);
+    assert_eq!(snapshots.len(), 1);
+    assert!(snapshots[0].starts_with("pre-migration-v1-"));
+    assert!(snapshots[0].ends_with(".db"));
+
+    let row = conn
+        .query_row(
+            "SELECT page_index, page_offset, view_mode, zoom,
+                    reading_font_scale, reading_flow_block_id, reading_flow_block_offset
+             FROM reading_progress WHERE paper_id = '0193b1a0-0000-7000-8000-000000000001'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, f64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<f64>>(3)?,
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<f64>>(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(row.0, 4);
+    assert_eq!(row.1, 0.375);
+    assert_eq!(row.2, "translated");
+    assert_eq!(row.3, Some(1.5));
+    assert_eq!(row.4, None);
+    assert_eq!(row.5, None);
+    assert_eq!(row.6, None);
+
+    // The pre-migration snapshot keeps the original v1 schema/data.
+    let snapshot = Connection::open(backups.join(&snapshots[0])).unwrap();
+    assert_eq!(user_version(&snapshot), 1);
+    let snapshot_columns: Vec<String> = snapshot
+        .prepare("PRAGMA table_info(reading_progress)")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    assert!(!snapshot_columns.iter().any(|name| name == "reading_flow_block_id"));
 }
 
 #[test]
@@ -371,5 +460,5 @@ fn database_wrapper_runs_queries_and_is_usable_from_temp_dir() {
     let database =
         db::Database::open_at(&dir.path().join("library.db"), &dir.path().join("backups")).unwrap();
     let version = database.with_conn(|conn| Ok(user_version(conn))).unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
 }

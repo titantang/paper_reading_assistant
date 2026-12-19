@@ -161,6 +161,12 @@ fn open_paper_restores_saved_progress_and_refreshes_last_opened_at() {
             page_offset: 0.375,
             view_mode: ViewMode::Translated,
             zoom: Some(1.5),
+
+            reading_font_scale: None,
+
+            reading_flow_block_id: None,
+
+            reading_flow_block_offset: None,
         },
     )
     .unwrap();
@@ -212,6 +218,12 @@ fn save_progress_upserts_and_preserves_last_opened_at() {
             page_offset: 0.5,
             view_mode: ViewMode::Original,
             zoom: Some(1.25),
+
+            reading_font_scale: None,
+
+            reading_flow_block_id: None,
+
+            reading_flow_block_offset: None,
         },
     )
     .unwrap();
@@ -226,6 +238,12 @@ fn save_progress_upserts_and_preserves_last_opened_at() {
             page_offset: 0.125,
             view_mode: ViewMode::Bilingual,
             zoom: Some(0.875),
+
+            reading_font_scale: None,
+
+            reading_flow_block_id: None,
+
+            reading_flow_block_offset: None,
         },
     )
     .unwrap();
@@ -262,6 +280,12 @@ fn save_progress_rejects_invalid_input_without_writing() {
             page_offset: 0.5,
             view_mode: ViewMode::Bilingual,
             zoom: None,
+
+            reading_font_scale: None,
+
+            reading_flow_block_id: None,
+
+            reading_flow_block_offset: None,
         },
     )
     .unwrap_err();
@@ -277,6 +301,12 @@ fn save_progress_rejects_invalid_input_without_writing() {
                 page_offset: bad_offset,
                 view_mode: ViewMode::Bilingual,
                 zoom: None,
+
+                reading_font_scale: None,
+
+                reading_flow_block_id: None,
+
+                reading_flow_block_offset: None,
             },
         )
         .unwrap_err();
@@ -293,6 +323,12 @@ fn save_progress_rejects_invalid_input_without_writing() {
                 page_offset: 0.5,
                 view_mode: ViewMode::Bilingual,
                 zoom: Some(bad_zoom),
+
+                reading_font_scale: None,
+
+                reading_flow_block_id: None,
+
+                reading_flow_block_offset: None,
             },
         )
         .unwrap_err();
@@ -308,6 +344,12 @@ fn save_progress_rejects_invalid_input_without_writing() {
             page_offset: 0.0,
             view_mode: ViewMode::Bilingual,
             zoom: None,
+
+            reading_font_scale: None,
+
+            reading_flow_block_id: None,
+
+            reading_flow_block_offset: None,
         },
     )
     .unwrap_err();
@@ -322,6 +364,12 @@ fn save_progress_rejects_invalid_input_without_writing() {
             page_offset: 0.0,
             view_mode: ViewMode::Bilingual,
             zoom: None,
+
+            reading_font_scale: None,
+
+            reading_flow_block_id: None,
+
+            reading_flow_block_offset: None,
         },
     )
     .unwrap_err();
@@ -342,6 +390,9 @@ fn reading_progress_dto_serializes_camel_case_with_lowercase_view_mode() {
         page_offset: 0.25,
         view_mode: ViewMode::Bilingual,
         zoom: Some(1.25),
+        reading_font_scale: Some(1.3),
+        reading_flow_block_id: Some("p2-b4-0000000000000004".into()),
+        reading_flow_block_offset: Some(0.5),
         last_opened_at: Some("2026-12-19T00:00:00.000Z".into()),
         updated_at: "2026-12-19T00:00:00.000Z".into(),
     };
@@ -352,11 +403,133 @@ fn reading_progress_dto_serializes_camel_case_with_lowercase_view_mode() {
             "pageOffset": 0.25,
             "viewMode": "bilingual",
             "zoom": 1.25,
+            "readingFontScale": 1.3,
+            "readingFlowBlockId": "p2-b4-0000000000000004",
+            "readingFlowBlockOffset": 0.5,
             "lastOpenedAt": "2026-12-19T00:00:00.000Z",
             "updatedAt": "2026-12-19T00:00:00.000Z"
         })
     );
     assert_eq!(ViewMode::default(), ViewMode::Bilingual);
+}
+
+#[test]
+fn save_progress_persists_reading_flow_anchor_and_font_scale_without_touching_original_zoom() {
+    let (dir, state) = temp_state();
+    let (paper, _) = import_test_paper(&state, dir.path());
+    reader::open_paper(&state.db, &paper.id).unwrap();
+
+    let saved = reader::save_progress(
+        &state.db,
+        &SaveReadingProgressRequest {
+            paper_id: paper.id.clone(),
+            page_index: 2,
+            page_offset: 0.5,
+            view_mode: ViewMode::Bilingual,
+            zoom: Some(1.4),
+            reading_font_scale: Some(1.2),
+            reading_flow_block_id: Some("p2-b4-deadbeef".into()),
+            reading_flow_block_offset: Some(0.35),
+        },
+    )
+    .unwrap();
+    assert_eq!(saved.zoom, Some(1.4));
+    assert_eq!(saved.reading_font_scale, Some(1.2));
+    assert_eq!(saved.reading_flow_block_id.as_deref(), Some("p2-b4-deadbeef"));
+    assert_eq!(saved.reading_flow_block_offset, Some(0.35));
+
+    let reopened = reader::open_paper(&state.db, &paper.id).unwrap();
+    assert_eq!(reopened.progress.page_index, 2);
+    assert_eq!(reopened.progress.page_offset, 0.5);
+    assert_eq!(reopened.progress.zoom, Some(1.4));
+    assert_eq!(reopened.progress.reading_font_scale, Some(1.2));
+    assert_eq!(
+        reopened.progress.reading_flow_block_id.as_deref(),
+        Some("p2-b4-deadbeef")
+    );
+    assert_eq!(reopened.progress.reading_flow_block_offset, Some(0.35));
+
+    // Saving only the shared font scale keeps the original PDF zoom untouched.
+    let updated = reader::save_progress(
+        &state.db,
+        &SaveReadingProgressRequest {
+            paper_id: paper.id.clone(),
+            page_index: 2,
+            page_offset: 0.5,
+            view_mode: ViewMode::Bilingual,
+            zoom: Some(1.4),
+            reading_font_scale: Some(1.5),
+            reading_flow_block_id: Some("p2-b4-deadbeef".into()),
+            reading_flow_block_offset: Some(0.35),
+        },
+    )
+    .unwrap();
+    assert_eq!(updated.zoom, Some(1.4));
+    assert_eq!(updated.reading_font_scale, Some(1.5));
+}
+
+#[test]
+fn save_progress_rejects_invalid_reading_flow_anchor_and_font_scale() {
+    let (dir, state) = temp_state();
+    let (paper, _) = import_test_paper(&state, dir.path());
+
+    for bad_scale in [0.0, 0.69, 2.01, f64::NAN, f64::INFINITY] {
+        let err = reader::save_progress(
+            &state.db,
+            &SaveReadingProgressRequest {
+                paper_id: paper.id.clone(),
+                page_index: 0,
+                page_offset: 0.0,
+                view_mode: ViewMode::Bilingual,
+                zoom: None,
+                reading_font_scale: Some(bad_scale),
+                reading_flow_block_id: None,
+                reading_flow_block_offset: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Validation);
+        assert_eq!(err.field.as_deref(), Some("readingFontScale"));
+    }
+
+    for bad_offset in [-0.01, 1.01, f64::NAN] {
+        let err = reader::save_progress(
+            &state.db,
+            &SaveReadingProgressRequest {
+                paper_id: paper.id.clone(),
+                page_index: 0,
+                page_offset: 0.0,
+                view_mode: ViewMode::Bilingual,
+                zoom: None,
+                reading_font_scale: None,
+                reading_flow_block_id: Some("p0-b0-abc".into()),
+                reading_flow_block_offset: Some(bad_offset),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Validation);
+        assert_eq!(err.field.as_deref(), Some("readingFlowBlockOffset"));
+    }
+
+    for bad_block in ["", "   ", &"x".repeat(257)] {
+        let err = reader::save_progress(
+            &state.db,
+            &SaveReadingProgressRequest {
+                paper_id: paper.id.clone(),
+                page_index: 0,
+                page_offset: 0.0,
+                view_mode: ViewMode::Bilingual,
+                zoom: None,
+                reading_font_scale: None,
+                reading_flow_block_id: Some(bad_block.into()),
+                reading_flow_block_offset: Some(0.1),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Validation);
+        assert_eq!(err.field.as_deref(), Some("readingFlowBlockId"));
+    }
+    assert_eq!(read_progress_row(&state.db, &paper.id), None);
 }
 
 #[test]

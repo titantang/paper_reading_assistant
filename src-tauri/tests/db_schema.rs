@@ -165,6 +165,9 @@ fn initial_schema_has_all_tables_columns_and_spec_version() {
                 "zoom",
                 "last_opened_at",
                 "updated_at",
+                "reading_font_scale",
+                "reading_flow_block_id",
+                "reading_flow_block_offset",
             ],
         ),
         (
@@ -291,7 +294,7 @@ fn initial_schema_has_all_tables_columns_and_spec_version() {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(version as usize, db::CURRENT_SCHEMA_VERSION);
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
 }
 
 #[test]

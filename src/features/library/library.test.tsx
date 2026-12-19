@@ -23,6 +23,17 @@ vi.mock("./replacementExtraction", () => ({
   extractReplacementArtifacts,
 }));
 
+vi.mock("../reader/pdfDocument", () => ({
+  PDFJS_ASSET_BASE: "/pdfjs/",
+  useReaderPdfDocument: () => ({
+    status: "loading",
+    error: null,
+    pageCount: 0,
+    pageSizes: [],
+    source: null,
+  }),
+}));
+
 vi.mock("../reader/PdfViewer", () => ({
   PdfViewer: () => null,
 }));

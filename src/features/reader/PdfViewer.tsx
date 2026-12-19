@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
-import type { Backend } from "../../lib/backend";
 import { normalizeError } from "../../lib/errors";
 import { ActivePageSet } from "./pageLifecycle";
 import {
   computePageLayouts,
   computeVisiblePages,
   displayPageWidth,
-  MAX_CANVAS_AREA_BYTES,
   MAX_CANVAS_PIXELS,
   PREFETCH_PAGES,
   progressFromScroll,
@@ -18,9 +16,6 @@ import {
 import {
   startPageRender,
   type PageRenderReadyInfo,
-  type PdfPageLike,
-  type PdfTextLayerLike,
-  type PdfViewportLike,
 } from "./pageRenderer";
 import { mapDomRangeToPageSelection } from "./selectionMapping";
 import { HighlightOverlay } from "./annotations/HighlightOverlay";
@@ -29,74 +24,40 @@ import {
   selectionSpansMultipleColumns,
 } from "./annotations/selectionScope";
 import type { Highlight } from "./annotations/types";
-import { loadOrExtractTextModel } from "./text/extraction";
-import type { PdfTextDocumentLike } from "./text/extraction";
-import type { DocumentTextModel, TextBlock } from "./text/types";
-import { TranslationOverlay } from "./translation/TranslationOverlay";
-import type { TranslationStateMap } from "./translation/types";
+import type { ReaderPdfSource } from "./pdfDocument";
+import type { DocumentTextModel } from "./text/types";
 import type {
-  AppErrorEnvelope,
   PageTextSelection,
   ReaderPageProgress,
   ViewMode,
 } from "./types";
 
-/**
- * Self-hosted PDF.js static resources copied from `pdfjs-dist` by the Vite
- * config (cmaps, standard fonts, wasm). CSP keeps everything local.
- */
-export const PDFJS_ASSET_BASE = "/pdfjs/";
-
-interface PdfLoadingTaskHandle {
-  promise: Promise<PdfDocumentHandle>;
-  destroy(): Promise<void>;
-}
-
-interface PdfDocumentHandle {
-  numPages: number;
-  getPage(pageNumber: number): Promise<PdfPageLike>;
-}
-
-interface PdfJsApi {
-  getDocument(options: Record<string, unknown>): PdfLoadingTaskHandle;
-  GlobalWorkerOptions: { workerPort: Worker | null };
-  TextLayer: new (params: {
-    textContentSource: unknown;
-    container: HTMLElement;
-    viewport: PdfViewportLike;
-  }) => PdfTextLayerLike;
-}
-
-interface WorkerModule {
-  default: new () => Worker;
-}
+export { PDFJS_ASSET_BASE } from "./pdfDocument";
 
 interface SelectionContext {
-  viewport: PdfViewportLike;
+  viewport: {
+    viewBox: number[];
+    convertToPdfPoint(x: number, y: number): number[] | [number, number];
+  };
   textDivs: HTMLElement[];
   textItems: string[];
 }
 
 export interface PdfViewerProps {
-  backend: Backend;
-  paperId: string;
   viewMode: ViewMode;
   zoom: number;
+  /** Shared imperative PDF.js document loaded by `useReaderPdfDocument`. */
+  source: ReaderPdfSource | null;
+  documentStatus: "loading" | "ready" | "error";
+  documentError?: string | null;
+  pageSizes: PageSize[];
   initialPageIndex: number;
   initialPageOffset: number;
   onProgressChange: (progress: ReaderPageProgress) => void;
-  onDocumentLoaded?: (pageCount: number) => void;
   onSelectionChange?: (selection: PageTextSelection | null) => void;
-  onTextModelLoaded?: (model: DocumentTextModel) => void;
-  onError?: (error: AppErrorEnvelope) => void;
   onRetry?: () => void;
-  /** Text Block model used for in-page translation overlay placement. */
+  /** Text Block model used for Original-mode column-scope validation. */
   textModel?: DocumentTextModel | null;
-  /** Per-block translation UI states (presentational only). */
-  translationStates?: TranslationStateMap;
-  onRetryBlock?: (blockId: string) => void;
-  onToggleBlockExpanded?: (blockId: string) => void;
-  onAskAiBlock?: (block: TextBlock, pageIndex: number) => void;
   /** Highlight snapshot for source-anchored marks. */
   highlights?: readonly Highlight[];
   onSelectHighlight?: (highlightId: string) => void;
@@ -131,55 +92,39 @@ function findPageElement(node: Node, host: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Imperative PDF.js viewer isolated from the rest of the app. PDF document,
- * page, render task, text layer, and worker objects live only in refs and
- * closures — never in React state. Only primitive page bookkeeping (counts,
- * sizes, visible indices, status strings) is rendered by React.
+ * Imperative PDF.js page renderer for Original Translation Mode. The PDF.js
+ * document, worker, page, render task, and text layer objects live in the
+ * shared `ReaderPdfSource` and refs — never in React state. Only primitive
+ * page bookkeeping (counts, sizes, visible indices, status strings) is rendered.
  */
 export function PdfViewer({
-  backend,
-  paperId,
   viewMode,
   zoom,
+  source,
+  documentStatus,
+  documentError,
+  pageSizes,
   initialPageIndex,
   initialPageOffset,
   onProgressChange,
-  onDocumentLoaded,
   onSelectionChange,
-  onTextModelLoaded,
-  onError,
+  onSelectionRejected,
   onRetry,
   textModel = null,
-  translationStates,
-  onRetryBlock,
-  onToggleBlockExpanded,
-  onAskAiBlock,
   highlights = [],
   onSelectHighlight,
-  onSelectionRejected,
   rotation = 0,
 }: PdfViewerProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
-  const [docState, setDocState] = useState<"loading" | "ready" | "error">("loading");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
-  const [pageCount, setPageCount] = useState(0);
-  const [pageSizes, setPageSizes] = useState<PageSize[]>([]);
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== "undefined" && window.innerWidth > 0
       ? Math.max(320, window.innerWidth)
       : 800,
   );
   const [visiblePages, setVisiblePages] = useState<number[]>([]);
-  const [textExtractionError, setTextExtractionError] = useState<string | null>(
-    null,
-  );
 
-  const pdfjsRef = useRef<PdfJsApi | null>(null);
-  const pdfDocRef = useRef<PdfDocumentHandle | null>(null);
-  const loadingTaskRef = useRef<PdfLoadingTaskHandle | null>(null);
-  const workerPortRef = useRef<Worker | null>(null);
   const activeSetRef = useRef<ActivePageSet | null>(null);
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const selectionContextsRef = useRef<Map<number, SelectionContext>>(new Map());
@@ -192,6 +137,8 @@ export function PdfViewer({
     displayWidth: 0,
   });
   const restoredRef = useRef(false);
+  const initialPropsRef = useRef({ initialPageIndex, initialPageOffset });
+  initialPropsRef.current = { initialPageIndex, initialPageOffset };
   const initialProgressRef = useRef({
     pageIndex: initialPageIndex,
     pageOffset: initialPageOffset,
@@ -209,188 +156,62 @@ export function PdfViewer({
   textModelRef.current = textModel;
   const rotationRef = useRef(rotation);
   rotationRef.current = rotation;
+  const sourceRef = useRef<ReaderPdfSource | null>(source);
+  sourceRef.current = source;
 
   const callbacksRef = useRef({
     onProgressChange,
-    onDocumentLoaded,
     onSelectionChange,
-    onTextModelLoaded,
     onSelectionRejected,
-    onError,
   });
   callbacksRef.current = {
     onProgressChange,
-    onDocumentLoaded,
     onSelectionChange,
-    onTextModelLoaded,
     onSelectionRejected,
-    onError,
   };
 
-  // Load PDF bytes through the Rust command and create the PDF.js document.
-  useEffect(() => {
-    let disposed = false;
-    let workerPort: Worker | null = null;
-    let loadingTask: PdfLoadingTaskHandle | null = null;
-    let pdfjsApi: PdfJsApi | null = null;
+  const pageCount = pageSizes.length;
+  const docState: "loading" | "ready" | "error" =
+    documentStatus === "ready" && source && pageCount > 0
+      ? "ready"
+      : documentStatus === "error"
+        ? "error"
+        : "loading";
 
-    setDocState("loading");
-    setErrorMessage(null);
-    setRenderError(null);
-    setTextExtractionError(null);
-    setPageCount(0);
-    setPageSizes([]);
-    setVisiblePages([]);
-    activeSetRef.current?.clear();
-    activeSetRef.current = null;
+  // Reset imperative page state whenever the shared PDF source changes.
+  useEffect(() => {
     layoutReadyRef.current = false;
     visibleRef.current = [];
+    activeSetRef.current?.clear();
+    activeSetRef.current = null;
     pageElementsRef.current.clear();
     selectionContextsRef.current.clear();
     hostRef.current?.replaceChildren();
     restoredRef.current = false;
     lastSelectionKeyRef.current = "";
-    initialProgressRef.current = { pageIndex: initialPageIndex, pageOffset: initialPageOffset };
+    setRenderError(null);
+    setVisiblePages([]);
+    const initial = initialPropsRef.current;
+    initialProgressRef.current = {
+      pageIndex: initial.initialPageIndex,
+      pageOffset: initial.initialPageOffset,
+    };
     lastProgressRef.current = { ...initialProgressRef.current };
     lastReportedRef.current = { ...initialProgressRef.current };
+  }, [source]);
 
-    const load = async () => {
-      try {
-        const bytes = await backend.loadPdfBytes(paperId);
-        if (disposed) {
-          return;
-        }
-        const [pdfjsModule, workerModule] = await Promise.all([
-          import("pdfjs-dist/legacy/build/pdf.mjs"),
-          import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker"),
-        ]);
-        if (disposed) {
-          return;
-        }
-        pdfjsApi = pdfjsModule as unknown as PdfJsApi;
-        pdfjsRef.current = pdfjsApi;
-        const WorkerCtor = (workerModule as unknown as WorkerModule).default;
-        workerPort = new WorkerCtor();
-        workerPortRef.current = workerPort;
-        pdfjsApi.GlobalWorkerOptions.workerPort = workerPort;
-
-        const task = pdfjsApi.getDocument({
-          data: bytes,
-          cMapUrl: `${PDFJS_ASSET_BASE}cmaps/`,
-          cMapPacked: true,
-          standardFontDataUrl: `${PDFJS_ASSET_BASE}standard_fonts/`,
-          wasmUrl: `${PDFJS_ASSET_BASE}wasm/`,
-          canvasMaxAreaInBytes: MAX_CANVAS_AREA_BYTES,
-          disableRange: true,
-          disableStream: true,
-          disableAutoFetch: true,
-        });
-        loadingTask = task;
-        loadingTaskRef.current = task;
-        const doc = await task.promise;
-        if (disposed) {
-          return;
-        }
-        pdfDocRef.current = doc;
-        const firstPage = await doc.getPage(1);
-        const baseViewport = firstPage.getViewport({ scale: 1 });
-        const size: PageSize = {
-          width: baseViewport.width,
-          height: baseViewport.height,
-        };
-        try {
-          firstPage.cleanup();
-        } catch {
-          // Best-effort cleanup of the sizing probe.
-        }
-        if (disposed) {
-          return;
-        }
-        setPageSizes(Array.from({ length: doc.numPages }, () => ({ ...size })));
-        setPageCount(doc.numPages);
-        setDocState("ready");
-        callbacksRef.current.onDocumentLoaded?.(doc.numPages);
-
-        // Extract or reuse the cached Text Block model in the background. This
-        // is deterministic PDF.js geometry in the webview; persistence goes
-        // through Rust cache commands and never touches the filesystem here.
-        void loadOrExtractTextModel(
-          doc as unknown as PdfTextDocumentLike,
-          backend,
-          paperId,
-          { cleanupPages: false },
-        )
-          .then((outcome) => {
-            if (disposed) {
-              return;
-            }
-            callbacksRef.current.onTextModelLoaded?.(outcome.model);
-          })
-          .catch((error: unknown) => {
-            if (disposed) {
-              return;
-            }
-            const envelope = normalizeError(error);
-            setTextExtractionError(envelope.message);
-          });
-      } catch (error) {
-        if (disposed) {
-          return;
-        }
-        const envelope = normalizeError(error);
-        setErrorMessage(envelope.message);
-        setDocState("error");
-        callbacksRef.current.onError?.(envelope);
-      }
-    };
-
-    void load();
-
-    return () => {
-      disposed = true;
-      layoutReadyRef.current = false;
+  // Ensure page sessions/render tasks are cleaned up when leaving Original mode.
+  useEffect(
+    () => () => {
       const set = activeSetRef.current;
       activeSetRef.current = null;
       set?.clear();
       pageElementsRef.current.clear();
       selectionContextsRef.current.clear();
       hostRef.current?.replaceChildren();
-      pdfDocRef.current = null;
-      const task = loadingTask ?? loadingTaskRef.current;
-      loadingTaskRef.current = null;
-      const port = workerPort ?? workerPortRef.current;
-      workerPortRef.current = null;
-      const api = pdfjsApi ?? pdfjsRef.current;
-      pdfjsRef.current = null;
-      void (async () => {
-        if (set) {
-          try {
-            await set.whenIdle();
-          } catch {
-            // Page cleanup is best-effort during teardown.
-          }
-        }
-        if (task) {
-          try {
-            await task.destroy();
-          } catch {
-            // Already destroyed.
-          }
-        }
-        if (port) {
-          try {
-            port.terminate();
-          } catch {
-            // Already terminated.
-          }
-        }
-        if (api && port && api.GlobalWorkerOptions.workerPort === port) {
-          api.GlobalWorkerOptions.workerPort = null;
-        }
-      })();
-    };
-    // Only paper identity/backend changes reload; view mode is presentation-only.
-  }, [backend, paperId]);
+    },
+    [],
+  );
 
   // Track the available viewport width for page virtualization.
   useEffect(() => {
@@ -438,16 +259,12 @@ export function PdfViewer({
     }
     const activeSet: ActivePageSet = new ActivePageSet({
       create: async (index) => {
-        const currentDoc = pdfDocRef.current;
+        const currentSource = sourceRef.current;
         const pageElement = pageElementsRef.current.get(index);
-        if (!currentDoc || !pageElement) {
+        if (!currentSource || !pageElement) {
           return null;
         }
-        const page = await currentDoc.getPage(index + 1);
-        const api = pdfjsRef.current;
-        if (!api) {
-          return null;
-        }
+        const page = await currentSource.getPage(index + 1);
         const session = startPageRender({
           page,
           pageIndex: index,
@@ -456,11 +273,11 @@ export function PdfViewer({
           rotation: rotationRef.current,
           deps: {
             createTextLayer: ({ textContentSource, container, viewport }) =>
-              new api.TextLayer({
+              currentSource.createTextLayer({
                 textContentSource,
                 container,
                 viewport,
-              }) as unknown as PdfTextLayerLike,
+              }),
             getDevicePixelRatio: () =>
               typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
             maxCanvasPixels: MAX_CANVAS_PIXELS,
@@ -482,7 +299,6 @@ export function PdfViewer({
           }
           const envelope = normalizeError(error);
           setRenderError(envelope.message);
-          callbacksRef.current.onError?.(envelope);
         });
         return session;
       },
@@ -493,12 +309,7 @@ export function PdfViewer({
         if (activeSetRef.current !== activeSet) {
           return;
         }
-        const envelope: AppErrorEnvelope = {
-          kind: "internal",
-          message: `无法渲染第 ${index + 1} 页`,
-        };
-        setRenderError(envelope.message);
-        callbacksRef.current.onError?.(envelope);
+        setRenderError(`无法渲染第 ${index + 1} 页`);
       },
     });
     activeSetRef.current = activeSet;
@@ -506,11 +317,9 @@ export function PdfViewer({
   };
 
   // Build page placeholder elements (one per page) and restore scroll when the
-  // document or layout changes. Existing page sessions are cancelled/cleaned up
-  // because their canvas resolution depends on the layout width; new sessions
-  // wait for old page cleanups through the shared ActivePageSet.
+  // document or layout changes.
   useEffect(() => {
-    if (docState !== "ready" || pageCount === 0) {
+    if (docState !== "ready" || pageCount === 0 || !source) {
       return;
     }
     if (layout.pages.length !== pageCount) {
@@ -521,7 +330,7 @@ export function PdfViewer({
     if (!host) {
       return;
     }
-    const doc = pdfDocRef.current;
+    const doc = pdfDocAvailable(source);
     if (!doc) {
       return;
     }
@@ -590,7 +399,8 @@ export function PdfViewer({
     return () => {
       cancelled = true;
     };
-  }, [docState, layout, pageCount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docState, layout, pageCount, source]);
 
   // Update visible pages and Reading Progress as the user scrolls.
   useEffect(() => {
@@ -685,97 +495,6 @@ export function PdfViewer({
       emitSelection(null);
     };
 
-    let blockRejectedMessage: string | null = null;
-    const mapTranslationBlockSelection = (
-      range: Range,
-    ): PageTextSelection | null => {
-      const findBlockAncestor = (
-        node: Node,
-      ): { blockId: string; pageIndex: number } | null => {
-        let current: Node | null =
-          node.nodeType === 3 ? node.parentNode : node;
-        while (current && current !== host) {
-          if (current instanceof HTMLElement) {
-            const blockId = current.dataset.blockId;
-            const pageElement = current.closest(
-              ".translation-page-overlay",
-            ) as HTMLElement | null;
-            const pageIndex = pageElement?.dataset.pageIndex;
-            if (blockId && pageIndex !== undefined) {
-              return { blockId, pageIndex: Number(pageIndex) };
-            }
-          }
-          current = current.parentNode;
-        }
-        return null;
-      };
-      const startBlock = findBlockAncestor(range.startContainer);
-      const endBlock = findBlockAncestor(range.endContainer);
-      if (!startBlock || !endBlock) {
-        return null;
-      }
-      if (startBlock.pageIndex !== endBlock.pageIndex) {
-        blockRejectedMessage = SELECTION_SCOPE_ERROR;
-        return null;
-      }
-      const pageIndex = startBlock.pageIndex;
-      const pageModel = textModelRef.current?.pages.find(
-        (page) => page.pageIndex === pageIndex,
-      );
-      if (!pageModel) {
-        return null;
-      }
-      const startIndex = pageModel.blocks.findIndex(
-        (block) => block.id === startBlock.blockId,
-      );
-      const endIndex = pageModel.blocks.findIndex(
-        (block) => block.id === endBlock.blockId,
-      );
-      if (startIndex === -1 || endIndex === -1) {
-        return null;
-      }
-      const first = Math.min(startIndex, endIndex);
-      const last = Math.max(startIndex, endIndex);
-      const blocks = pageModel.blocks.slice(first, last + 1);
-      if (blocks.length === 0) {
-        return null;
-      }
-      const columns = new Set(blocks.map((block) => block.column ?? 0));
-      if (columns.size > 1) {
-        blockRejectedMessage = SELECTION_SCOPE_ERROR;
-        return null;
-      }
-      const quoteExact = blocks.map((block) => block.text).join("");
-      if (quoteExact.trim().length === 0) {
-        return null;
-      }
-      const context = selectionContextsRef.current.get(pageIndex);
-      const pageText = context ? context.textItems.join("") : "";
-      const foundStart = pageText.indexOf(blocks[0].text);
-      let textStart = 0;
-      let textEnd = quoteExact.length;
-      let quotePrefix = "";
-      let quoteSuffix = "";
-      if (foundStart !== -1) {
-        textStart = foundStart;
-        textEnd = foundStart + quoteExact.length;
-        quotePrefix = pageText.slice(Math.max(0, textStart - 32), textStart);
-        quoteSuffix = pageText.slice(textEnd, textEnd + 32);
-      }
-      const rects = blocks
-        .map((block) => block.bbox)
-        .filter((bbox): bbox is [number, number, number, number] => Boolean(bbox));
-      return {
-        pageIndex,
-        textStart,
-        textEnd,
-        quoteExact,
-        quotePrefix,
-        quoteSuffix,
-        rects,
-      };
-    };
-
     const handleSelection = () => {
       const selection = window.getSelection();
       if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
@@ -792,17 +511,8 @@ export function PdfViewer({
       }
       const pageElement = findPageElement(range.commonAncestorContainer, host);
       if (!pageElement) {
-        blockRejectedMessage = null;
-        const blockSelection = mapTranslationBlockSelection(range);
-        if (blockRejectedMessage) {
-          rejectSelection(blockRejectedMessage);
-        } else if (blockSelection) {
-          callbacksRef.current.onSelectionRejected?.(null);
-          emitSelection(blockSelection);
-        } else {
-          callbacksRef.current.onSelectionRejected?.(null);
-          emitSelection(null);
-        }
+        callbacksRef.current.onSelectionRejected?.(null);
+        emitSelection(null);
         return;
       }
       const pageIndex = Number(pageElement.dataset.pageIndex);
@@ -874,18 +584,6 @@ export function PdfViewer({
           }
         >
           <div className="pdf-pages" ref={hostRef} />
-          {docState === "ready" && textModel && translationStates ? (
-            <TranslationOverlay
-              layout={layout}
-              pages={textModel.pages}
-              states={translationStates}
-              viewMode={viewMode}
-              rotation={rotation}
-              onRetryBlock={onRetryBlock}
-              onToggleExpanded={onToggleBlockExpanded}
-              onAskAiBlock={onAskAiBlock}
-            />
-          ) : null}
           {docState === "ready" && highlights.length > 0 ? (
             <HighlightOverlay
               layout={layout}
@@ -904,7 +602,7 @@ export function PdfViewer({
       ) : null}
       {docState === "error" ? (
         <section role="alert" className="pdf-viewer-error">
-          <p>{errorMessage ?? "无法加载 PDF"}</p>
+          <p>{documentError ?? "无法加载 PDF"}</p>
           {onRetry ? (
             <button type="button" onClick={onRetry}>
               重试
@@ -917,11 +615,11 @@ export function PdfViewer({
           {renderError}
         </p>
       ) : null}
-      {textExtractionError ? (
-        <p role="alert" className="pdf-viewer-text-error">
-          文本块提取失败：{textExtractionError}
-        </p>
-      ) : null}
     </div>
   );
+}
+
+function pdfDocAvailable(source: ReaderPdfSource | null): boolean {
+  // The shared source is only non-null once its underlying document is ready.
+  return Boolean(source && source.numPages > 0);
 }

@@ -248,7 +248,7 @@ fn export_writes_manifest_vacuum_snapshot_and_pdfs_atomically_without_secrets() 
         serde_json::from_slice(entries.get("manifest.json").unwrap()).unwrap();
     assert_eq!(manifest["formatVersion"], 1);
     assert_eq!(manifest["appVersion"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(manifest["schemaVersion"], 1);
+    assert_eq!(manifest["schemaVersion"], 2);
     assert!(manifest["createdAt"].as_str().unwrap().ends_with('Z'));
     assert_eq!(manifest["counts"]["papers"], 1);
     assert_eq!(manifest["counts"]["paper_files"], 1);
@@ -283,7 +283,7 @@ fn export_writes_manifest_vacuum_snapshot_and_pdfs_atomically_without_secrets() 
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     let title: String = conn
         .query_row("SELECT title FROM papers WHERE id = ?1", [PAPER_ID], |row| row.get(0))
         .unwrap();
@@ -310,7 +310,7 @@ fn prepare_restore_validates_archive_and_returns_summary_without_touching_librar
 
     let preview = backup::prepare_restore(&state.paths, &export_path).unwrap();
     assert_eq!(preview.source_path, export_path.to_string_lossy());
-    assert_eq!(preview.schema_version, 1);
+    assert_eq!(preview.schema_version, 2);
     assert_eq!(preview.app_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(preview.format_version, 1);
     assert_eq!(preview.counts.papers, 1);
@@ -399,7 +399,7 @@ fn apply_restore_requires_confirmation_replaces_library_and_settings_atomically(
     assert_eq!(result.counts.highlights, 1);
     assert_eq!(result.counts.highlight_notes, 1);
     assert_eq!(result.counts.ai_excerpts, 1);
-    assert_eq!(result.schema_version, 1);
+    assert_eq!(result.schema_version, 2);
     assert!(result.message.contains("恢复"));
     assert!(!staging_dir.exists());
 

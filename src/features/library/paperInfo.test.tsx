@@ -8,6 +8,17 @@ import { useNavigationStore } from "../settings/navigationStore";
 import { useSettingsStore } from "../settings/settingsStore";
 import { makeBackend } from "../../test/backendFixtures";
 
+vi.mock("../reader/pdfDocument", () => ({
+  PDFJS_ASSET_BASE: "/pdfjs/",
+  useReaderPdfDocument: () => ({
+    status: "loading",
+    error: null,
+    pageCount: 0,
+    pageSizes: [],
+    source: null,
+  }),
+}));
+
 vi.mock("../reader/PdfViewer", () => ({
   PdfViewer: () => null,
 }));

@@ -130,5 +130,5 @@ fn dev_corrupt_database_fault_is_rejected_without_overwriting() {
     fault_injection::clear();
     let fresh = temp.path().join("fresh.db");
     let conn = db::open_and_migrate(&fresh, &backups).unwrap();
-    assert_eq!(user_version(&conn), 1);
+    assert_eq!(user_version(&conn), 2);
 }

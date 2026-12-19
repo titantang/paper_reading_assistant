@@ -33,6 +33,44 @@ const harness = vi.hoisted(() => ({
   selection: null as unknown,
 }));
 
+vi.mock("./pdfDocument", async () => {
+  const React = await import("react");
+  return {
+    PDFJS_ASSET_BASE: "/pdfjs/",
+    useReaderPdfDocument: (options: {
+      enabled?: boolean;
+      onDocumentLoaded?: (count: number) => void;
+      onTextModelLoaded?: (model: DocumentTextModel) => void;
+    }) => {
+      const callbacks = React.useRef(options);
+      callbacks.current = options;
+      React.useEffect(() => {
+        if (options.enabled === false) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+          if (cancelled) return;
+          callbacks.current.onDocumentLoaded?.(3);
+          if (harness.model) {
+            callbacks.current.onTextModelLoaded?.(
+              harness.model as DocumentTextModel,
+            );
+          }
+        });
+        return () => {
+          cancelled = true;
+        };
+      }, [options.enabled]);
+      return {
+        status: "ready" as const,
+        error: null,
+        pageCount: 3,
+        pageSizes: Array.from({ length: 3 }, () => ({ width: 612, height: 792 })),
+        source: null,
+      };
+    },
+  };
+});
+
 vi.mock("./PdfViewer", async () => {
   const React = await import("react");
   return {
@@ -43,15 +81,6 @@ vi.mock("./PdfViewer", async () => {
           "data-testid": "pdf-viewer",
           "data-view-mode": props.viewMode,
         },
-        React.createElement(
-          "button",
-          {
-            type: "button",
-            onClick: () =>
-              props.onTextModelLoaded?.(harness.model as DocumentTextModel),
-          },
-          "模拟文本模型",
-        ),
         React.createElement(
           "button",
           {
@@ -192,6 +221,9 @@ function baseBackend(overrides: Partial<Backend> = {}): Backend {
         pageOffset: 0,
         viewMode: "bilingual" as const,
         zoom: null,
+        readingFontScale: null,
+        readingFlowBlockId: null,
+        readingFlowBlockOffset: null,
         lastOpenedAt: "2026-12-19T00:00:00.000Z",
         updatedAt: "2026-12-19T00:00:00.000Z",
       },
@@ -207,12 +239,21 @@ async function openReader(backend: Backend) {
   await user.click(
     screen.getByRole("button", { name: "打开《Attention Is All You Need》" }),
   );
-  await screen.findByTestId("pdf-viewer");
+  await screen.findByTestId("reading-flow");
+  await screen.findByTestId("flow-block-p0-b0-title");
   return user;
 }
 
-async function loadModel(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "模拟文本模型" }));
+async function loadModel(_user?: ReturnType<typeof userEvent.setup>) {
+  // The mocked PDF document supplies the Text Block model on open.
+  await screen.findByTestId("flow-block-p0-b0-title");
+}
+
+function viewModeButton(name: string) {
+  return within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
+    "button",
+    { name },
+  );
 }
 
 function resetStores() {
@@ -245,19 +286,11 @@ describe("Reader immersive translation", () => {
     expect(within(bar).getByText("本地")).toBeInTheDocument();
     expect(within(bar).getByText(/目标语言：zh-CN/)).toBeInTheDocument();
 
-    await user.click(
-      within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
-        "button",
-        { name: "原文" },
-      ),
-    );
-    await user.click(
-      within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
-        "button",
-        { name: "译文" },
-      ),
-    );
+    await user.click(viewModeButton("原文"));
+    await screen.findByTestId("pdf-viewer");
     await user.click(screen.getByRole("button", { name: "模拟滚动进度" }));
+    await user.click(viewModeButton("译文"));
+    await screen.findByTestId("reading-flow");
     await new Promise((resolve) => setTimeout(resolve, 450));
 
     expect(translatePage).not.toHaveBeenCalled();
@@ -293,12 +326,8 @@ describe("Reader immersive translation", () => {
     const backend = baseBackend({ translatePage });
     const user = await openReader(backend);
     await loadModel(user);
-    await user.click(screen.getByRole("button", { name: "阅读顺序侧栏" }));
-
-    const sidebar = screen.getByLabelText("翻译阅读顺序侧栏");
-    expect(
-      within(sidebar).getByTestId("sidebar-block-p0-b0-title"),
-    ).toHaveAttribute("data-status", "untranslated");
+    const titleBlock = screen.getByTestId("flow-block-p0-b0-title");
+    expect(titleBlock).toHaveAttribute("data-status", "untranslated");
 
     await user.click(screen.getByRole("button", { name: "翻译本页" }));
     await waitFor(() => expect(translatePage).toHaveBeenCalledTimes(1));
@@ -311,16 +340,15 @@ describe("Reader immersive translation", () => {
       },
       expect.any(Function),
     );
-    // Hard-skip block is skipped immediately with a readable reason.
-    expect(
-      within(sidebar).getByTestId("sidebar-block-p0-b2-formula"),
-    ).toHaveAttribute("data-status", "skipped");
-    expect(
-      within(sidebar).getByTestId("sidebar-block-p0-b2-formula"),
-    ).toHaveTextContent("已跳过 · 公式不翻译");
-    expect(
-      within(sidebar).getByTestId("sidebar-block-p0-b0-title"),
-    ).toHaveAttribute("data-status", "queued");
+    // Hard-skip formula becomes a visual skip placeholder with a readable reason.
+    const formulaBlock = screen.getByTestId("flow-block-p0-b2-formula");
+    expect(formulaBlock).toHaveAttribute("data-status", "skipped");
+    expect(formulaBlock).toHaveTextContent("已跳过");
+    expect(formulaBlock).toHaveTextContent("公式不翻译");
+    expect(screen.getByTestId("flow-block-p0-b0-title")).toHaveAttribute(
+      "data-status",
+      "queued",
+    );
 
     await act(async () => {
       events[0]({
@@ -341,9 +369,9 @@ describe("Reader immersive translation", () => {
         status: "loading",
       });
     });
-    expect(
-      within(sidebar).getByTestId("sidebar-block-p0-b0-title"),
-    ).toHaveTextContent("翻译中");
+    expect(screen.getByTestId("flow-block-p0-b0-title")).toHaveTextContent(
+      "翻译中",
+    );
     expect(
       screen.getByRole("button", { name: "取消翻译" }),
     ).toBeEnabled();
@@ -380,10 +408,10 @@ describe("Reader immersive translation", () => {
         scannedPage: false,
       });
     });
-    const titleItem = within(sidebar).getByTestId("sidebar-block-p0-b0-title");
+    const titleItem = screen.getByTestId("flow-block-p0-b0-title");
     expect(titleItem).toHaveTextContent("已翻译");
     expect(titleItem).toHaveTextContent("注意力就是你所需要的一切");
-    const bodyItem = within(sidebar).getByTestId("sidebar-block-p0-b1-body");
+    const bodyItem = screen.getByTestId("flow-block-p0-b1-body");
     expect(bodyItem).toHaveAttribute("data-status", "error");
     expect(bodyItem).toHaveTextContent("失败：Provider openai 请求无效");
 
@@ -403,9 +431,9 @@ describe("Reader immersive translation", () => {
       expect.any(Function),
     );
     await waitFor(() =>
-      expect(
-        within(sidebar).getByTestId("sidebar-block-p0-b1-body"),
-      ).toHaveTextContent("重试后的正文译文"),
+      expect(screen.getByTestId("flow-block-p0-b1-body")).toHaveTextContent(
+        "重试后的正文译文",
+      ),
     );
   });
 
@@ -443,6 +471,9 @@ describe("Reader immersive translation", () => {
     await user.click(screen.getByRole("button", { name: "翻译本页" }));
     await waitFor(() => expect(translatePage).toHaveBeenCalledTimes(1));
 
+    // Use Original mode's mocked PDF scroll to report a progress change.
+    await user.click(viewModeButton("原文"));
+    await screen.findByTestId("pdf-viewer");
     harness.scrollTarget = { pageIndex: 0, pageOffset: 0.5 };
     await user.click(screen.getByRole("button", { name: "模拟滚动进度" }));
     // Wait past the prefetch debounce; visible run is still in flight, so the
@@ -608,7 +639,6 @@ describe("Reader immersive translation", () => {
     const backend = baseBackend({ translatePage, translationCachedPage });
     const user = await openReader(backend);
     await loadModel(user);
-    await user.click(screen.getByRole("button", { name: "阅读顺序侧栏" }));
     expect(await screen.findByText("预缓存标题译文")).toBeInTheDocument();
     expect(translatePage).not.toHaveBeenCalled();
   });
@@ -964,12 +994,15 @@ describe("Reader immersive translation", () => {
     expect(await within(bar).findByText("云端")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "翻译本页" }));
-    const alert = await screen.findByRole("alert");
+    const alert = (
+      await screen.findAllByRole("alert")
+    ).find((element) => element.textContent?.includes("云端连接失败"));
+    expect(alert).toBeDefined();
     expect(alert).toHaveTextContent("云端连接失败");
     expect(
-      within(alert).getByRole("button", { name: "重试" }),
+      within(alert!).getByRole("button", { name: "重试" }),
     ).toBeInTheDocument();
-    const switchButton = within(alert).getByRole("button", {
+    const switchButton = within(alert!).getByRole("button", {
       name: "切换到本地 Ollama",
     });
     expect(translationSwitchToLocalOllama).not.toHaveBeenCalled();
@@ -1025,10 +1058,13 @@ describe("Reader immersive translation", () => {
     const user = await openReader(backend);
     await loadModel(user);
     await user.click(screen.getByRole("button", { name: "翻译本页" }));
-    const alert = await screen.findByRole("alert");
-    expect(within(alert).getByRole("button", { name: "重试" })).toBeInTheDocument();
+    const alert = (
+      await screen.findAllByRole("alert")
+    ).find((element) => element.textContent?.includes("云端连接失败"));
+    expect(alert).toBeDefined();
+    expect(within(alert!).getByRole("button", { name: "重试" })).toBeInTheDocument();
     expect(
-      within(alert).queryByRole("button", { name: "切换到本地 Ollama" }),
+      within(alert!).queryByRole("button", { name: "切换到本地 Ollama" }),
     ).toBeNull();
   });
 
@@ -1058,6 +1094,8 @@ describe("Reader immersive translation", () => {
     });
     const user = await openReader(backend);
     await loadModel(user);
+    await user.click(viewModeButton("原文"));
+    await screen.findByTestId("pdf-viewer");
     const cachedCallsBefore = translationCachedPage.mock.calls.length;
 
     await user.click(screen.getByRole("button", { name: "模拟文本选区" }));
@@ -1073,11 +1111,12 @@ describe("Reader immersive translation", () => {
     expect(translatePage).not.toHaveBeenCalled();
     expect(translationCachedPage.mock.calls.length).toBe(cachedCallsBefore);
 
-    await user.click(screen.getByRole("button", { name: "阅读顺序侧栏" }));
-    const sidebar = screen.getByLabelText("翻译阅读顺序侧栏");
-    expect(
-      within(sidebar).getByTestId("sidebar-block-p0-b1-body"),
-    ).toHaveAttribute("data-status", "untranslated");
+    await user.click(viewModeButton("双语"));
+    await screen.findByTestId("reading-flow");
+    expect(screen.getByTestId("flow-block-p0-b1-body")).toHaveAttribute(
+      "data-status",
+      "untranslated",
+    );
   });
 
   it("shows retry and optional local Ollama switch for a failed Selection translation", async () => {
@@ -1139,6 +1178,8 @@ describe("Reader immersive translation", () => {
     });
     const user = await openReader(backend);
     await loadModel(user);
+    await user.click(viewModeButton("原文"));
+    await screen.findByTestId("pdf-viewer");
     await user.click(screen.getByRole("button", { name: "模拟文本选区" }));
     const toolbar = await screen.findByRole("toolbar", { name: "选区工具" });
     await user.click(within(toolbar).getByRole("button", { name: "翻译选区" }));
@@ -1229,6 +1270,8 @@ describe("Reader immersive translation", () => {
     });
     const user = await openReader(backend);
     await loadModel(user);
+    await user.click(viewModeButton("原文"));
+    await screen.findByTestId("pdf-viewer");
     await user.click(screen.getByRole("button", { name: "模拟文本选区" }));
     const toolbar = await screen.findByRole("toolbar", { name: "选区工具" });
     await user.click(within(toolbar).getByRole("button", { name: "翻译选区" }));
