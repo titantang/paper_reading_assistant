@@ -14,6 +14,17 @@ import { useObsidianStore } from "../obsidian/obsidianStore";
 import { PrivacyDisclosureModal } from "../settings/PrivacyDisclosureModal";
 import type { ProviderSummary } from "../settings/types";
 import { PdfViewer } from "./PdfViewer";
+import { ReadingFlow } from "./flow/ReadingFlow";
+import {
+  adjustReadingFontScale,
+  findFlowBlockById,
+  findNearestBlockForPageOffset,
+  MAX_READING_FONT_SCALE,
+  MIN_READING_FONT_SCALE,
+  pageOffsetForBlock,
+  readingFontScaleFromProgress,
+} from "./flow/readingFlowProgress";
+import { useReaderPdfDocument } from "./pdfDocument";
 import { AiDrawer, type AiPendingModel } from "./ai/AiDrawer";
 import type {
   AiAnchorInput,
@@ -37,8 +48,7 @@ import {
   type Highlight,
   type HighlightColorKey,
 } from "./annotations/types";
-import type { DocumentTextModel, TextBlockKind } from "./text/types";
-import { translationPolicyForKind } from "./text/policy";
+import type { DocumentTextModel } from "./text/types";
 import {
   applyTranslationEvent,
   applyCachedTranslations,
@@ -51,7 +61,6 @@ import {
   toggleBlockExpanded,
 } from "./translation/state";
 import type {
-  BlockTranslationState,
   SelectionTranslationResult,
   TranslationEvent,
   TranslationPriority,
@@ -105,40 +114,8 @@ const VIEW_MODES: Array<{ key: ViewMode; label: string }> = [
   { key: "translated", label: "译文" },
 ];
 
-const KIND_LABELS: Record<TextBlockKind, string> = {
-  title: "标题",
-  abstract: "摘要",
-  body: "正文",
-  section_heading: "章节标题",
-  caption: "图表 caption",
-  footnote: "脚注",
-  formula: "公式",
-  figure_table_internal: "图/表内部",
-  code: "代码",
-  reference_entry: "参考文献",
-  header: "页眉",
-  footer: "页脚",
-  numeric_citation: "纯数字/引用",
-};
-
 function viewModeLabel(mode: ViewMode): string {
   return VIEW_MODES.find((entry) => entry.key === mode)?.label ?? "双语";
-}
-
-function blockStatusLabel(state: BlockTranslationState | undefined): string {
-  if (!state) return "未翻译";
-  switch (state.status) {
-    case "queued":
-      return "排队中";
-    case "loading":
-      return "翻译中";
-    case "translated":
-      return "已翻译";
-    case "error":
-      return "失败";
-    case "skipped":
-      return "已跳过";
-  }
 }
 
 interface ActiveRun {
@@ -178,15 +155,40 @@ function findHighlightForSelection(
   selection: PageTextSelection,
 ): Highlight | null {
   if (!snapshot) return null;
+  const exact = snapshot.highlights.find(
+    (highlight) =>
+      highlight.paperId === paperId &&
+      highlight.pageIndex === selection.pageIndex &&
+      highlight.textStart === selection.textStart &&
+      highlight.textEnd === selection.textEnd,
+  );
+  if (exact) return exact;
+  // Reading Flow and Original mode compute page-level offsets from different
+  // text sources; reuse an existing Highlight for the same source quote.
   return (
     snapshot.highlights.find(
       (highlight) =>
         highlight.paperId === paperId &&
         highlight.pageIndex === selection.pageIndex &&
-        highlight.textStart === selection.textStart &&
-        highlight.textEnd === selection.textEnd,
+        highlight.quoteExact === selection.quoteExact,
     ) ?? null
   );
+}
+
+function progressSaveRequest(
+  paperId: string,
+  snapshot: ReadingProgress,
+): SaveReadingProgressRequest {
+  return {
+    paperId,
+    pageIndex: snapshot.pageIndex,
+    pageOffset: snapshot.pageOffset,
+    viewMode: snapshot.viewMode,
+    zoom: snapshot.zoom,
+    readingFontScale: snapshot.readingFontScale ?? null,
+    readingFlowBlockId: snapshot.readingFlowBlockId ?? null,
+    readingFlowBlockOffset: snapshot.readingFlowBlockOffset ?? null,
+  };
 }
 
 function translationSnapshotForSelection(
@@ -252,7 +254,6 @@ export function ReaderPage({
     pageIndex: number;
     jobId: string | null;
   } | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const [disclosureProvider, setDisclosureProvider] =
     useState<ProviderSummary | null>(null);
@@ -306,6 +307,25 @@ export function ReaderPage({
   const [aiExcerptBusy, setAiExcerptBusy] = useState(false);
   const [aiExcerptError, setAiExcerptError] =
     useState<AppErrorEnvelope | null>(null);
+  const [textExtractionError, setTextExtractionError] = useState<string | null>(
+    null,
+  );
+
+  const pdfDocument = useReaderPdfDocument({
+    backend,
+    paperId: paper.id,
+    enabled: status === "ready",
+    retryToken: viewerKey,
+    onDocumentLoaded: (count) => setPageCount(count),
+    onTextModelLoaded: (model) => {
+      textModelRef.current = model;
+      setTextModel(model);
+      setTextExtractionError(null);
+    },
+    onError: (envelope) => {
+      setTextExtractionError(envelope.message);
+    },
+  });
 
   const progressRef = useRef<ReadingProgress | null>(null);
   const dirtyRef = useRef(false);
@@ -386,13 +406,7 @@ export function ReaderPage({
       return;
     }
     dirtyRef.current = false;
-    const request: SaveReadingProgressRequest = {
-      paperId: paper.id,
-      pageIndex: snapshot.pageIndex,
-      pageOffset: snapshot.pageOffset,
-      viewMode: snapshot.viewMode,
-      zoom: snapshot.zoom,
-    };
+    const request = progressSaveRequest(paper.id, snapshot);
     const save = saveChainRef.current.then(async () => {
       try {
         const saved = await backend.saveReadingProgress(request);
@@ -721,7 +735,6 @@ export function ReaderPage({
     setTranslationStates({});
     setTranslationError(null);
     setVisibleRun(null);
-    setSidebarOpen(false);
     setWholeDialogOpen(false);
     setWholePlan(null);
     setWholePlanError(null);
@@ -755,6 +768,7 @@ export function ReaderPage({
     setAiExcerpts([]);
     setAiExcerptBusy(false);
     setAiExcerptError(null);
+    setTextExtractionError(null);
     aiRunSeqRef.current += 1;
     aiLookupSeqRef.current += 1;
     if (aiActiveJobRef.current) {
@@ -801,8 +815,14 @@ export function ReaderPage({
         if (cancelled) {
           return;
         }
-        progressRef.current = opened.progress;
-        setProgress(opened.progress);
+        const restoredProgress: ReadingProgress = {
+          ...opened.progress,
+          readingFontScale: opened.progress.readingFontScale ?? null,
+          readingFlowBlockId: opened.progress.readingFlowBlockId ?? null,
+          readingFlowBlockOffset: opened.progress.readingFlowBlockOffset ?? null,
+        };
+        progressRef.current = restoredProgress;
+        setProgress(restoredProgress);
         setPageCount(opened.paper.pageCount ?? 0);
         applyPaperUpdate(opened.paper);
         setStatus("ready");
@@ -853,13 +873,7 @@ export function ReaderPage({
       if (snapshot && dirtyRef.current) {
         dirtyRef.current = false;
         void backend
-          .saveReadingProgress({
-            paperId: paper.id,
-            pageIndex: snapshot.pageIndex,
-            pageOffset: snapshot.pageOffset,
-            viewMode: snapshot.viewMode,
-            zoom: snapshot.zoom,
-          })
+          .saveReadingProgress(progressSaveRequest(paper.id, snapshot))
           .catch(() => {
             // Closing the reader must not trap the user on a failed save.
           });
@@ -911,7 +925,47 @@ export function ReaderPage({
       return;
     }
     // Translation Mode only changes presentation; it never triggers translation.
-    scheduleSave({ ...current, viewMode: mode });
+    let next: ReadingProgress = { ...current, viewMode: mode };
+    if (current.viewMode === "original" && mode !== "original") {
+      // Original -> Reading Flow: locate current page's nearest Text Block
+      // instead of jumping to the page top or a stale flow anchor.
+      const page = textModelRef.current?.pages.find(
+        (item) => item.pageIndex === current.pageIndex,
+      );
+      const nearest = findNearestBlockForPageOffset(page, current.pageOffset);
+      if (nearest) {
+        next = {
+          ...next,
+          readingFlowBlockId: nearest.id,
+          readingFlowBlockOffset: 0,
+          pageOffset: pageOffsetForBlock(nearest, 0),
+        };
+      } else {
+        next = {
+          ...next,
+          readingFlowBlockId: null,
+          readingFlowBlockOffset: null,
+        };
+      }
+    } else if (current.viewMode !== "original" && mode === "original") {
+      // Reading Flow -> Original: land on the page offset of the current
+      // anchor Text Block, not the page top.
+      const blockEntry = findFlowBlockById(
+        textModelRef.current?.pages ?? [],
+        current.readingFlowBlockId,
+      );
+      if (blockEntry) {
+        next = {
+          ...next,
+          pageIndex: blockEntry.pageIndex,
+          pageOffset: pageOffsetForBlock(
+            blockEntry.block,
+            current.readingFlowBlockOffset ?? 0,
+          ),
+        };
+      }
+    }
+    scheduleSave(next);
   };
 
   const handleZoom = (direction: 1 | -1) => {
@@ -919,12 +973,23 @@ export function ReaderPage({
     if (!current) {
       return;
     }
-    const currentZoom = zoomFromProgress(current.zoom);
-    const nextZoom = adjustZoom(currentZoom, direction);
-    if (nextZoom === currentZoom) {
+    if (current.viewMode === "original") {
+      const currentZoom = zoomFromProgress(current.zoom);
+      const nextZoom = adjustZoom(currentZoom, direction);
+      if (nextZoom === currentZoom) {
+        return;
+      }
+      scheduleSave({ ...current, zoom: nextZoom });
       return;
     }
-    scheduleSave({ ...current, zoom: nextZoom });
+    // Reading Flow uses one shared source+translation font scale persisted
+    // separately from Original mode's PDF zoom.
+    const currentScale = readingFontScaleFromProgress(current.readingFontScale);
+    const nextScale = adjustReadingFontScale(currentScale, direction);
+    if (nextScale === currentScale) {
+      return;
+    }
+    scheduleSave({ ...current, readingFontScale: nextScale });
   };
 
   const handleProgressChange = (reported: ReaderPageProgress) => {
@@ -932,9 +997,23 @@ export function ReaderPage({
     if (!current) {
       return;
     }
+    const nextFlowBlockId =
+      reported.flowBlockId !== undefined
+        ? reported.flowBlockId
+        : current.readingFlowBlockId;
+    const nextFlowBlockOffset =
+      reported.flowBlockOffset !== undefined
+        ? reported.flowBlockOffset
+        : current.readingFlowBlockOffset;
+    const flowBlockUnchanged =
+      nextFlowBlockId === current.readingFlowBlockId &&
+      Math.abs(
+        (nextFlowBlockOffset ?? 0) - (current.readingFlowBlockOffset ?? 0),
+      ) < 0.001;
     if (
       current.pageIndex === reported.pageIndex &&
-      Math.abs(current.pageOffset - reported.pageOffset) < 0.001
+      Math.abs(current.pageOffset - reported.pageOffset) < 0.001 &&
+      flowBlockUnchanged
     ) {
       return;
     }
@@ -942,16 +1021,34 @@ export function ReaderPage({
       ...current,
       pageIndex: reported.pageIndex,
       pageOffset: reported.pageOffset,
+      readingFlowBlockId: nextFlowBlockId ?? null,
+      readingFlowBlockOffset: nextFlowBlockOffset ?? null,
     });
     if (translationActivatedRef.current) {
       scheduleNextPage(reported.pageIndex + 1);
     }
   };
 
-  const handleTextModelLoaded = useCallback((model: DocumentTextModel) => {
-    textModelRef.current = model;
-    setTextModel(model);
-  }, []);
+  const handleSwitchToOriginalAtPage = useCallback((pageIndex: number) => {
+    const current = progressRef.current;
+    if (!current) return;
+    const blockEntry = findFlowBlockById(
+      textModelRef.current?.pages ?? [],
+      current.readingFlowBlockId,
+    );
+    scheduleSave({
+      ...current,
+      viewMode: "original",
+      pageIndex,
+      pageOffset:
+        blockEntry && blockEntry.pageIndex === pageIndex
+          ? pageOffsetForBlock(
+              blockEntry.block,
+              current.readingFlowBlockOffset ?? 0,
+            )
+          : 0,
+    });
+  }, [scheduleSave]);
 
   const handleRetryBlock = useCallback(
     (blockId: string) => {
@@ -2403,6 +2500,15 @@ export function ReaderPage({
 
   const currentMode = progress?.viewMode ?? "bilingual";
   const currentZoom = zoomFromProgress(progress?.zoom ?? null);
+  const currentReadingFontScale = readingFontScaleFromProgress(
+    progress?.readingFontScale ?? null,
+  );
+  const activeScale =
+    currentMode === "original" ? currentZoom : currentReadingFontScale;
+  const activeScaleMin =
+    currentMode === "original" ? MIN_ZOOM : MIN_READING_FONT_SCALE;
+  const activeScaleMax =
+    currentMode === "original" ? MAX_ZOOM : MAX_READING_FONT_SCALE;
   const currentPage = progress?.pageIndex ?? 0;
   const currentPageModel = useMemo(
     () =>
@@ -2495,34 +2601,36 @@ export function ReaderPage({
                 type="button"
                 aria-label="缩小"
                 onClick={() => handleZoom(-1)}
-                disabled={currentZoom <= MIN_ZOOM}
+                disabled={activeScale <= activeScaleMin}
               >
                 A−
               </button>
               <span className="zoom-level" aria-live="polite">
-                {Math.round(currentZoom * 100)}%
+                {Math.round(activeScale * 100)}%
               </span>
               <button
                 type="button"
                 aria-label="放大"
                 onClick={() => handleZoom(1)}
-                disabled={currentZoom >= MAX_ZOOM}
+                disabled={activeScale >= activeScaleMax}
               >
                 A＋
               </button>
             </div>
-            <button
-              type="button"
-              aria-label="旋转页面"
-              title="旋转页面"
-              onClick={() =>
-                setPageRotation(
-                  (current) => ((current + 90) % 360) as 0 | 90 | 180 | 270,
-                )
-              }
-            >
-              旋转
-            </button>
+            {currentMode === "original" ? (
+              <button
+                type="button"
+                aria-label="旋转页面"
+                title="旋转页面"
+                onClick={() =>
+                  setPageRotation(
+                    (current) => ((current + 90) % 360) as 0 | 90 | 180 | 270,
+                  )
+                }
+              >
+                旋转
+              </button>
+            ) : null}
             <button
               type="button"
               className="primary-button translate-page-button"
@@ -2557,13 +2665,6 @@ export function ReaderPage({
                 取消翻译
               </button>
             ) : null}
-            <button
-              type="button"
-              aria-pressed={sidebarOpen}
-              onClick={() => setSidebarOpen((open) => !open)}
-            >
-              阅读顺序侧栏
-            </button>
             <span className="page-indicator" aria-live="polite">
               第 {currentPage + 1}
               {pageCount > 0 ? ` / ${pageCount}` : ""} 页
@@ -2955,6 +3056,24 @@ export function ReaderPage({
         </p>
       ) : null}
 
+      {pdfDocument.status === "error" && pdfDocument.error ? (
+        <section role="alert" className="reader-error">
+          <p>PDF 加载失败：{pdfDocument.error.message}</p>
+          <button
+            type="button"
+            onClick={() => setViewerKey((key) => key + 1)}
+          >
+            重试
+          </button>
+        </section>
+      ) : null}
+
+      {textExtractionError ? (
+        <p role="alert" className="pdf-viewer-text-error">
+          文本块提取失败：{textExtractionError}
+        </p>
+      ) : null}
+
       {saveError ? (
         <p role="alert" className="reader-save-error">
           阅读进度保存失败：{saveError.message}
@@ -2983,122 +3102,55 @@ export function ReaderPage({
       ) : null}
 
       {status === "ready" && progress ? (
-        <div
-          className={`reader-stage${sidebarOpen ? " with-sidebar" : ""}`}
-        >
-          <PdfViewer
-            key={viewerKey}
-            backend={backend}
-            paperId={paper.id}
-            viewMode={progress.viewMode}
-            zoom={currentZoom}
-            initialPageIndex={progress.pageIndex}
-            initialPageOffset={progress.pageOffset}
-            onProgressChange={handleProgressChange}
-            onDocumentLoaded={setPageCount}
-            onSelectionChange={setSelection}
-            onSelectionRejected={setSelectionRejected}
-            onTextModelLoaded={handleTextModelLoaded}
-            onRetry={() => setViewerKey((key) => key + 1)}
-            textModel={textModel}
-            translationStates={translationStates}
-            onRetryBlock={handleRetryBlock}
-            onToggleBlockExpanded={handleToggleBlockExpanded}
-            onAskAiBlock={(block, pageIndex) =>
-              handleAskAiFromBlock({
-                id: block.id,
-                pageIndex,
-                text: block.text,
-              })
-            }
-            highlights={annotations?.highlights ?? []}
-            onSelectHighlight={handleSelectHighlight}
-            rotation={pageRotation}
-          />
-          {sidebarOpen ? (
-            <aside
-              className="translation-sidebar"
-              aria-label="翻译阅读顺序侧栏"
-            >
-              <h2>阅读顺序</h2>
-              {!currentPageModel ? (
-                <p className="field-hint">尚未提取当前页 Text Block。</p>
-              ) : currentPageModel.isScanned ? (
-                <p className="field-hint">扫描页（无文本层）已跳过翻译。</p>
-              ) : (
-                <ol className="translation-sidebar-list">
-                  {currentPageModel.blocks.map((block, index) => {
-                    const state = translationStates[block.id];
-                    const policy = translationPolicyForKind(block.kind);
-                    const effectiveStatus =
-                      state?.status ??
-                      (policy.translatable ? "untranslated" : "skipped");
-                    const skipReason =
-                      state?.skipReason ?? policy.skipReason ?? null;
-                    return (
-                      <li
-                        key={block.id}
-                        className="translation-sidebar-item"
-                        data-testid={`sidebar-block-${block.id}`}
-                        data-status={effectiveStatus}
-                      >
-                        <div className="sidebar-item-header">
-                          <span className="sidebar-kind">
-                            {index + 1}. {KIND_LABELS[block.kind]}
-                          </span>
-                          <span
-                            className={`state-badge state-${effectiveStatus}`}
-                          >
-                            {state
-                              ? blockStatusLabel(state)
-                              : policy.translatable
-                                ? "未翻译"
-                                : "已跳过"}
-                          </span>
-                          <button
-                            type="button"
-                            className="sidebar-ask-ai"
-                            disabled={aiBusy}
-                            onClick={() => handleAskAiFromBlock(block)}
-                          >
-                            问 AI
-                          </button>
-                        </div>
-                        <p className="sidebar-source">{block.text}</p>
-                        {state?.status === "translated" ? (
-                          <p className="sidebar-translation">
-                            {state.translatedText}
-                          </p>
-                        ) : null}
-                        {state?.status === "error" ? (
-                          <p className="inline-error" role="alert">
-                            失败：{state.error?.message ?? "翻译失败"}{" "}
-                            <button
-                              type="button"
-                              onClick={() => handleRetryBlock(block.id)}
-                            >
-                              重试
-                            </button>
-                          </p>
-                        ) : null}
-                        {effectiveStatus === "skipped" ? (
-                          <p className="sidebar-skipped">
-                            已跳过 · {skipReason ?? "不翻译"}
-                          </p>
-                        ) : null}
-                        {state?.status === "queued" ||
-                        state?.status === "loading" ? (
-                          <p className="sidebar-pending">
-                            {state.status === "queued" ? "排队中…" : "翻译中…"}
-                          </p>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </aside>
-          ) : null}
+        <div className="reader-stage">
+          {currentMode === "original" ? (
+            <PdfViewer
+              viewMode={progress.viewMode}
+              zoom={currentZoom}
+              source={pdfDocument.source}
+              documentStatus={pdfDocument.status}
+              documentError={pdfDocument.error?.message ?? null}
+              pageSizes={pdfDocument.pageSizes}
+              initialPageIndex={progress.pageIndex}
+              initialPageOffset={progress.pageOffset}
+              onProgressChange={handleProgressChange}
+              onSelectionChange={setSelection}
+              onSelectionRejected={setSelectionRejected}
+              onRetry={() => setViewerKey((key) => key + 1)}
+              textModel={textModel}
+              highlights={annotations?.highlights ?? []}
+              onSelectHighlight={handleSelectHighlight}
+              rotation={pageRotation}
+            />
+          ) : (
+            <ReadingFlow
+              pages={textModel?.pages ?? []}
+              pageCount={pageCount}
+              viewMode={currentMode}
+              fontScale={currentReadingFontScale}
+              states={translationStates}
+              highlights={annotations?.highlights ?? []}
+              pdfSource={pdfDocument.source}
+              initialPageIndex={progress.pageIndex}
+              initialPageOffset={progress.pageOffset}
+              initialBlockId={progress.readingFlowBlockId}
+              initialBlockOffset={progress.readingFlowBlockOffset}
+              onProgressChange={handleProgressChange}
+              onSelectionChange={setSelection}
+              onSelectionRejected={setSelectionRejected}
+              onRetryBlock={handleRetryBlock}
+              onToggleExpanded={handleToggleBlockExpanded}
+              onAskAiBlock={(block, pageIndex) =>
+                handleAskAiFromBlock({
+                  id: block.id,
+                  pageIndex,
+                  text: block.text,
+                })
+              }
+              onSelectHighlight={handleSelectHighlight}
+              onSwitchToOriginalAtPage={handleSwitchToOriginalAtPage}
+            />
+          )}
         </div>
       ) : null}
 

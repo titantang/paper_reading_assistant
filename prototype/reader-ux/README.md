@@ -13,7 +13,7 @@ Or just open `prototype/reader-ux/index.html` directly in a browser and append `
 
 ## Variants
 
-- **A — Overlay Desk · 页内覆盖**: PDF page mock with in-place bilingual translation blocks, right AI drawer, top toolbar with mode toggle, sync status, font scale, translate page.
+- **A — Overlay Desk · 页内覆盖**（名称保留自早期探索；实际布局为源文在上、译文在下的上下堆叠流，已成为生产 **Reading Flow（阅读流）** 的布局权威，见 `docs/adr/0002-reading-flow.md`）: PDF page mock with stacked bilingual blocks, right AI drawer, top toolbar with mode toggle, sync status, font scale, translate page.
 - **B — Split Workspace · 双栏工作台**: Icon rail + PDF pane (left) + reading-order translation/annotation feed (right) + AI overlay column. Clicking blocks syncs active state across panes.
 - **C — Focus Column · 沉浸阅读栏**: Reflowed single-column bilingual reading sheet with margin notes and AI slide-over sheet.
 

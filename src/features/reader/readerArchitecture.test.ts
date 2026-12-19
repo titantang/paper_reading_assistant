@@ -57,6 +57,7 @@ describe("PDF.js integration and viewer isolation", () => {
     expect(pdfjsImporters.sort()).toEqual([
       "src/features/library/replacementExtraction.ts",
       "src/features/reader/PdfViewer.tsx",
+      "src/features/reader/pdfDocument.ts",
     ]);
 
     // Replacement extraction is a non-React imperative helper that owns its
@@ -72,24 +73,31 @@ describe("PDF.js integration and viewer isolation", () => {
     expect(extraction).toContain("workerPort.terminate()");
     expect(extraction).not.toContain("useState");
 
+    const documentOwner = read("src/features/reader/pdfDocument.ts");
+    expect(documentOwner).toContain('pdfjs-dist/legacy/build/pdf.mjs');
+    expect(documentOwner).toContain("legacy/build/pdf.worker.min.mjs?worker");
+    expect(documentOwner).toContain("GlobalWorkerOptions.workerPort");
+    expect(documentOwner).toContain("TextLayer");
+    expect(documentOwner).toContain("disableRange: true");
+    expect(documentOwner).toContain("disableStream: true");
+    expect(documentOwner).toContain("canvasMaxAreaInBytes");
+    expect(documentOwner).toContain("loadingTask");
+    expect(documentOwner).toContain("destroy()");
+    expect(documentOwner).toContain("renderRegion");
+    expect(documentOwner).toContain("loadOrExtractTextModel");
+
     const viewer = read("src/features/reader/PdfViewer.tsx");
-    expect(viewer).toContain('pdfjs-dist/legacy/build/pdf.mjs');
-    expect(viewer).toContain("legacy/build/pdf.worker.min.mjs?worker");
     expect(viewer).toContain("legacy/web/pdf_viewer.css");
-    expect(viewer).toContain("GlobalWorkerOptions.workerPort");
-    expect(viewer).toContain("TextLayer");
-    expect(viewer).toContain("disableRange: true");
-    expect(viewer).toContain("disableStream: true");
-    expect(viewer).toContain("canvasMaxAreaInBytes");
-    expect(viewer).toContain("loadingTask");
-    expect(viewer).toContain("destroy()");
     expect(viewer).toContain("PREFETCH_PAGES");
     expect(viewer).toContain("computeVisiblePages");
     expect(viewer).toContain("startPageRender");
+    expect(viewer).not.toContain("TranslationOverlay");
     // React state must not hold PDF document/page/render/worker objects.
-    const stateDeclarations = viewer.match(/useState<[^>]+>/g) ?? [];
-    for (const declaration of stateDeclarations) {
-      expect(declaration).not.toMatch(/Pdf|PDF|PageProxy|RenderTask|Worker|DocumentHandle/);
+    for (const source of [viewer, documentOwner]) {
+      const stateDeclarations = source.match(/useState<[^>]+>/g) ?? [];
+      for (const declaration of stateDeclarations) {
+        expect(declaration).not.toMatch(/Pdf|PDF|PageProxy|RenderTask|Worker|DocumentHandle/);
+      }
     }
     const renderer = read("src/features/reader/pageRenderer.ts");
     expect(renderer).toContain("renderTask.cancel()");

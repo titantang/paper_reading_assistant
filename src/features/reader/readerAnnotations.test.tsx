@@ -29,6 +29,46 @@ const harness = vi.hoisted(() => ({
   rejection: null as string | null,
 }));
 
+const flowHarness = vi.hoisted(() => ({
+  model: null as unknown,
+}));
+
+vi.mock("./pdfDocument", async () => {
+  const React = await import("react");
+  return {
+    PDFJS_ASSET_BASE: "/pdfjs/",
+    useReaderPdfDocument: (options: {
+      enabled?: boolean;
+      onDocumentLoaded?: (count: number) => void;
+      onTextModelLoaded?: (model: unknown) => void;
+    }) => {
+      const callbacks = React.useRef(options);
+      callbacks.current = options;
+      React.useEffect(() => {
+        if (options.enabled === false) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+          if (cancelled) return;
+          callbacks.current.onDocumentLoaded?.(3);
+          if (flowHarness.model) {
+            callbacks.current.onTextModelLoaded?.(flowHarness.model);
+          }
+        });
+        return () => {
+          cancelled = true;
+        };
+      }, [options.enabled]);
+      return {
+        status: "ready" as const,
+        error: null,
+        pageCount: 3,
+        pageSizes: Array.from({ length: 3 }, () => ({ width: 612, height: 792 })),
+        source: null,
+      };
+    },
+  };
+});
+
 vi.mock("./PdfViewer", async () => {
   const React = await import("react");
   return {
@@ -102,6 +142,62 @@ function makePaper(): PaperSummary {
   };
 }
 
+function makeFlowModel() {
+  return {
+    schemaVersion: 1,
+    pipelineVersion: "text-blocks-v1",
+    scannedPages: [],
+    pages: [0, 1, 2].map((pageIndex) => ({
+      pageIndex,
+      isScanned: false,
+      width: 612,
+      height: 792,
+      blocks: [
+        {
+          id: `p${pageIndex}-b1-body`,
+          pageIndex,
+          blockIndex: 0,
+          kind: "body" as const,
+          confidence: 0.95,
+          text:
+            pageIndex === 0
+              ? "Attention is all you need. source quote"
+              : `Page ${pageIndex + 1} source quote`,
+          bbox: [0.1, 0.4, 0.9, 0.6] as [number, number, number, number],
+          column: 0,
+          lineCount: 2,
+          translatable: true,
+          skipReason: null,
+        },
+      ],
+    })),
+  };
+}
+
+function viewModeButton(name: string) {
+  return within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
+    "button",
+    { name },
+  );
+}
+
+function selectSourceSubstring(element: Element, text: string) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode() as Text | null;
+  while (node && !(node.textContent ?? "").includes(text)) {
+    node = walker.nextNode() as Text | null;
+  }
+  if (!node || !node.textContent) throw new Error("substring not found");
+  const start = node.textContent.indexOf(text);
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + text.length);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+}
+
 function baseBackend(overrides: Partial<Backend> = {}): Backend {
   return makeFixtureBackend({
     listLibrary: vi.fn().mockResolvedValue({ papers: [makePaper()] }),
@@ -110,8 +206,11 @@ function baseBackend(overrides: Partial<Backend> = {}): Backend {
       progress: {
         pageIndex: 0,
         pageOffset: 0,
-        viewMode: "bilingual" as const,
+        viewMode: "original" as const,
         zoom: null,
+        readingFontScale: null,
+        readingFlowBlockId: null,
+        readingFlowBlockOffset: null,
         lastOpenedAt: "2026-12-19T00:00:00.000Z",
         updatedAt: "2026-12-19T00:00:00.000Z",
       },
@@ -169,6 +268,8 @@ describe("Reader annotations: highlights, notes, anchoring, undo", () => {
   beforeEach(() => {
     harness.selection = null;
     harness.rejection = null;
+    flowHarness.model = makeFlowModel();
+    window.getSelection()?.removeAllRanges();
     useLibraryStore.getState().reset();
     useNavigationStore.getState().reset();
     useSettingsStore.getState().reset();
@@ -242,25 +343,14 @@ describe("Reader annotations: highlights, notes, anchoring, undo", () => {
     await user.click(screen.getByRole("button", { name: "模拟选区拒绝" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("请分开选择");
 
-    // Creating in Translated mode still anchors to the source quote/anchor.
+    // Creating in Translated mode still anchors to the Reading Flow source
+    // Text Block and saves the source quote.
+    await user.click(viewModeButton("译文"));
+    await screen.findByTestId("reading-flow");
+    const flowSource = screen.getByTestId("flow-source-p0-b1-body");
+    selectSourceSubstring(flowSource, "source quote");
     await user.click(
-      within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
-        "button",
-        { name: "译文" },
-      ),
-    );
-    harness.selection = {
-      pageIndex: 0,
-      textStart: 20,
-      textEnd: 32,
-      quoteExact: "source quote",
-      quotePrefix: "",
-      quoteSuffix: "",
-      rects: [[0.2, 0.3, 0.5, 0.4]],
-    };
-    await user.click(screen.getByRole("button", { name: "模拟选区" }));
-    await user.click(
-      within(screen.getByRole("toolbar", { name: "选区工具" })).getByRole(
+      within(await screen.findByRole("toolbar", { name: "选区工具" })).getByRole(
         "button",
         { name: "绿色高亮" },
       ),
@@ -268,8 +358,10 @@ describe("Reader annotations: highlights, notes, anchoring, undo", () => {
     await waitFor(() => expect(createHighlight).toHaveBeenCalledTimes(2));
     expect(createHighlight).toHaveBeenLastCalledWith(
       expect.objectContaining({
+        pageIndex: 0,
         quoteExact: "source quote",
         colorKey: "green",
+        rects: [[0.1, 0.4, 0.9, 0.6]],
       }),
     );
   });

@@ -7,6 +7,7 @@
 - 本机环境：Apple M5 Max / 36 GB / macOS 27.0.1 (26A434) / Node v26.15.1 / pnpm 11.25.0 / Rust & cargo 1.100.1
 - 记录口径：本记录严格区分「本机实际执行并观察到的证据」与「需要人工 GUI / 真实凭据 / 真实 iCloud 库才能完成的验证」。代理执行阶段未执行的人工或真实环境项曾标为 **待人工验证**，不计为已通过，也未编写任何伪造结果。
 - **用户验收确认（2026-12-19）**：用户已在本机真实环境完成验证，并反馈「已验证，功能OK」。§4 的 M-1..M-10 人工/真实环境项据此关闭，最终放行状态更新为已放行。
+- **ticket 20 Reading Flow 复验（2026-12-19，分支 `feat/reading-flow`，基于 `main` `f5b10ca`）**：Reading Flow 替换双语页内遮罩后的自动化、构建、许可、release gating 与 `.app` 打包校验证据见 §9；历史 §1/§2/§6 中的 ticket 18/19 计数保留原口径，受影响验收项在 §6 对应行更新证据。
 
 ## 1. 总结论
 
@@ -173,7 +174,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | AC-LIB-06 | Must | 自动化通过；人工待验（M-1） | `library_manage.rs::replace_*`（哈希/重锚/orphaned/旧缓存与译文清理/失败回滚）；`library.test.tsx`/`replacementExtraction.test.ts`；Orphaned Highlight 覆盖层测试。 |
 | AC-LIB-07 | Must | 自动化通过；人工待验（M-1） | `library_manage.rs::delete_paper_hard_deletes_app_data_cancels_jobs_and_never_deletes_obsidian_note`；`library.test.tsx` 二次确认/Obsidian 保留/不进撤销栈。 |
 | AC-LIB-08 | Must | 自动化通过；人工待验（M-1） | `library_architecture.rs` 排序/摘要；`libraryQuery.test.ts` 标题/作者/年份搜索排序；`library.test.tsx` 启动进入文库/搜索/最近条/按钮/拖放区。 |
-| AC-LIB-09 | Must | 自动化通过；人工待验（M-1） | `reader_progress.rs` 打开/保存/恢复/拒绝非法；`reader.test.tsx` 进度/视图/缩放恢复。 |
+| AC-LIB-09 | Must | 自动化通过；人工待验（M-1） | `reader_progress.rs` 打开/保存/恢复/拒绝非法，含 Reading Flow 字号/Text Block 锚点持久化与校验；`reader.test.tsx` 进度/视图/字号与 PDF 缩放独立恢复。 |
 | AC-LIB-10 | Must | 通过（自动化） | `platform_privacy.rs::app_paths_derive_all_required_locations_from_platform_roots`；`import.rs` 相对路径 `library/pdfs/<id>.pdf`；SQLite 无绝对路径。 |
 
 ### 阅读器与分块（READ/TXT）
@@ -182,44 +183,47 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | --- | --- | --- | --- |
 | AC-READ-01 | Must | 自动化打包校验通过；人工待验（M-1/M-2） | `pnpm verify:release`：PDF.js 6.5.438 legacy、classic worker、201 个 cmaps/fonts/wasm/LICENSE 嵌入、严格 CSP；release `.app` 启动成功；打包版实际渲染/文本选择待 M-1。 |
 | AC-READ-02 | Must | 通过（自动化） | `security_boundary.rs::reader_pdf_bytes_uses_tauri_ipc_response_and_no_asset_protocol`；`readerArchitecture.test.ts` 隔离与无 PDF.js state。 |
-| AC-READ-03 | Must | 自动化通过；性能帧时序待验（M-2） | `readerArchitecture.test.ts`/`pageLifecycle.test.ts`/`pageRenderer.test.ts` 虚拟化/取消/cleanup/destroy；60 s 帧时序属于 M-2。 |
-| AC-READ-04 | Must | 自动化通过；人工待验（M-1） | `reader.test.tsx`/`readerTranslation.test.tsx` 模式切换仅呈现且默认双语不触发翻译请求。 |
+| AC-READ-03 | Must | 自动化通过；性能帧时序待验（M-2） | `readerArchitecture.test.ts`/`pageLifecycle.test.ts`/`pageRenderer.test.ts` 原文模式虚拟化/取消/cleanup/destroy；`ReadingFlow.tsx` HTML 按页重排与动态高度；60 s 帧时序属于 M-2。 |
+| AC-READ-04 | Must | 自动化通过；人工待验（M-1） | `reader.test.tsx`/`readerTranslation.test.tsx` 模式切换仅呈现、默认双语 Reading Flow、原文模式 PDF.js 页面且不触发翻译请求。 |
 | AC-TXT-01 | Must | 自动化通过；人工待验（M-1） | `textBlocks.test.ts`/`corpus.test.ts` 几何流水线、kind/confidence、struct hint 仅提示。 |
 | AC-TXT-02 | Must | 夹具评分通过；真实 PDF 端到端待人工（M-1） | `corpus.test.ts`：JSON 捕获语料上正文边界 41/41=100% ≥90%；覆盖 single/two-column/formula/figure-table/footnote；硬跳过项全部 `translatable=false`+`skipReason`；合成扫描反例无块。证据是捕获片段 + 合成扫描页，不是真实 PDF 经 PDF.js 的端到端证明，真实 PDF 验证仍待 M-1。 |
 | AC-TXT-03 | Must | 通过（自动化） | `textBlocks.test.ts` 稳定 `p{page}-b{index}-{hash}` ID；`translation_pipeline.rs` 按 blockId 校验/映射与重试。 |
-| AC-TXT-04 | Must | 通过（自动化） | `translation::policy` 单测与 `translation_pipeline.rs` 占位符保护/恢复/计数不匹配拒绝；`TranslationOverlay.test.tsx` 跳过原因/RTL 展示。 |
+| AC-TXT-04 | Must | 通过（自动化） | `translation::policy` 单测与 `translation_pipeline.rs` 占位符保护/恢复/计数不匹配拒绝；`ReadingFlow.test.tsx` 跳过原因/RTL 展示。 |
 | AC-TXT-05 | Must | 通过（自动化） | `text_cache.rs` 写入 `text/<sha256>.json` 与 `thumbs/<sha256>.png`、原子替换/损坏拒绝；`text_cache` 路径断言。 |
+| AC-READ-05 | Must | 自动化通过；打包版 GUI 待人工复验 | `ReadingFlow.test.tsx` 单栏流、源上译下/译文仅译文、内联状态/失败重试/弱化源文、长译文折叠/原位展开、`--reading-font-scale` 共享字号、跳过卡片/扫描页；`reader.test.tsx` 双语/译文不使用旧遮罩与侧栏、`A−/A＋` 在 Reading Flow 改 `readingFontScale`、原文改 `zoom` 并各自恢复。 |
+| AC-READ-06 | Must | 自动化通过；打包版 GUI 待人工复验 | `db_migrations.rs::migration_002_preserves_original_progress_and_adds_reading_flow_columns`、`reader_progress.rs` 锚点/字号持久化校验、`ReadingFlow.test.tsx` 保存块锚点在译文高度变化后恢复、稳定阅读参考线判定当前页、`reader.test.tsx` 模式切换按最近 Text Block 同步；`reader_progress` DTO 与旧进度列保持不变。 |
 
 ### 翻译（TRN）
 
 | ID | 级别 | 结果 | 证据 / 待办 |
 | --- | --- | --- | --- |
 | AC-TRN-01 | Must | 自动化通过；人工待验（M-1） | `general_settings.rs` 默认 EN→zh-CN；`paper_target_language.rs` 单篇覆盖/NULL 跟随；`translation::policy` 目标语言跳过；前端设置/信息编辑测试。 |
-| AC-TRN-02 | Must | 自动化通过；人工待验（M-1） | `readerTranslation.test.tsx` 打开/切模式不调用 Provider、`翻译本页`、滚动预取、默认关闭自动翻页；`translation_scope.rs` 整篇/页面缓存续跑；实际 GUI 滚动待 M-1。 |
+| AC-TRN-02 | Must | 自动化通过；人工待验（M-1） | `readerTranslation.test.tsx` 打开/切模式不调用 Provider、`翻译本页`、滚动预取、默认关闭自动翻页；`ReadingFlow.test.tsx` 稳定视口阅读参考线/当前页与块锚点；`translation_scope.rs` 整篇/页面缓存续跑；实际 GUI 滚动待 M-1。 |
 | AC-TRN-03 | Must | 自动化通过；人工待验（M-1） | `translation_scope.rs` 计划页/块/缓存/费用估算、确认/暂停/取消/续跑；`readerTranslation.test.tsx` 确认对话框；GUI 交互待 M-1。 |
 | AC-TRN-04 | Must | 自动化通过（dev 选区测试）；人工待验（M-1） | `translation_scope.rs` 选区临时翻译不写缓存/页面模型、隐私门禁、显式重试；`readerTranslation.test.tsx` 选区工具栏/临时结果；release 中 mock 依赖测试已按 debug gating（release 语义由 HTTP 夹具测试覆盖）。 |
 | AC-TRN-05 | Must | 通过（自动化 + 夹具） | `translation::batch` 单测 8–20 块/4k token；`provider_adapters.rs` strict Schema/DeepSeek `json_object`/非法输出与缺失/重复/未知 ID 重试；`translation_pipeline.rs` 只重试受影响块。 |
-| AC-TRN-06 | Must | 自动化通过；人工待验（M-1） | `translation_pipeline.rs` 云端 2 / 本地 1 并发、渐进事件；`TranslationOverlay.test.tsx` 逐块状态/展开/侧栏回退；GUI 渐进渲染待 M-1。 |
+| AC-TRN-06 | Must | 自动化通过；人工待验（M-1） | `translation_pipeline.rs` 云端 2 / 本地 1 并发、渐进事件；`ReadingFlow.test.tsx` 逐块内联 queued/loading/translated/error+retry/skipped、译文模式弱化源文+状态/重试、长译文原位展开（无固定框内滚动/侧栏）；`readerTranslation.test.tsx` 渐进状态/重试；GUI 渐进渲染待 M-1。 |
 | AC-TRN-07 | Must | 自动化通过；人工待验（M-1） | `provider_adapters.rs` capability 描述符/低温度/关闭 thinking/独立 TranslationProvider 接口；`provider_service.rs` 双默认独立；无 DeepL 依赖（Cargo 审查）。 |
 | AC-TRN-08 | Must | 通过（自动化） | `translation_pipeline.rs` 完整缓存键、只存成功、多 Provider/模型隔离；`paper_target_language.rs` 按语言缓存。 |
 | AC-TRN-09 | Must | 自动化通过；人工待验（M-1） | `cache_data.rs` 清翻译缓存保留高亮快照；`library_manage.rs` 替换/删除清旧哈希译文；`cacheDataSettings.test.tsx` 二次确认。 |
 | AC-TRN-10 | Must | 通过（自动化 + 夹具） | `provider_adapters.rs` 瞬态重试/Retry-After/退避+jitter/有限次数，非瞬态不重试；`translation_pipeline.rs` 失败不覆盖成功译文。 |
 | AC-TRN-11 | Must | 自动化通过；人工待验（M-1/M-3） | `provider_adapters.rs::cloud_failure_never_silently_falls_back_to_ollama`；`translation_scope.rs` 显式切换/重试；流中断不重放；`readerTranslation.test.tsx` 显式切换按钮；真实 UI 待 M-3。 |
-| AC-TRN-12 | Must | 自动化通过 | `translation::policy` 单测；`corpus.test.ts` 与 `translation_pipeline.rs::hard_skip_and_target_language_blocks_never_enter_provider_requests`；`TranslationOverlay.test.tsx` 跳过原因。 |
+| AC-TRN-12 | Must | 自动化通过 | `translation::policy` 单测；`corpus.test.ts` 与 `translation_pipeline.rs::hard_skip_and_target_language_blocks_never_enter_provider_requests`；`ReadingFlow.test.tsx` 跳过原因、公式/图表占位卡不可重试并切原文、扫描页处理。 |
 
 ### 高亮与标注（ANN）
 
 | ID | 级别 | 结果 | 证据 / 待办 |
 | --- | --- | --- | --- |
-| AC-ANN-01 | Must | 自动化通过；人工待验（M-1） | `annotations.rs` 偏移/quote/prefix/suffix/rects 校验与唯一约束；`selectionScope.test.ts` 跨栏拒绝、`selectionMapping.test.ts` 映射；真实拖选待 M-1。 |
+| AC-ANN-01 | Must | 自动化通过；人工待验（M-1） | `annotations.rs` 偏移/quote/prefix/suffix/rects 校验与唯一约束；`selectionScope.test.ts` 原文跨栏拒绝、`selectionMapping.test.ts` 映射；`flowText.test.ts`/`ReadingFlow.test.tsx`/`readerAnnotations.test.tsx` Reading Flow 同页相邻块选择、不按源栏拒绝、跨页「请分开选择」；真实拖选待 M-1。 |
 | AC-ANN-02 | Must | 自动化通过；人工待验（M-1） | `annotations.rs` 5 色 key CHECK/改色；`HighlightPopover.test.tsx`/`readerAnnotations.test.tsx` 色板与 `aria-pressed`；无语义 hex 断言。 |
 | AC-ANN-03 | Must | 自动化通过；人工待验（M-1） | `annotations.rs` 笔记防抖/空删除；`HighlightPopover.tsx` 测试（原文/译文快照/笔记自动保存/动作/重开恢复）；`readerAnnotations.test.tsx` popover 动作。 |
 | AC-ANN-04 | Must | 自动化通过；人工待验（M-1） | `annotations.rs::creates_highlight_with_source_anchor_and_reuses_exact_selection` + 唯一索引；`HighlightOverlay.test.tsx` 部分重叠 z-order 顶层命中。 |
-| AC-ANN-05 | Must | 自动化通过；人工待验（M-1） | `geometry.test.ts`/`HighlightOverlay.test.tsx` 旋转/缩放重投影、translated 模式源锚定；`readerAnnotations.test.tsx` 译文模式创建保存源 quote；窗口调整视觉待 M-1。 |
+| AC-ANN-05 | Must | 自动化通过；人工待验（M-1） | `geometry.test.ts`/`HighlightOverlay.test.tsx` 原文旋转/缩放重投影；`flowText.test.ts`/`ReadingFlow.test.tsx` page+quote/offset 高亮映射、译文模式可点击高亮、不可映射横幅且不改/不删/不标 Orphaned；`readerAnnotations.test.tsx` Reading Flow 译文模式创建保存源 quote；窗口调整视觉待 M-1。 |
 | AC-ANN-06 | Must | 自动化通过；人工待验（M-1） | `annotations.rs` 撤销栈 ≥50 步（测试 60+）；`readerAnnotations.test.tsx` `⌘Z`/`⇧⌘Z`、输入框不拦截原生撤销；译文/AI 不入栈。 |
 | AC-ANN-07 | Must | 通过（自动化） | `annotations.rs::deleting_highlight_cascades_ai_dependencies_and_undo_restores_ids_and_timestamps`。 |
 | AC-ANN-08 | Must | 自动化通过；人工待验（M-1） | `ai_excerpts.rs` 显式保存/幂等/编辑删除/不影响高亮/记录 question/answer/provider/model/prompt version；`readerAi.test.tsx` 显式按钮/更新保存。 |
 | AC-ANN-09 | Must | 自动化通过；人工待验（M-1） | `annotations.rs` SQLite 唯一 mutation service、PDF 只读（`library_import.rs` 副本与 `library_manage.rs` 不写原生标注）；Obsidian 无回流路径（仅 Rust 单向写）。 |
+| AC-ANN-10 | Must | 自动化通过；人工待验（M-1） | `flowText.test.ts`/`ReadingFlow.test.tsx` Reading Flow Selection 锚定 Text Block + 块内偏移 + quote + 页上下文、同页相邻块有效/跨页拒绝、译文块选择回映射源块；`readerAnnotations.test.tsx` 流程创建高亮；`readerAi.test.tsx` Reading Flow 块「问 AI」与选区锚定源文本。 |
 
 ### AI 解释（AI）
 
@@ -276,8 +280,8 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 
 | ID | 级别 | 结果 | 证据 / 待办 |
 | --- | --- | --- | --- |
-| AC-DAT-01 | Must | 通过（自动化） | `db_schema.rs` 全部表/列/CHECK/外键级联/唯一索引/部分唯一索引/UUIDv7/UTC 毫秒时间戳。 |
-| AC-DAT-02 | Must | 通过（自动化） | `db_migrations.rs` append-only 编号 SQL、`user_version`、事务迁移、高版本拒绝、失败回滚可重试、无降级；`db.rs` 迁移实现。 |
+| AC-DAT-01 | Must | 通过（自动化） | `db_schema.rs` 全部表/列（含 migration 002 Reading Flow 三列）/CHECK/外键级联/唯一索引/部分唯一索引/UUIDv7/UTC 毫秒时间戳。 |
+| AC-DAT-02 | Must | 通过（自动化） | `db_migrations.rs` append-only 编号 SQL（001→002 Reading Flow）、`user_version`、事务迁移、高版本拒绝、失败回滚可重试、无降级、v1 升级保留原文进度并生成快照；`db.rs` 迁移实现。 |
 | AC-DAT-03 | Must | 通过（自动化） | `db_migrations.rs` 前进迁移前 `VACUUM INTO` 快照路径/保留最近 2 份；`fault_injection.rs` 快照失败清理临时文件。 |
 | AC-DAT-04 | Must | 自动化通过；人工待验（M-1） | `cache_data.rs` 用量/重算/清理提取缩略图/清翻译缓存只删缓存；`cacheDataSettings.test.tsx` 确认与文字结果；`failure_scenarios`/`library_manage` 不触碰论文标注笔记。 |
 | AC-DAT-05 | Must | 自动化通过；人工待验（M-1） | `cache_data.rs::clear_ai_history_*` 取消 AI 任务、删线程消息保留 Excerpts（`source_message_id` SET NULL）；`cacheDataSettings.test.tsx` 确认/结果提示。 |
@@ -331,6 +335,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 - 性能实测中 GUI 帧时序与 WKWebView 首屏渲染只由人工 M-2 完成；本记录仅将已实测的 release 后端、release 临时 vault 与 dev mock 数据判为通过/部分通过。AC-PERF-02 与 AC-TXT-02 的前述收紧口径仍然有效。
 - `OLLAMA_NO_CLOUD=1` 是 Ollama 服务端环境变量，应用无法读取/强制设置或验证；应用侧仅限制 Ollama endpoint 为本机并拒绝 `:cloud`/`-cloud` 模型名，界面明确说明该外部限制。
 - 备份命令路径已增加绝对路径、`.zip`、无 `..` 与文件类型约束；尚未实现 Rust 签发的一次性路径能力令牌（WebView 仍受窄 capability allowlist 约束）。
+- ticket 20 Reading Flow 的自动化测试使用 jsdom/mocked PDF 文档源覆盖布局、状态、选区/高亮映射、进度迁移与恢复；真实打包版 WKWebView 中的 Reading Flow 视觉、原 PDF 区域裁剪（公式/图表/扫描页）与长论文动态高度/滚动帧时序仍待人工 GUI 复验（见 §9），不将自动化结果冒充 GUI 验收。
 
 ## 8. 代码审查修复复验（ticket 19）
 
@@ -360,3 +365,34 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 其他质量项：共享 `ids::validate_paper_id`；去重 OpenAI/Anthropic endpoint helper 与 Obsidian excerpt callout renderer；`libraryStore` 复用 `normalizeBackendError`；移除冗余 `PreparedConfig`/`ModelInfo`/不可达 `PlaceholderSection`；备份命令增加路径约束；缩略图 IPC 改为 base64 字符串（`commands::reader::tests::thumbnail_base64_decoder_rejects_invalid_payloads`、`backend.test.ts`）。
 
 复验结果（`ticket/19-code-review-fixes` worktree，最新代码）：`pnpm test --run` 28 test files / 192 passed；`pnpm build` 通过（208 个 dist 资源）；`cargo clippy --all-targets -- -D warnings` 通过；`cargo test` 260 passed / 0 failed / 3 ignored；`cargo test --release` 251 passed / 0 failed / 3 ignored；`cargo test --release --test fault_injection_gating --test mock_provider_gating` 1+1 passed；`cargo test --release --test acceptance_performance -- --nocapture` 5 passed、`cargo test --test acceptance_performance -- --nocapture` 7 passed；`pnpm check:licenses` 通过（531 Rust + 108 npm 包）；`pnpm tauri build --bundles app` 生成 28.41 MiB `.app`，`pnpm verify:release` 通过（90 个 allowlisted 命令与匹配权限、208 个前端/静态资源、201 个 PDF.js 资源）。
+
+
+## 9. ticket 20 Reading Flow 复验（2026-12-19）
+
+- 分支：`feat/reading-flow`（基于 `main` `f5b10ca`）
+- 范围：`双语 / 译文` 以 Reading Flow（单栏居中动态高度 HTML 流）替换旧绝对定位 bbox 遮罩与阅读顺序侧栏；`原文` 保持 PDF.js canvas + text layer。
+- 实现要点：
+  - `src/features/reader/flow/`：`ReadingFlow.tsx`（源上译下/译文仅译文、内联状态、长译文原位展开、跳过裁剪/占位卡、扫描页处理、共享字号 CSS 变量、高亮/SKIP/选区 DOM）、`flowText.ts`（页级文本布局、HTML Selection 映射、高亮 page+quote/offset 映射/不可映射计数、高亮分段 z-order）、`readingFlowProgress.ts`（共享字号步进、最近块/块偏移、保存块恢复目标、稳定阅读参考线当前页/锚点）。
+  - `src/features/reader/pdfDocument.ts`：`useReaderPdfDocument` 共享唯一 PDF.js loading task/worker，完成文本模型提取/缓存，并向原文 `PdfViewer` 与 Reading Flow 区域裁剪提供命令式文档源；PDF.js 对象仍不进入 React state。
+  - `ReaderPage.tsx`：移除侧栏/旧覆盖层与译文块遮罩选区回退；接入 Reading Flow、Reading Flow 进度锚点与字号持久化、原文 PDF zoom 独立调整、原文 ↔ Reading Flow 当前页/最近块定位、选区/高亮/AI 锚定。
+  - Rust：`src-tauri/migrations/002_reading_flow_progress.sql` 追加 `reading_font_scale`、`reading_flow_block_id`、`reading_flow_block_offset`；`reader_progress` 读写/校验/DTO 扩展；既有原文进度列不变；schema version = 2，升级前自动快照。
+  - 文档：`GLOSSARY.md` 新增 **Reading Flow（阅读流）**；`docs/adr/0002-reading-flow.md`；`docs/spec.md` §1.4/§2.3–2.5/§3.1–3.5/§3.8/§4/§5.2/§9.2/§10.4/§11/§13/§15；`README.md`；`prototype/reader-ux/README.md` 标注 Variant A 为 Reading Flow 布局权威。
+- 本分支实际执行结果（环境：Node v26.15.1 / pnpm 11.25.0 / Rust & cargo 1.100.1）：
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| 前端测试 | `pnpm test --run` | **通过**：30 test files / 211 tests（新增 `flowText.test.ts`、`readingFlowProgress.test.ts`、`ReadingFlow.test.tsx`；更新 reader/translation/annotations/AI/library 测试与架构测试） |
+| 前端构建/类型 | `pnpm build` | **通过**：`tsc --noEmit` + Vite 8 构建 |
+| 许可检查 | `pnpm check:licenses` | **通过**：531 Rust + 108 npm packages |
+| Rust debug 测试 | `cargo test --manifest-path src-tauri/Cargo.toml` | **通过**：263 passed / 0 failed / 3 ignored（ignored 为真实 Provider 冒烟；新增 migration 002 与 reader_progress 字号/锚点测试） |
+| Rust release 测试 | `cargo test --manifest-path src-tauri/Cargo.toml --release` | **通过**：254 passed / 0 failed / 3 ignored（release 剔除 dev mock/fault 用例） |
+| Clippy | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | **通过** |
+| Release gating | `cargo test --release --test fault_injection_gating --test mock_provider_gating` | **通过**：1 + 1 passed |
+| Release 打包 | `pnpm tauri build --bundles app` | **通过**：`src-tauri/target/release/bundle/macos/Paper Reading Assistant.app`（28.43 MiB） |
+| Release 打包校验 | `pnpm verify:release` | **通过**：bundle 身份/版本、arm64 Mach-O、dev marker 剔除、严格 CSP、90 个 allowlisted 命令与权限、208 个资源、201 个 PDF.js 资源、classic IIFE worker |
+
+- 验收条目对应证据（自动化部分通过；未声称 GUI 人工通过）：
+  - **布局/模式/字号/状态/跳过**：`ReadingFlow.test.tsx`（单栏、源上译下、译文仅译文、弱化源文、状态/重试、长译文折叠/展开撑高、共享 `--reading-font-scale`、跳过占位卡点击切原文、扫描页、块问 AI）；`reader.test.tsx`（默认双语无 `translation-overlay`/无侧栏、`A−/A＋` 在 Reading Flow 改 `readingFontScale`、原文改 `zoom` 并各自恢复）；`readerTranslation.test.tsx`（渐进队列/loading/translated/error+retry/skipped、缓存水合、模式切换不触发翻译、Provider/隐私/整篇/选区/取消）。
+  - **Selection/Highlight/AI**：`flowText.test.ts`/`ReadingFlow.test.tsx`（同页单块与相邻块选择、不按源列拒绝、跨页「请分开选择」、译文模式译文选择回映射源块、既有高亮 page+quote/offset 映射/空白归一化/不可映射横幅且不改数据、z-order 分段、高亮点击、块问 AI）；`readerAnnotations.test.tsx`（Reading Flow 译文模式选区创建高亮保存源 quote/rects）；`readerAi.test.tsx`（Reading Flow Text Block 问 AI 锚定源块；Selection AI 维持原流程）。
+  - **进度/迁移/稳定当前页**：`db_migrations.rs::migration_002_preserves_original_progress_and_adds_reading_flow_columns`（v1 升级保留 `page_index/page_offset/view_mode/zoom`，新列 NULL，pre-migration-v1 快照）；`reader_progress.rs`（新字段 DTO、保存/恢复、非法值拒绝、旧列不变）；`ReadingFlow.test.tsx`（块锚点恢复、译文高度变化后仍在交互前重锚、稳定阅读参考线判定当前页/块偏移）；`reader.test.tsx`（原文→Reading Flow 最近块定位并持久化 flow 锚点；译文→原文按块偏移定位）。
+  - **后续人工/GUI 复验建议**：在打包 `.app` 用真实多栏/公式/图表/扫描 PDF 检查 Reading Flow 视觉、原版面裁剪渲染与点击切原文、真实 DOM 拖选/高亮 popover、长译文展开后的动态高度滚动与帧时序、原文 ↔ Reading Flow 切换位置观感；这些属于人工/性能项，本 branch 自动化未伪造结果。

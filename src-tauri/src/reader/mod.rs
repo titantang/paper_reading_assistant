@@ -42,6 +42,11 @@ impl ViewMode {
     }
 }
 
+/// Reading Flow shared reading font scale bounds (source + translation).
+pub const MIN_READING_FONT_SCALE: f64 = 0.7;
+pub const MAX_READING_FONT_SCALE: f64 = 2.0;
+pub const MAX_READING_FLOW_BLOCK_ID_CHARS: usize = 256;
+
 /// Persisted Reading Progress for one Paper.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,7 +54,13 @@ pub struct ReadingProgress {
     pub page_index: i64,
     pub page_offset: f64,
     pub view_mode: ViewMode,
+    /// Original-mode PDF zoom (kept independent from the Reading Flow font scale).
     pub zoom: Option<f64>,
+    /// Shared Bilingual/Translated Reading Flow font scale.
+    pub reading_font_scale: Option<f64>,
+    /// Stable Reading Flow anchor: recent Text Block ID + block-relative offset.
+    pub reading_flow_block_id: Option<String>,
+    pub reading_flow_block_offset: Option<f64>,
     pub last_opened_at: Option<String>,
     pub updated_at: String,
 }
@@ -71,6 +82,12 @@ pub struct SaveReadingProgressRequest {
     pub page_offset: f64,
     pub view_mode: ViewMode,
     pub zoom: Option<f64>,
+    #[serde(default)]
+    pub reading_font_scale: Option<f64>,
+    #[serde(default)]
+    pub reading_flow_block_id: Option<String>,
+    #[serde(default)]
+    pub reading_flow_block_offset: Option<f64>,
 }
 
 pub use crate::ids::validate_paper_id;
@@ -126,6 +143,31 @@ fn validate_progress_request(request: &SaveReadingProgressRequest) -> Result<(),
             return Err(AppError::validation("缩放必须在 0 到 10 之间").with_field("zoom"));
         }
     }
+    if let Some(scale) = request.reading_font_scale {
+        if !scale.is_finite()
+            || !(MIN_READING_FONT_SCALE..=MAX_READING_FONT_SCALE).contains(&scale)
+        {
+            return Err(AppError::validation(format!(
+                "阅读字号缩放必须在 {MIN_READING_FONT_SCALE} 到 {MAX_READING_FONT_SCALE} 之间"
+            ))
+            .with_field("readingFontScale"));
+        }
+    }
+    if let Some(offset) = request.reading_flow_block_offset {
+        if !offset.is_finite() || !(0.0..=1.0).contains(&offset) {
+            return Err(AppError::validation("块内偏移必须在 0 到 1 之间")
+                .with_field("readingFlowBlockOffset"));
+        }
+    }
+    if let Some(block_id) = &request.reading_flow_block_id {
+        if block_id.trim().is_empty()
+            || block_id.chars().count() > MAX_READING_FLOW_BLOCK_ID_CHARS
+            || block_id.chars().any(char::is_control)
+        {
+            return Err(AppError::validation("阅读流 Text Block ID 无效")
+                .with_field("readingFlowBlockId"));
+        }
+    }
     Ok(())
 }
 
@@ -156,13 +198,18 @@ pub fn save_progress(
         let now = crate::clock::now_utc_millis();
         tx.execute(
             "INSERT INTO reading_progress
-               (paper_id, page_index, page_offset, view_mode, zoom, last_opened_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+               (paper_id, page_index, page_offset, view_mode, zoom,
+                reading_font_scale, reading_flow_block_id, reading_flow_block_offset,
+                last_opened_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
              ON CONFLICT(paper_id) DO UPDATE SET
                page_index = excluded.page_index,
                page_offset = excluded.page_offset,
                view_mode = excluded.view_mode,
                zoom = excluded.zoom,
+               reading_font_scale = excluded.reading_font_scale,
+               reading_flow_block_id = excluded.reading_flow_block_id,
+               reading_flow_block_offset = excluded.reading_flow_block_offset,
                last_opened_at = COALESCE(reading_progress.last_opened_at, excluded.last_opened_at),
                updated_at = excluded.updated_at",
             params![
@@ -171,6 +218,9 @@ pub fn save_progress(
                 request.page_offset,
                 request.view_mode.as_str(),
                 request.zoom,
+                request.reading_font_scale,
+                request.reading_flow_block_id,
+                request.reading_flow_block_offset,
                 now,
             ],
         )
@@ -187,7 +237,9 @@ pub fn save_progress(
 fn load_progress(conn: &Connection, paper_id: &str) -> Result<Option<ReadingProgress>, AppError> {
     let raw = conn
         .query_row(
-            "SELECT page_index, page_offset, view_mode, zoom, last_opened_at, updated_at
+            "SELECT page_index, page_offset, view_mode, zoom,
+                    reading_font_scale, reading_flow_block_id, reading_flow_block_offset,
+                    last_opened_at, updated_at
              FROM reading_progress WHERE paper_id = ?1",
             [paper_id],
             |row| {
@@ -196,20 +248,36 @@ fn load_progress(conn: &Connection, paper_id: &str) -> Result<Option<ReadingProg
                     row.get::<_, f64>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<f64>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<f64>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| AppError::from_sqlite("failed to load reading progress", &e))?;
     raw.map(
-        |(page_index, page_offset, view_mode, zoom, last_opened_at, updated_at)| {
+        |(
+            page_index,
+            page_offset,
+            view_mode,
+            zoom,
+            reading_font_scale,
+            reading_flow_block_id,
+            reading_flow_block_offset,
+            last_opened_at,
+            updated_at,
+        )| {
             Ok(ReadingProgress {
                 page_index,
                 page_offset,
                 view_mode: ViewMode::from_db(&view_mode)?,
                 zoom,
+                reading_font_scale,
+                reading_flow_block_id,
+                reading_flow_block_offset,
                 last_opened_at,
                 updated_at,
             })

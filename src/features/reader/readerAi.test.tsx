@@ -48,6 +48,46 @@ const harness = vi.hoisted(() => ({
   selection: null as PageTextSelection | null,
 }));
 
+const aiPdfHarness = vi.hoisted(() => ({
+  model: null as unknown,
+}));
+
+vi.mock("./pdfDocument", async () => {
+  const React = await import("react");
+  return {
+    PDFJS_ASSET_BASE: "/pdfjs/",
+    useReaderPdfDocument: (options: {
+      enabled?: boolean;
+      onDocumentLoaded?: (count: number) => void;
+      onTextModelLoaded?: (model: unknown) => void;
+    }) => {
+      const callbacks = React.useRef(options);
+      callbacks.current = options;
+      React.useEffect(() => {
+        if (options.enabled === false) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+          if (cancelled) return;
+          callbacks.current.onDocumentLoaded?.(1);
+          if (aiPdfHarness.model) {
+            callbacks.current.onTextModelLoaded?.(aiPdfHarness.model);
+          }
+        });
+        return () => {
+          cancelled = true;
+        };
+      }, [options.enabled]);
+      return {
+        status: "ready" as const,
+        error: null,
+        pageCount: 1,
+        pageSizes: [{ width: 612, height: 792 }],
+        source: null,
+      };
+    },
+  };
+});
+
 vi.mock("./PdfViewer", async () => {
   const React = await import("react");
   return {
@@ -65,55 +105,6 @@ vi.mock("./PdfViewer", async () => {
             onClick: () => props.onSelectionChange?.(harness.selection),
           },
           "模拟选区",
-        ),
-        React.createElement(
-          "button",
-          {
-            type: "button",
-            onClick: () =>
-              props.onTextModelLoaded?.({
-                schemaVersion: 1,
-                pipelineVersion: "text-blocks-v1",
-                scannedPages: [],
-                pages: [
-                  {
-                    pageIndex: 0,
-                    isScanned: false,
-                    width: 612,
-                    height: 792,
-                    blocks: [
-                      {
-                        id: "p0-b0-0000000000000000",
-                        pageIndex: 0,
-                        blockIndex: 0,
-                        kind: "body",
-                        confidence: 0.95,
-                        text: "Before paragraph text.",
-                        bbox: [0.1, 0.2, 0.9, 0.3],
-                        column: 0,
-                        lineCount: 1,
-                        translatable: true,
-                        skipReason: null,
-                      },
-                      {
-                        id: "p0-b1-0000000000000001",
-                        pageIndex: 0,
-                        blockIndex: 1,
-                        kind: "body",
-                        confidence: 0.95,
-                        text: "Attention is all you need",
-                        bbox: [0.1, 0.4, 0.9, 0.5],
-                        column: 0,
-                        lineCount: 1,
-                        translatable: true,
-                        skipReason: null,
-                      },
-                    ],
-                  },
-                ],
-              }),
-          },
-          "模拟文本模型",
         ),
         ...(props.highlights ?? []).map((highlight) =>
           React.createElement(
@@ -157,8 +148,11 @@ function baseBackend(overrides: Partial<Backend> = {}): Backend {
       progress: {
         pageIndex: 0,
         pageOffset: 0,
-        viewMode: "bilingual" as const,
+        viewMode: "original" as const,
         zoom: null,
+        readingFontScale: null,
+        readingFlowBlockId: null,
+        readingFlowBlockOffset: null,
         lastOpenedAt: "2026-12-19T00:00:00.000Z",
         updatedAt: "2026-12-19T00:00:00.000Z",
       },
@@ -320,9 +314,61 @@ function selectionAnchorInput(): AiAnchorInput {
   };
 }
 
+function makeAiModel() {
+  return {
+    schemaVersion: 1,
+    pipelineVersion: "text-blocks-v1",
+    scannedPages: [],
+    pages: [
+      {
+        pageIndex: 0,
+        isScanned: false,
+        width: 612,
+        height: 792,
+        blocks: [
+          {
+            id: "p0-b0-0000000000000000",
+            pageIndex: 0,
+            blockIndex: 0,
+            kind: "body",
+            confidence: 0.95,
+            text: "Before paragraph text.",
+            bbox: [0.1, 0.2, 0.9, 0.3],
+            column: 0,
+            lineCount: 1,
+            translatable: true,
+            skipReason: null,
+          },
+          {
+            id: "p0-b1-0000000000000001",
+            pageIndex: 0,
+            blockIndex: 1,
+            kind: "body",
+            confidence: 0.95,
+            text: "Attention is all you need",
+            bbox: [0.1, 0.4, 0.9, 0.5],
+            column: 0,
+            lineCount: 1,
+            translatable: true,
+            skipReason: null,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function modeButton(name: string) {
+  return within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
+    "button",
+    { name },
+  );
+}
+
 describe("Reader AI Thread workflow", () => {
   beforeEach(() => {
     harness.selection = null;
+    aiPdfHarness.model = makeAiModel();
     useLibraryStore.getState().reset();
     useNavigationStore.getState().reset();
     useSettingsStore.getState().reset();
@@ -397,16 +443,14 @@ describe("Reader AI Thread workflow", () => {
     });
     const user = await openReader(backend);
     await screen.findByRole("button", { name: "AI 解释" });
-    await user.click(screen.getByRole("button", { name: "模拟文本模型" }));
 
     // Opening a paper, switching reading modes, and making a Selection never
     // trigger any AI Provider call.
-    await user.click(
-      within(screen.getByRole("group", { name: "阅读模式" })).getByRole(
-        "button",
-        { name: "译文" },
-      ),
-    );
+    await user.click(modeButton("译文"));
+    await screen.findByTestId("reading-flow");
+    expect(aiAsk).not.toHaveBeenCalled();
+    await user.click(modeButton("原文"));
+    await screen.findByTestId("pdf-viewer");
     harness.selection = {
       pageIndex: 0,
       textStart: 3,
@@ -730,15 +774,10 @@ describe("Reader AI Thread workflow", () => {
       aiRegenerate,
     });
     const user = await openReader(backend);
-    // Deliberately do not load a Text Block model? The sidebar needs one; load
-    // it via the mocked viewer button.
-    await user.click(screen.getByRole("button", { name: "模拟文本模型" }));
-    await user.click(screen.getByRole("button", { name: "阅读顺序侧栏" }));
-    const sidebar = await screen.findByRole("complementary", {
-      name: "翻译阅读顺序侧栏",
-    });
-    const blockItem = within(sidebar).getByTestId(
-      "sidebar-block-p0-b1-0000000000000001",
+    await user.click(modeButton("双语"));
+    await screen.findByTestId("reading-flow");
+    const blockItem = await screen.findByTestId(
+      "flow-block-p0-b1-0000000000000001",
     );
     await user.click(within(blockItem).getByRole("button", { name: "问 AI" }));
     await waitFor(() => expect(aiAsk).toHaveBeenCalledTimes(1));

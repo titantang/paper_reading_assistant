@@ -237,12 +237,18 @@ describe("tauriBackend", () => {
       pageOffset: 0.5,
       viewMode: "translated" as const,
       zoom: 1.5,
+      readingFontScale: 1.2,
+      readingFlowBlockId: "p3-b2-anchor",
+      readingFlowBlockOffset: 0.25,
     };
     const saved = {
       pageIndex: 3,
       pageOffset: 0.5,
       viewMode: "translated",
       zoom: 1.5,
+      readingFontScale: 1.2,
+      readingFlowBlockId: "p3-b2-anchor",
+      readingFlowBlockOffset: 0.25,
       lastOpenedAt: "2026-12-19T00:00:00.000Z",
       updatedAt: "2026-12-19T00:00:00.000Z",
     };

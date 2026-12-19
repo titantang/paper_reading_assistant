@@ -11,15 +11,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-pub const CURRENT_SCHEMA_VERSION: usize = 1;
+pub const CURRENT_SCHEMA_VERSION: usize = 2;
 pub const INITIAL_SCHEMA_SQL: &str = include_str!("../../migrations/001_initial_schema.sql");
+pub const READING_FLOW_PROGRESS_SQL: &str =
+    include_str!("../../migrations/002_reading_flow_progress.sql");
 pub const PRE_MIGRATION_SNAPSHOTS_KEPT: usize = 2;
 const SNAPSHOT_PREFIX: &str = "pre-migration-v";
 const SNAPSHOT_SUFFIX: &str = ".db";
 
 /// The single append-only migration sequence for the application.
 pub fn app_migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(INITIAL_SCHEMA_SQL)])
+    Migrations::new(vec![
+        M::up(INITIAL_SCHEMA_SQL),
+        M::up(READING_FLOW_PROGRESS_SQL),
+    ])
 }
 
 /// Report returned by [`migrate_with`].

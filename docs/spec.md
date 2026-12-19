@@ -1,9 +1,9 @@
 # Paper Reading Assistant — MVP 产品与技术规格
 
 > 状态：MVP 交付规格（handoff-ready）  
-> 版本：1.0（2026-12-19）  
-> 来源：Wayfinder Map [#1](https://github.com/titantang/paper_reading_assistant/issues/1) 及已解决的 14 张决策票（见 [§15 来源追溯](#15-来源追溯)）  
-> 领域术语以 [`GLOSSARY.md`](../GLOSSARY.md) 为准；架构决策背景见 [ADR-0001](./adr/0001-tauri-rust-trust-boundary.md) 与 [`.scratch/paper-reading-assistant/research/`](../.scratch/paper-reading-assistant/research/)。
+> 版本：1.1（2026-12-19，ticket 20 Reading Flow 更新）
+> 来源：Wayfinder Map [#1](https://github.com/titantang/paper_reading_assistant/issues/1) 及已解决的 14 张决策票（见 [§15 来源追溯](#15-来源追溯)）；ticket 20（[#36](https://github.com/titantang/paper_reading_assistant/issues/36)）以 Reading Flow 取代双语遮罩
+> 领域术语以 [`GLOSSARY.md`](../GLOSSARY.md) 为准；架构决策背景见 [ADR-0001](./adr/0001-tauri-rust-trust-boundary.md)、[ADR-0002](./adr/0002-reading-flow.md) 与 [`.scratch/paper-reading-assistant/research/`](../.scratch/paper-reading-assistant/research/)。
 
 ---
 
@@ -43,7 +43,7 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
 | 系统 | 正式支持 macOS 15+（Safari 18+ WKWebView 为 PDF.js legacy 构建底座）、Apple Silicon；Intel 与更旧系统不保证；在本机 macOS 27 打包版实测 |
 | PDF 输入 | 仅支持带文本层的 PDF；不做 OCR；扫描页明示并跳过翻译；加密或损坏 PDF 拒绝导入并说明原因；>100 MB 或 >1000 页导入前拒绝；每次导入一份 PDF |
 | 语言 | 首发受支持语言对：英文 → 简体中文（全局默认）；其他源语言可读可注但不保证分块质量；支持单篇目标语言覆盖 |
-| 标注 | 仅单页内文本高亮与 Highlight Note；跨栏、跨页选择在 MVP 拒绝并提示分开选择；不支持手写/绘图/区域截图/PDF 原生标注互通 |
+| 标注 | 仅单页内文本高亮与 Highlight Note；原文模式拒绝跨栏/跨页选择，Reading Flow 按线性阅读顺序允许同页相邻块但拒绝跨页选择，均提示「请分开选择」；不支持手写/绘图/区域截图/PDF 原生标注互通 |
 | AI / 翻译 Provider | OpenAI-compatible API（含 OpenAI、DeepSeek 等）、Anthropic、本地 Ollama；DeepL 仅保留扩展接口，不在 MVP |
 | Obsidian | 应用 → vault 单向写入；PDF 仅保存在应用文库，不复制进 vault；双向同步不在 MVP |
 | 交付 | 规格只定义本机自用 MVP；发布工程（CI、公证、分发、社区文档）不在本范围 |
@@ -82,25 +82,25 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
 
 ### 2.3 阅读与进度
 
-1. 点击论文进入阅读器（Variant A Overlay Desk，§3.8）。
-2. 选择页恢复 `reading_progress`（页码、页内偏移、视图模式、缩放）；工具栏提供 `文库` 返回。
+1. 点击论文进入阅读器（默认双语 Reading Flow；原文模式为 PDF.js 页面视图，§3.8）。
+2. 恢复 `reading_progress`（页码、页内偏移、视图模式、Original PDF 缩放、Reading Flow 共享阅读字号缩放与 Text Block 进度锚点）；工具栏提供 `文库` 返回。
 3. 阅读模式 `原文 | 双语 | 译文` 仅改变呈现，不触发翻译（默认 `双语`）。
 
 ### 2.4 沉浸式翻译
 
 1. 打开论文不消耗 token。
 2. 在阅读模式切换为 `原文/双语/译文` 只改变呈现。
-3. 点击 `翻译本页` 翻译当前可见页；随滚动以低优先级预取下一页。各块依次经历 `queued → loading → translated`（或 `error`、`skipped`）。
-4. 长译文在源块范围内缩排，不足时展开/滚动，并有侧栏阅读顺序回退（§3.8）。
+3. 点击 `翻译本页` 翻译当前阅读参考线所在页（Reading Flow 使用稳定视口参考线确定当前页）；随滚动以低优先级预取下一页。各块依次经历 `queued → loading → translated`（或 `error`、`skipped`），状态直接显示在 Reading Flow 内。
+4. 长译文在 Reading Flow 中默认折叠预览、原位展开并撑高页面（无固定框内滚动，无侧栏回退）；公式/图表/扫描页等跳过块显示原版面裁剪或「查看原版面」占位卡，点击切到原文对应页（§3.8）。
 5. `翻译整篇` 需确认页数与块数（配置价格时显示费用估算），支持暂停/取消。
 6. 选中文本可即时翻译：结果临时展示，不触发页面请求，不写回 Text Block 译文。
 7. 设置中可选开启「打开论文时自动翻译当前页」（默认关闭）。
 
 ### 2.5 高亮、笔记与撤销
 
-1. 选择单页内文本（可跨相邻块），弹出选择工具条：5 色高亮、翻译选区、问 AI、附加笔记。
+1. 选择单页内文本（可跨同页相邻块；Reading Flow 中源 Text Block 为可选 HTML 文本，原文模式仍为 PDF.js 文本层），弹出选择工具条：5 色高亮、翻译选区、问 AI、附加笔记；跨页选择拒绝并提示「请分开选择」，Reading Flow 因已线性化不再按源栏拒绝。
 2. 高亮后点击高亮打开 popover：显示原文引文、可选译文快照、单个 Highlight Note 输入框，以及改色/复制页链接/问 AI/删除。
-3. 同一选区再次高亮复用已有高亮；部分重叠允许，最上层命中。缩放/旋转/调整窗口/切换译文模式后高亮仍锚定源文本。
+3. 同一选区再次高亮复用已有高亮；部分重叠允许，最上层命中。缩放/旋转/调整窗口/切换译文模式后高亮仍锚定源文本；既有高亮在 Reading Flow 中按 `page_index + quote/offset` 映射，无法定位者仅显示提示横幅，不改写、不删除、不标 Orphaned，也不修改锚点。
 4. 标注变更可用 `⌘Z` / `⇧⌘Z` 撤销/重做（≥50 步）；输入框内保持原生文本撤销。
 5. 删除高亮连带删除其 Highlight Note、关联 AI Excerpts 及锚定其上的 AI Threads/Messages，作为一个可撤销动作。
 
@@ -162,7 +162,7 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
   - 列表显示标题/作者/年份，可搜索过滤（最终演进为 LIKE/JSON 匹配 `title`、`authors_json`、`year`）；按最近打开或导入排序；`recent/continue` 条。
   - 最近排序 `COALESCE(last_opened_at, imported_at) DESC`（连接 1:1 `paper_files`）。
   - 导入按钮 + 拖放区；点击论文打开阅读器；工具栏 `文库` 返回。
-  - `reading_progress` 持久化页码、页内归一化偏移、视图模式、缩放、`last_opened_at`。
+  - `reading_progress` 持久化页码、页内归一化偏移、视图模式、Original PDF 缩放、Reading Flow 共享阅读字号缩放（`reading_font_scale`）、Reading Flow 进度锚点（`reading_flow_block_id` + `reading_flow_block_offset`）与 `last_opened_at`。
 - **缓存清理**（详见 §3.10）：文本/缩略图缓存位于 `app_cache_dir`；翻译缓存位于 SQLite `translation_entries`；清理不触碰论文、标注、Highlight Note、AI Threads/Excerpts、阅读进度与设置。
 
 ### 3.2 阅读器与 PDF 引擎（ticket 01、04、06）
@@ -175,16 +175,16 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
   - 复用官方 `pdf_viewer.css`（text-layer、`text-size-adjust: none`、CSS zoom、`[data-main-rotation]` 规则）。
 - 性能：
   - 虚拟化页面，仅渲染可见页 + 小范围预取；通过 `maxCanvasPixels`/`canvasMaxAreaInBytes` 限制 canvas；取消离屏渲染与 text layer；`page.cleanup()`；关闭时销毁 loading task。
-  - PDF.js document/page/render/worker 对象**不进入 React state**；隔离在一个命令式 viewer 组件。
-- 文本选择：使用 PDF.js text layer 支持跨行、跨块选择；选择范围映射到页级字符偏移与 PDF 空间坐标。
-- 渲染边界：渲染为近似重排覆盖层而非改写 PDF 版式；真·版式保持的 PDF 重写不在 MVP。
+  - PDF.js document/page/render/worker 对象**不进入 React state**；共享的命令式文档源（`pdfDocument.ts`）持有唯一 loading task/worker，供原文模式页面渲染与 Reading Flow 原版面裁剪复用。
+- 文本选择：原文模式使用 PDF.js text layer 支持跨行、跨块选择；选择范围映射到页级字符偏移与 PDF 空间坐标。Reading Flow 的源 Text Block 为可选 HTML 文本，锚定 `Text Block` + 块内字符偏移 + quote + 页上下文，并生成与原文模式存储兼容的页级偏移/quote/归一化 rect。
+- 渲染边界：`原文` 保持 PDF.js 固定画布 + text layer；`双语 / 译文` 使用 **Reading Flow（阅读流）** 将同一页 `Text Block` 按阅读顺序线性重排为单栏居中 HTML 流，页面高度随译文/展开动态增长；不将重排结果写回 PDF，真·版式保持的 PDF 重写不在 MVP。
 
 ### 3.3 文本分块模型（ticket 07）
 
 - **确定性几何流水线**（WebView 内用 PDF.js 片段→行→栏/阅读顺序→段落块），为每个 `Text Block` 赋予 `kind` 与 `confidence`；tagged PDF 的 `getStructTree()` 仅作提示；**不做逐页多模态 LLM 版式分析**。
 - 层级：PDF.js positioned fragments/content-stream order → lines → columns/reading order → paragraph blocks。
 - `kind` 覆盖至少：标题、摘要、正文段、章节标题、图/表 caption、脚注、公式、图/表内部、代码、参考文献条目、页眉/页脚、纯数字/引用块等（用于翻译策略）。
-- **Block ID**：`page index + block index + content hash` 稳定标识；LLM 响应按 ID 映射，绝不按数组位置。
+- **Block ID**：`page index + block index + content hash` 稳定标识；LLM 响应按 ID 映射，绝不按数组位置；Reading Flow 与 Reading Progress 锚点均以该 ID 关联 `Text Block`。
 - MVP 不提供手动拆分/合并 UI；分割不准时以**选区翻译**作为回退。
 - 提取的 `Text Block` 模型通过 Rust 命令持久化到 `app_cache_dir/text/<sha256>.json`；缩略图到 `thumbs/<sha256>.*`。
 
@@ -196,7 +196,7 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
   - 首发支持语言对英文 → 简体中文，其他语言后续扩展。
 - **触发与范围**：
   - `原文 / 双语 / 译文` 是纯视图状态，绝不触发翻译。
-  - 默认按需启动 + 跟读预取：打开论文不花 token；`翻译本页` 翻当前可见页，并随滚动把下一页排入低优先级队列。
+  - 默认按需启动 + 跟读预取：打开论文不花 token；`翻译本页` 翻译当前页——Reading Flow 以稳定视口阅读参考线（而非可见面积阈值）判定当前 PDF 页，原文模式按滚动页码；并随滚动把阅读顺序的下一页排入低优先级队列，切换页面时避免跨页抖动。
   - `翻译整篇` 必须显式确认，展示页/块计数（配置价格时含费用估算），支持暂停/取消。
   - 设置可选「打开论文时自动翻译当前页」（默认关）。
   - 选区翻译按需、临时、不触发页面请求、不写回 Text Block 译文、不持久化。
@@ -205,13 +205,13 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
   - 跳过：公式、图/表内部、代码、参考文献条目、页眉/页脚、纯数字/引用块、目标语言块。
   - 行内数学/引用标记用占位符保护并校验令牌计数。
   - 扫描页（无文本层）跳过并明确提示；OCR 不在 MVP。
-  - 被跳过的块在 UI 中显示 `skipped` 原因。
+  - 被跳过的块在 Reading Flow 中显示 `skipped` 原因且不提供重试；可读跳过文本保留可选源文本，公式/图表内部与扫描页渲染原版面裁剪或「查看原版面」占位卡（点击切到原文对应页）。
 - **Provider 路由**：与 AI 共用 Provider registry 与密钥存储，但翻译/解释分别选择 provider + model。翻译默认低温度、关闭 thinking、便宜快速模型；解释默认更强模型。MVP 不接 DeepL，但保留独立 `TranslationProvider` 接口以便后续插入 DeepL 适配器而不改流水线/UI/缓存契约。云端失败**绝不**静默回退 Ollama；仅提供显式重试或切换。
 - **批处理与渐进渲染**：
   - 每请求 8–20 个短块或约 2–4k 输入 token；输出为按稳定 `blockId` 键控的严格 JSON（Provider 支持时用 JSON Schema；DeepSeek 仅 `json_object` + prompt JSON 示例，必须校验并重试空白/无效输出）。
   - 校验 ID 完整性（缺失/重复/未知 ID 重试）；每块/每批一旦校验通过立即渲染。
   - 并发：云端 2–3，本地 1–2；单块/单批失败重试不阻塞其他块。
-  - 每块 UI 状态：`queued / loading / translated / error(+retry) / skipped`。
+  - 每块 UI 状态：`queued / loading / translated / error(+retry) / skipped`，内联显示在 Reading Flow 对应 `Text Block`。`双语` 源文在上、译文在下；`译文` 仅显示译文，未翻译/排队/翻译中/失败块显示弱化源文 + 状态/原因/手动重试（不出现空白），译文到达后渐进替换；长译文默认折叠预览、原位展开并增加页面高度（无固定框内滚动）；`A−/A＋` 调整源文+译文共享阅读字号缩放，独立于原文 PDF 缩放持久化。
   - 稳定上下文/术语表前缀前置以利前缀缓存；常量 prompt 版本/glossary 版本参与缓存键。
 - **缓存与费用护栏**：
   - 每个 `Text Block` 按内容哈希键缓存：源文本哈希 + 源/目标语言 + provider/model + prompt/glossary 版本（并含 `file_sha256`、`block_id`）。
@@ -226,14 +226,15 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
 
 ### 3.5 高亮、标注与 AI Excerpts（ticket 08、10、11）
 
-- **选择形态**：Highlight 可覆盖单页任意多行（含跨相邻 Text Block/段落）；跨栏/跨页选择在 MVP 拒绝并提示分开选择。锚点保存页级字符偏移（`text_start`、`text_end`）、`quote_exact`、`quote_prefix/suffix` 选择器与归一化 PDF 空间矩形（`[x0,y0,x1,y1]` 0..1，原点左下，未旋转）；**从不持久化屏幕坐标**。
+- **选择形态**：Highlight 可覆盖单页任意多行（含跨同页相邻 Text Block/段落）；原文模式拒绝跨栏或跨页选择，Reading Flow 将双栏线性化为阅读顺序因此不按源栏拒绝、但同样拒绝跨页选择，均提示「请分开选择」。锚点保存页级字符偏移（`text_start`、`text_end`）、`quote_exact`、`quote_prefix/suffix` 选择器与归一化 PDF 空间矩形（`[x0,y0,x1,y1]` 0..1，原点左下，未旋转）；**从不持久化屏幕坐标**。Reading Flow 中 Selection 锚定源 `Text Block` + 块内字符偏移 + quote，并映射为与原文模式兼容的页级选择器与块几何矩形。
 - **事实源与 PDF 不可变**：SQLite 是标注唯一事实源；导入 PDF 只读，永不写入原生 PDF 标注；Obsidian 仅接收确定性渲染；MVP 中 Obsidian 编辑不回流。
 - **颜色**：5 色 `yellow / green / blue / pink / purple`（稳定 key，不存 hex）；颜色是自由视觉标签、无语义、无模板分支；可随时改色。
 - **高亮 popover**：原文引文、可选译文快照、单个 Highlight Note 输入框（防抖自动保存，空则不写行）；动作：改色、复制页链接、问 AI、删除。删除高亮级联删除 Highlight Note、关联 AI Excerpts、锚定其上的 AI Threads/Messages，作为一个可撤销动作（ticket 11 统一级联）。
 - **重叠与去重**：部分重叠允许，确定性 z-order 命中测试（最上层接收点击）；完全相同的选区不重复创建（唯一索引 `(paper_id, page_index, text_start, text_end)`），打开已有高亮编辑/改色。
 - **跨视图锚定**：
-  - 高亮锚定源 PDF 页坐标 + quote/offset 选择器，随视图缩放/旋转/尺寸重投影。
-  - Translated 模式下高亮仍以颜色标记显示在译文块上；在 Translated 模式创建的高亮锚定源 Text Block 并保存源 quote；高亮永远属于源 PDF 文本，绝不属于译文覆盖层。
+  - 高亮锚定源 PDF 页坐标 + quote/offset 选择器，原文模式随视图缩放/旋转/尺寸重投影；Reading Flow 在源 HTML `Text Block` 上渲染标记（`译文` 模式的译文块上保留可点击高亮标记），点击打开同一 popover。
+  - Reading Flow 与原文模式间按当前页/最近 `Text Block` 同步位置（非页顶）；既有高亮通过 `page_index + quote/offset` 映射进 Reading Flow 源码块，无法映射时显示「有 N 条高亮无法在重排模式定位，切换到原文查看」横幅，不删除、不改锚点、不标记 Orphaned。
+  - 在任一模式创建的高亮始终锚定源 `Text Block`/源 quote 并保存兼容选择器与归一化几何；`译文` 模式创建仍记录 Translation Entry 译文快照（可用时）；高亮永远属于源 PDF 文本，不属于译文。
 - **撤销/重做**：
   - 标注变更（创建/删除/改色/笔记编辑）支持 `⌘Z` / `⇧⌘Z`；栈位于 **Rust** 侧内存，每会话 ≥50 步，每次变更返回最新论文标注快照。
   - 删除高亮的撤销项捕获整个依赖级联（Highlight、Highlight Note、AI Excerpts、AI Threads 与 Messages），撤销/重做原子恢复并保留原 ID/时间戳。
@@ -321,18 +322,20 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
   - 所有写入经 `NSFileCoordinator` 协调；同目录隐藏非 `.md` 临时文件 + 原子 rename；按文件串行；建议 iCloud vault 启用 Keep Downloaded。
   - 单向应用 → vault；文档外用户内容保留。
 
-### 3.8 阅读器 UX 与原型参考（ticket 05、06）
+### 3.8 阅读器 UX 与原型参考（ticket 05、06、20）
 
-- 选定 **Variant A — Overlay Desk · 页内覆盖** 作为 UX 基础；Variant B（Split Workspace）与 C（Focus Column）仅留在一次性原型中。
-- 原型资产（throwaway，非生产代码）：`prototype/reader-ux/index.html`，说明见 `prototype/reader-ux/README.md`；打开 `http://localhost:4173/?variant=A`（或直接打开文件加 `?variant=A`）。
-- Variant A 结构：
-  - 顶部工具栏：文库、论文标题 + Obsidian 同步状态胶囊、`原文 | 双语 | 译文` 分段控件、译文缩放 `A−/A＋`、`翻译本页`、AI 抽屉开关。
-  - 可滚动桌面承载 PDF 页面：页内逐段双语块，含 `queued / loading / translated / error(+retry) / skipped` 状态与长译文展开/滚动回退。
-  - 右侧 AI 解释抽屉：流式回答、保存到 Obsidian、建议词、输入框。
-  - 选区弹层：5 色高亮、选区翻译、问 AI、附加笔记。
-  - 同步胶囊点击展开详情（库、文件夹、笔记路径、last sync 等；注意原型中「PDF attachment path」已被 ticket 09 取代——PDF 不进 vault）。
-  - 文库/导入模态：拖放区、文件选择器、最近论文列表。
-- 说明：`prototype/reader-ux/` 中的 PDF 附件路径与 wikilink 页标为早期原型遗留，最终契约以 §3.7 与 ticket 09 为准；引用原型仅用于布局与交互参考。
+- **Production 布局权威**：原型 [Variant A（`prototype/reader-ux/`）](../prototype/reader-ux/README.md) 的上下堆叠双栏流布局被落地为 **Reading Flow（阅读流）**，取代早期的固定画布页内绝对覆盖层；原型本身仍是一次性非生产资产，Variant B/C 仅留在原型中。
+- **模式表面**：
+  - `原文`：保持现有 PDF.js 页面 canvas + text layer（页面虚拟化、缩放/旋转、文本层选择、Highlight 覆盖层）。
+  - `双语`：Reading Flow，单栏居中列（约 760–860px），每个 `Text Block` 先显示完整可选源文本，再显示次要译文层（左侧强调线/柔和面板）；源文与译文共享 `A−/A＋` 阅读字号缩放。
+  - `译文`：同一 Reading Flow 仅显示译文；未翻译/排队/翻译中/失败块显示弱化源文 + 状态/原因/手动重试（不留空白），译文渐进替换。
+- **流动布局**：页面高度动态增长；长译文默认折叠预览（渐变遮罩），`展开译文/收起译文` 原位展开且不产生固定 bbox 内滚动；无阅读顺序侧栏回退；模式切换不触发翻译请求。
+- **状态与跳过**：`queued / loading / translated / error(+retry) / skipped(原因)` 内联显示；跳过块不提供重试；公式/图表内部/扫描页显示原 PDF 区域裁剪或「查看原版面」占位卡，点击切到原文对应页；可读跳过文本保留可选源文本 + 跳过原因。
+- **字号与原文缩放分离**：`A−/A＋` 在 Reading Flow 调整并持久化共享阅读字号缩放（`reading_font_scale`），在 `原文` 调整并持久化 PDF 页面缩放（`zoom`）；切换模式各自恢复，互不覆盖。
+- **Selection / Highlight / AI**：Reading Flow 源块为可选 HTML 文本，支持同页相邻块选择并拒绝跨页（「请分开选择」），不按源栏拒绝；选择/高亮/AI 锚定同一源 `Text Block` 与源 quote；高亮在模式间映射并在无法定位时提示横幅不修改数据。
+- **阅读进度与当前页**：Reading Flow 持久化页索引 + 最近 `Text Block` ID + 块内偏移；重开/翻译加载/展开后恢复该块；当前页由稳定视口阅读参考线判定，`翻译本页` 与预取按阅读顺序工作；原文 ↔ Reading Flow 切换按当前页/最近块同步，不跳页顶。
+- **工具栏**：文库、论文标题 + Obsidian 同步胶囊、`原文 | 双语 | 译文`、`A−/A＋`（显示当前模式比例）、`旋转`（原文模式）、`翻译本页`、`翻译整篇`、取消翻译、论文信息、AI 解释开关、设置；AI Drawer、选区工具条、同步胶囊详情与原型保持一致。
+- **原型遗留说明**：`prototype/reader-ux/` 中的 PDF 附件路径与 wikilink 页标为早期原型遗留，最终契约以 §3.7 与 ticket 09 为准；引用原型仅用于布局与交互参考。
 
 ### 3.9 设置与引导 UX（ticket 15）
 
@@ -388,7 +391,7 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
   4. 暂存到临时目录，关闭 DB 连接，原子换入文库（失败可回滚），重开（旧 schema 运行迁移）；
   5. 任何校验失败保持当前文库完全不动；恢复不触碰 Obsidian vault。
 - **迁移与启动安全**：
-  - 使用 `rusqlite_migration`，嵌入式编号 SQL 迁移（`include_str!`），append-only；`user_version` 仅由迁移库管理；启动时事务式迁移。
+  - 使用 `rusqlite_migration`，嵌入式编号 SQL 迁移（`include_str!`），append-only（当前 001 → 002 Reading Flow 进度字段）；`user_version` 仅由迁移库管理；启动时事务式迁移。
   - 对已有 DB 进行 schema 前进迁移前，自动写 `VACUUM INTO` 快照到 `appDataDir/backups/pre-migration-v<N>-<timestamp>.db`，保留最近 2 份。
   - 若 DB `user_version` 高于当前应用支持版本，明确报错并拒绝打开；迁移失败中止启动并给可恢复错误；不提供降级路径。
 - **缓存清理与安全**：清理提取/缩略图缓存、翻译缓存、清除 AI 历史（保留节省的 AI Excerpts）均不影响论文、标注/Highlight Note、阅读进度、设置；删除论文/替换 PDF 移除其缓存文件与过期翻译行。选区翻译保持临时、永不持久化。
@@ -402,7 +405,7 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
 参见 [ADR-0001](./adr/0001-tauri-rust-trust-boundary.md)。核心是**薄 WebView + Rust 信任/工作流核心**：
 
 - **Rust 拥有**：SQLite/迁移、文库导入/文件 I/O/元数据提取、缓存文件、Provider HTTP/流式/重试/限流、翻译批处理/校验/缓存编排、AI 上下文组装/prompting/线程持久化、Obsidian 渲染/写入、macOS Keychain、备份/恢复、设置、标注撤销栈（连同 mutation service）。
-- **WebView 拥有**：PDF.js 渲染/text-layer/选择、几何 Text Block 提取（唯一提取例外，经 Rust 命令持久化）、覆盖层/高亮交互、临时 UI 状态。
+- **WebView 拥有**：PDF.js 原文渲染/text-layer/选择、Reading Flow 重排渲染与源块选择、几何 Text Block 提取（唯一提取例外，经 Rust 命令持久化）、高亮交互、临时 UI 状态。
 - **禁止**：WebView 不持有 SQL、文件系统句柄、网络访问或密钥；SQLite 是唯一事实源；前端无 `fs`/`http`/`sql`/`store`/`stronghold`/`updater`/`opener` 能力。
 
 ### 4.2 技术栈
@@ -411,7 +414,7 @@ Paper Reading Assistant 是一个**本地优先、面向 macOS 的单用户学�
 | --- | --- |
 | 应用外壳 | Tauri 2（2.13.x） |
 | 前端 | React 19 + TypeScript + Vite 8 + Zustand 5 |
-| PDF | `pdfjs-dist` 6.x（Apache-2.0），legacy build，固定精确版本；隔离在命令式 viewer 组件 |
+| PDF | `pdfjs-dist` 6.x（Apache-2.0），legacy build，固定精确版本；隔离在共享命令式文档源 + 原文 viewer 组件，供原文渲染与 Reading Flow 裁剪复用 |
 | Rust 依赖 | `rusqlite` 0.44（bundled SQLite 3.55.0，`backup` feature）+ `rusqlite_migration` 2.9；`reqwest` + `tokio`（SSE）；`keyring`；`thiserror`；`log` + `tauri-plugin-log` |
 | 构建基线 | Node 26 LTS + pnpm（`.nvmrc`、`engines`、`packageManager` 固定；不基于 Node 25 EOL）；Rust 1.100.1 满足 Tauri 2 MSRV 1.92 |
 | 路由 | 双视图（Library ↔ Reader）+ Settings 视图；无路由依赖除非后续需要 |
@@ -519,9 +522,13 @@ CREATE TABLE reading_progress (
   page_index INTEGER NOT NULL DEFAULT 0,
   page_offset REAL NOT NULL DEFAULT 0,  -- normalized 0..1 within page
   view_mode TEXT NOT NULL DEFAULT 'bilingual' CHECK (view_mode IN ('original','bilingual','translated')),
-  zoom REAL NULL,
+  zoom REAL NULL,                       -- Original-mode PDF zoom
   last_opened_at TEXT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- Added by append-only migration 002 (Reading Flow):
+  reading_font_scale REAL NULL,         -- shared Bilingual/Translated reading font scale
+  reading_flow_block_id TEXT NULL,      -- recent stable Text Block ID anchor
+  reading_flow_block_offset REAL NULL   -- normalized 0..1 offset within that Text Block
 );
 
 CREATE TABLE highlights (
@@ -640,6 +647,7 @@ CREATE TABLE settings (
 
 - `ai_excerpts` 另建部分唯一索引（`WHERE source_message_id IS NOT NULL`）保证保存幂等（同一源消息不重复）。
 - 索引：`paper_files.sha256`（唯一）、`reading_progress.last_opened_at`、`highlights(paper_id, page_index)`、唯一 `highlights(paper_id, page_index, text_start, text_end)`（相同选区复用）、`ai_threads(paper_id, updated_at)`、唯一 `ai_messages(thread_id, sequence_no)`、`ai_excerpts(paper_id, page_index)`、翻译缓存查找键。
+- Migration 002（append-only）仅向 `reading_progress` 增加 `reading_font_scale`、`reading_flow_block_id`、`reading_flow_block_offset` 三列（均 NULL 默认），不改动既有 `page_index`/`page_offset`/`view_mode`/`zoom`，升级前自动生成 `VACUUM INTO` 快照。
 - `settings` 存储校验过的 JSON：Provider 配置（id、kind `openai_compatible|anthropic|ollama`、label、base URL、keychain account ref/hint——**绝不含 API Key**）、任务默认、目标/解释语言、自定义解释指令、Obsidian vault 路径 + papers 文件夹 + 模板选项、隐私确认（含披露文案版本）、UI 偏好。
 - API Key 仅在 macOS Keychain，经 Rust `keyring` 固定 service name 访问。
 
@@ -828,7 +836,7 @@ p. 1 · added 2026-12-19
 **测量规程**：
 - 一律以 **release 构建**实测，不以开发模式替代。
 - 冷启动：系统登录后首次启动，从进程启动量至文库可交互，5 次取中位数；导入/开卷等时延用单调时钟埋点，5 次取中位数。
-- 帧时序：WKWebView `requestAnimationFrame` 连续滚动及高亮重投影 60 秒内，p95 帧时 ≤16.7 ms，最长停顿 ≤100 ms。
+- 帧时序：WKWebView `requestAnimationFrame` 连续滚动及高亮重投影 60 秒内，p95 帧时 ≤16.7 ms，最长停顿 ≤100 ms；Reading Flow 的译文加载/长译文展开后滚动与块锚点恢复纳入同一 release 实测，当前页参考线切换不得产生跨页抖动。
 - 规模基准：确定性种子生成 100 篇论文、1000 条高亮夹具库。
 - Mock 供应商仅存于开发构建。
 
@@ -905,7 +913,7 @@ p. 1 · added 2026-12-19
 | AC-LIB-06 | Must | 替换 PDF 保留 `paper_id` 与标注；拒绝属于其他 Paper 的哈希；重置 `page_count`；删除旧缓存与旧哈希翻译行；重锚高亮，失败者标 `orphaned` 警告且不静默删除 | A/M |
 | AC-LIB-07 | Must | 删除论文需确认；硬删 DB 级联、PDF、缓存与 `paper_notes` 同步状态；绝不删除 Obsidian 笔记；不进入标注撤销栈 | A/M |
 | AC-LIB-08 | Must | 启动总是进入文库首页，不自动打开上次论文；展示全部论文、搜索过滤、排序、最近/继续条、导入按钮与拖放区 | A/M |
-| AC-LIB-09 | Must | 阅读进度（页、页内偏移、视图模式、缩放、最近打开）持久化并在重开时恢复 | A/M |
+| AC-LIB-09 | Must | 阅读进度（页、页内偏移、视图模式、Original PDF 缩放、Reading Flow 共享阅读字号缩放与 Text Block 进度锚点、最近打开）持久化并在重开/翻译加载/展开后恢复 | A/M |
 | AC-LIB-10 | Must | 所有应用数据/缓存/日志位于规定 app data/cache/log 目录；SQLite 仅存相对路径，路径经 Tauri API 解析 | A |
 
 #### 阅读器与分块（READ/TXT）
@@ -914,8 +922,10 @@ p. 1 · added 2026-12-19
 | --- | --- | --- | --- |
 | AC-READ-01 | Must | PDF.js 6.x legacy 精确固定版本在打包 macOS 27 `.app` 渲染与文本选择正常；classic worker、cmaps/fonts/wasm 自托管、CSP 生效 | M/V |
 | AC-READ-02 | Must | PDF 字节经 `tauri::ipc::Response` 传入，不使用 asset protocol；PDF.js 对象不进入 React state；viewer 组件隔离 | A |
-| AC-READ-03 | Must | 页面虚拟化，只渲染可见页与小范围预取；离屏取消、`page.cleanup()`、关闭销毁 loading task | A/P |
-| AC-READ-04 | Must | `原文 / 双语 / 译文` 视图切换仅改呈现，绝不触发翻译请求；默认双语 | A/M |
+| AC-READ-03 | Must | 原文模式页面虚拟化，只渲染可见页与小范围预取；离屏取消、`page.cleanup()`、关闭销毁 loading task；Reading Flow 以 HTML 流按页重排、动态高度 | A/P |
+| AC-READ-04 | Must | `原文 / 双语 / 译文` 视图切换仅改呈现，绝不触发翻译请求；默认双语 Reading Flow，原文模式保持 PDF.js 页面 | A/M |
+| AC-READ-05 | Must | Reading Flow 单栏居中、动态高度；双语源在上译文在下、译文仅显示译文；未翻译/失败/跳过状态内联，译文模式待译块显示弱化源文+原因+手动重试；长译文折叠/原位展开撑高页面；`A−/A＋` 共享阅读字号缩放独立于原文 PDF 缩放持久化 | A/M |
+| AC-READ-06 | Must | Reading Flow 进度锚点（页 + Text Block ID + 块内偏移）经 append-only 迁移持久化并在重开/译文加载/展开后恢复；原文进度不变；当前页由稳定阅读参考线判定，`翻译本页`/预取按阅读顺序且无跨页抖动；模式切换按当前页/最近块同步 | A/M |
 | AC-TXT-01 | Must | 确定性几何流水线（fragments→lines→columns/reading order→blocks，含 kind/confidence）；struct tree 仅提示；无多模态布局分析 | A/M |
 | AC-TXT-02 | Must | 冻结语料上正文段落边界通过率 ≥90%；标题/caption/脚注定性通过；公式/表格内部/参考文献送入翻译一票否决 | M |
 | AC-TXT-03 | Must | Text Block ID 由 page index + block index + content hash 组成并稳定；LLM 响应按 ID 而非数组位置映射 | A |
@@ -927,27 +937,28 @@ p. 1 · added 2026-12-19
 | ID | 级别 | 验收条目 | 验证 |
 | --- | --- | --- | --- |
 | AC-TRN-01 | Must | 默认目标简体中文、源语言自动检测；目标语言块跳过并标记；支持单篇 `papers.target_language` 覆盖（NULL 跟随全局） | A/M |
-| AC-TRN-02 | Must | 打开论文不耗 token；`翻译本页` 翻译当前可见页并低优先级预取下一页；设置可选自动翻当前页默认关 | M |
+| AC-TRN-02 | Must | 打开论文不耗 token；`翻译本页` 翻译当前阅读参考线所在页并低优先级预取下一页（Reading Flow 按阅读顺序稳定判定当前页，无跨页抖动）；设置可选自动翻当前页默认关 | A/M |
 | AC-TRN-03 | Must | `翻译整篇` 确认显示页/块数（配置价格时含费用估算），支持暂停/取消 | A/M |
 | AC-TRN-04 | Must | 选区翻译按需、临时、可展示，不触发页面请求、不写回块译文、不持久化 | A/M |
 | AC-TRN-05 | Must | 批处理 8–20 块或 ~2–4k token，ID 键控 JSON；支持 Schema 者用 strict Schema，DeepSeek 校验并重试；缺失/重复/未知 ID 重试且不阻塞其他块 | A/F |
-| AC-TRN-06 | Must | 并发上限云端 2–3/本地 1–2；每块 UI 状态含 queued/loading/translated/error+retry/skipped；渐进渲染 | A/M |
+| AC-TRN-06 | Must | 并发上限云端 2–3/本地 1–2；Reading Flow 内联逐块状态含 queued/loading/translated/error+retry/skipped；译文渐进渲染；长译文原位展开无固定框内滚动；翻译不写回/不改源块文本 | A/M |
 | AC-TRN-07 | Must | 翻译默认低温度、关闭 thinking、便宜快速模型；与解释默认分开选择；保留独立 `TranslationProvider` 接口，无 DeepL MVP 依赖 | A/M |
 | AC-TRN-08 | Must | 缓存按内容哈希键（含 file_sha256/block_id/语言/provider/model/prompt/glossary），只存成功译文，保留多 Provider 输出，源/派生分离 | A |
 | AC-TRN-09 | Must | 缓存持久至论文删除或清理；替换/删除移除对应行；设置可清翻译缓存；高亮译文快照不受清理影响 | A/M |
 | AC-TRN-10 | Must | 仅瞬态错误自动重试（遵守 Retry-After、退避+jitter、有限次数）；鉴权/校验/配额/计费/内容拒绝不自动重试；失败不覆盖成功译文 | A/F |
 | AC-TRN-11 | Must | 云端失败不静默切换 Ollama 或他 Provider；仅提供显式重试/切换；流中断不完整不自动重放 | A/M |
-| AC-TRN-12 | Must | 块策略正确：翻译标题/摘要/标题页/正文/caption/脚注；跳过公式/图表内部/代码/参考文献/页眉页脚/纯数字引用块/目标语言块 | A/M |
+| AC-TRN-12 | Must | 块策略正确：翻译标题/摘要/标题页/正文/caption/脚注；跳过公式/图表内部/代码/参考文献/页眉页脚/纯数字引用块/目标语言块；跳过块在 Reading Flow 显示原因且不提供重试，公式/图表/扫描页渲染原版面裁剪或「查看原版面」占位卡并可切到原文对应页 | A/M |
 
 #### 高亮与标注（ANN）
 
 | ID | 级别 | 验收条目 | 验证 |
 | --- | --- | --- | --- |
-| AC-ANN-01 | Must | 单页多行选择（含跨相邻块）创建高亮；跨栏/跨页拒绝并提示分开选择；锚点含页级偏移、quote/prefix/suffix、归一化 PDF rects，不存屏幕坐标 | A/M |
+| AC-ANN-01 | Must | 单页多行选择（含跨同页相邻块；Reading Flow 源块为可选 HTML 文本）创建高亮；原文跨栏/跨页拒绝，Reading Flow 不按源栏拒绝但跨页拒绝，均提示「请分开选择」；锚点含页级偏移、quote/prefix/suffix、归一化 PDF rects，不存屏幕坐标 | A/M |
 | AC-ANN-02 | Must | 5 色稳定 key（yellow/green/blue/pink/purple）无语义；可改色 | A/M |
 | AC-ANN-03 | Must | 高亮 popover 显示原文、可选译文快照、Highlight Note（防抖自动保存、空则删行）及改色/复制页链接/问 AI/删除；重开恢复 | A/M |
 | AC-ANN-04 | Must | 部分重叠允许且 z-order 命中顶层；完全相同选区复用已有高亮（唯一约束） | A/M |
-| AC-ANN-05 | Must | 缩放、旋转、窗口调整下高亮重投影正确；Translated 模式显示源文本标记，在译文模式创建仍锚定源块/保存源 quote | A/M |
+| AC-ANN-05 | Must | 原文缩放/旋转/窗口调整下高亮重投影正确；Reading Flow 中源高亮按 page+quote/offset 映射到 HTML 源块并在译文模式保留可点击标记；译文模式创建仍锚定源块/保存源 quote；无法映射的高亮显示横幅提示，不删除、不改锚点、不标记 Orphaned | A/M |
+| AC-ANN-10 | Must | Reading Flow 源块 Selection 锚定 Text Block + 块内偏移 + quote + 页上下文；同页相邻块选择有效、跨页拒绝；AI 选区/块锚定与高亮共享同一源文本且跨模式一致 | A/M |
 | AC-ANN-06 | Must | 标注创建/删除/改色/笔记编辑支持 `⌘Z`/`⇧⌘Z`，Rust 侧 ≥50 步；输入框原生撤销；翻译与 AI 消息不入栈 | A/M |
 | AC-ANN-07 | Must | 删除 Highlight 级联删除 Highlight Note、关联 AI Excerpts 与锚定 AI Threads/Messages，作为单个可撤销动作原子恢复并保留 ID/时间戳 | A |
 | AC-ANN-08 | Must | AI Excerpt 仅显式保存创建，记录 question/answer/provider/model/time/prompt version；幂等；可独立编辑删除；不改变原 Highlight | A/M |
@@ -1008,8 +1019,8 @@ p. 1 · added 2026-12-19
 
 | ID | 级别 | 验收条目 | 验证 |
 | --- | --- | --- | --- |
-| AC-DAT-01 | Must | 数据库 schema 与 §5.2 一致：UUIDv7、UTC 毫秒时间戳、JSON/CHECK 约束、外键级联（`ai_excerpts.source_message_id` 唯一 `SET NULL`）、全部索引与唯一约束 | A |
-| AC-DAT-02 | Must | 使用 `rusqlite_migration` append-only 编号 SQL；`user_version` 独占；启动事务迁移；高版本 DB 拒绝打开并明确错误；迁移失败可恢复中止；无降级 | A |
+| AC-DAT-01 | Must | 数据库 schema 与 §5.2 一致（含 migration 002 Reading Flow 三列）：UUIDv7、UTC 毫秒时间戳、JSON/CHECK 约束、外键级联（`ai_excerpts.source_message_id` 唯一 `SET NULL`）、全部索引与唯一约束 | A |
+| AC-DAT-02 | Must | 使用 `rusqlite_migration` append-only 编号 SQL（001→002 Reading Flow 进度字段，不修改旧迁移）；`user_version` 独占；启动事务迁移；高版本 DB 拒绝打开并明确错误；迁移失败可恢复中止；无降级 | A |
 | AC-DAT-03 | Must | schema 前进迁移前自动 `VACUUM INTO` 快照至 `backups/pre-migration-v<N>-<timestamp>.db` 并保留最近 2 份 | A |
 | AC-DAT-04 | Must | `缓存与数据` 显示缓存体积/条数并可重新计算；`清理提取/缩略图缓存` 与 `清除翻译缓存`（二次确认）可用且只清缓存；不触碰论文/标注/笔记/AI 摘录/进度/设置 | A/M |
 | AC-DAT-05 | Must | `清除 AI 历史` 删除线程/消息并保留 AI Excerpts，取消进行中请求并提示 | A/M |
@@ -1062,8 +1073,8 @@ p. 1 · added 2026-12-19
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
 | PDF.js legacy build 在 WKWebView 无自动化 Safari 测试覆盖 | 渲染/文本层/worker 可能静默失败 | 固定版本、classic worker、自托管 cmaps/fonts/wasm、严格 CSP、打包 macOS 27 `.app` 冒烟与金线验收 |
-| 几何段落分块准确率不足（双栏、公式、脚注） | 翻译对齐错位、覆盖层错位 | 冻结语料 ≥90% 通过门槛；tagged PDF struct tree 提示；选区翻译回退；不承诺手动分合并；公式/表格/参考文献硬性跳过 |
-| 固定 PDF 画布无法重排导致译文溢出 | 可读性差或遮挡 | 缩排→展开/内滚→侧栏回退（原型已定义）；长译文可展开；视图模式可切原文/译文 |
+| 几何段落分块准确率不足（双栏、公式、脚注） | Reading Flow 译文对齐/块顺序偏差、既有高亮无法映射 | 冻结语料 ≥90% 通过门槛；tagged PDF struct tree 提示；选区翻译回退；不承诺手动分合并；公式/表格/参考文献硬性跳过；高亮映射失败仅横幅提示且不改数据 |
+| Reading Flow 动态高度、长译文展开或译文渐进加载导致滚动跳动/锚点漂移/大 PDF DOM 压力 | 阅读位置丢失、当前页/预取抖动或滚动卡顿 | 以稳定视口阅读参考线判定当前页；持久化 Text Block ID+偏移并在用户交互前按锚点恢复；长译文原位展开撑高页面；原文仍用 PDF.js 虚拟化；性能实测纳入 release 验收；可切原文核对版式 |
 | WKWebView 约 60 fps rAF 上限/重投影卡顿 | 滚动与高亮掉帧 | 虚拟化、canvas 上限、取消离屏渲染、只渲染可见页、性能预算与 release 实测 |
 | 第三方 Provider API/模型名漂移、模型列表缺失或流式格式差异 | 请求失败或模型选择困难 | Rust 能力描述符与适配器隔离；手动模型名覆盖；夹具契约测试；真实轻烟；分类错误与可重试提示；无静默回退 |
 | 翻译/AI 请求成本失控 | 意外费用 | 打开不自动翻译；整篇确认含计数/估算；并发上限；缓存；仅显式 AI；价格配置可选 |
@@ -1103,7 +1114,7 @@ p. 1 · added 2026-12-19
 
 ## 13. 术语表索引
 
-领域术语定义以 [`GLOSSARY.md`](../GLOSSARY.md) 为准：**Paper**、**Library**、**Reading Progress**、**Text Block**、**Selection**、**Translation Entry**、**Translation Mode**、**Provider**、**Highlight**、**Highlight Note**、**Orphaned Highlight**、**AI Excerpt**、**AI Thread**、**Paper Note**。
+领域术语定义以 [`GLOSSARY.md`](../GLOSSARY.md) 为准：**Paper**、**Library**、**Reading Progress**、**Text Block**、**Selection**、**Translation Entry**、**Translation Mode**、**Reading Flow（阅读流）**、**Provider**、**Highlight**、**Highlight Note**、**Orphaned Highlight**、**AI Excerpt**、**AI Thread**、**Paper Note**。
 
 ---
 
@@ -1139,4 +1150,5 @@ p. 1 · added 2026-12-19
 | 架构、技术栈与 Provider 边界 | [12 — Architecture, stack & provider boundaries (#13)](https://github.com/titantang/paper_reading_assistant/issues/13) | [ADR-0001](./adr/0001-tauri-rust-trust-boundary.md) |
 | MVP 验收标准与非功能需求 | [13 — MVP acceptance criteria & non-functional requirements (#14)](https://github.com/titantang/paper_reading_assistant/issues/14) | — |
 | 设置与首次引导 UX | [15 — Settings & onboarding UX decision (#16)](https://github.com/titantang/paper_reading_assistant/issues/16) | — |
+| Reading Flow（重排阅读流）替换双语遮罩 | [20 — Reading Flow (#36)](https://github.com/titantang/paper_reading_assistant/issues/36) | [ADR-0002](./adr/0002-reading-flow.md)、[`prototype/reader-ux/`](../prototype/reader-ux/README.md) |
 | 汇聚交付（本规格） | [14 — Assemble handoff spec (#15)](https://github.com/titantang/paper_reading_assistant/issues/15) | [`docs/spec.md`](./spec.md) |
