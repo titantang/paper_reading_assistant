@@ -11,6 +11,7 @@ pub mod logging;
 pub mod obsidian;
 pub mod platform;
 pub mod providers;
+pub mod reader;
 pub mod state;
 
 use crate::error::AppError;
@@ -51,6 +52,9 @@ pub fn run() {
             commands::library::library_prepare_import,
             commands::library::import_paper,
             commands::library::library_update_metadata,
+            commands::reader::reader_open_paper,
+            commands::reader::reader_save_progress,
+            commands::reader::reader_pdf_bytes,
             commands::jobs::job_cancel,
         ])
         .run(tauri::generate_context!())

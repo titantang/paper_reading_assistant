@@ -39,6 +39,7 @@ interface LibraryStore {
 
   openPaper: (paper: PaperSummary) => void;
   closePaper: () => void;
+  applyPaperUpdate: (paper: PaperSummary) => void;
 
   beginEditMetadata: (paper: PaperSummary) => void;
   cancelEditMetadata: () => void;
@@ -198,6 +199,13 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     set({ openedPaper: paper, notice: null });
   },
   closePaper: () => set({ openedPaper: null }),
+  applyPaperUpdate: (paper: PaperSummary) => {
+    set((state) => ({
+      papers: state.papers.map((item) => (item.id === paper.id ? paper : item)),
+      openedPaper:
+        state.openedPaper?.id === paper.id ? paper : state.openedPaper,
+    }));
+  },
   beginEditMetadata: (paper: PaperSummary) => {
     set({ editingPaper: paper, editError: null, notice: null });
   },

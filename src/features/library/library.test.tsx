@@ -6,6 +6,10 @@ import type { Backend } from "../../lib/backend";
 import type { ImportDraft, PaperSummary } from "./types";
 import { useLibraryStore } from "./libraryStore";
 
+vi.mock("../reader/PdfViewer", () => ({
+  PdfViewer: () => null,
+}));
+
 function makePaper(overrides: Partial<PaperSummary> = {}): PaperSummary {
   return {
     id: "0193b1a0-0000-7000-8000-000000000001",
@@ -44,6 +48,17 @@ function makeDraft(overrides: Partial<ImportDraft> = {}): ImportDraft {
   };
 }
 
+function defaultProgress() {
+  return {
+    pageIndex: 0,
+    pageOffset: 0,
+    viewMode: "bilingual" as const,
+    zoom: null,
+    lastOpenedAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+  };
+}
+
 function makeBackend(overrides: Partial<Backend> = {}): Backend {
   return {
     listLibrary: vi.fn().mockResolvedValue({ papers: [] }),
@@ -51,6 +66,15 @@ function makeBackend(overrides: Partial<Backend> = {}): Backend {
     prepareImport: vi.fn(),
     importPaper: vi.fn(),
     updatePaperMetadata: vi.fn(),
+    openPaper: vi.fn(async () => ({
+      paper: makePaper({ lastOpenedAt: "2026-12-19T00:00:00.000Z" }),
+      progress: defaultProgress(),
+    })),
+    saveReadingProgress: vi.fn(async (request) => ({
+      ...defaultProgress(),
+      ...request,
+    })),
+    loadPdfBytes: vi.fn(async () => new Uint8Array()),
     ...overrides,
   };
 }
@@ -244,11 +268,17 @@ describe("Library startup and list", () => {
     ).toBeInTheDocument();
   });
 
-  it("starts in the Library even with lastOpenedAt and opens/closes the reader placeholder", async () => {
+  it("starts in the Library even with lastOpenedAt and opens/closes the reader", async () => {
     const user = userEvent.setup();
     const paper = makePaper({ lastOpenedAt: "2026-12-18T00:00:00.000Z" });
+    const openedPaper = makePaper({ lastOpenedAt: "2026-12-19T00:00:00.000Z" });
+    const openPaper = vi.fn().mockResolvedValue({
+      paper: openedPaper,
+      progress: defaultProgress(),
+    });
     const backend = makeBackend({
       listLibrary: vi.fn().mockResolvedValue({ papers: [paper] }),
+      openPaper,
     });
     render(<App backend={backend} />);
 
@@ -266,10 +296,11 @@ describe("Library startup and list", () => {
         level: 1,
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/阅读器将在后续版本提供/)).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "阅读模式" })).toBeInTheDocument();
+    expect(openPaper).toHaveBeenCalledWith(paper.id);
 
     await user.click(screen.getByRole("button", { name: "文库" }));
-    expect(screen.getByRole("heading", { name: "文库", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "文库", level: 1 })).toBeInTheDocument();
   });
 });
 

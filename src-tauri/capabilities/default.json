@@ -12,6 +12,9 @@
     "allow-library-prepare-import",
     "allow-import-paper",
     "allow-library-update-metadata",
+    "allow-reader-open-paper",
+    "allow-reader-save-progress",
+    "allow-reader-pdf-bytes",
     "allow-job-cancel"
   ]
 }

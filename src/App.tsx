@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { LibraryPage } from "./features/library/LibraryPage";
 import { MetadataDialog } from "./features/library/MetadataDialog";
 import { useLibraryStore } from "./features/library/libraryStore";
-import type { PaperSummary } from "./features/library/types";
+import { ReaderPage } from "./features/reader/ReaderPage";
 import { tauriBackend, type Backend } from "./lib/backend";
 import { subscribeTauriFileDrop, type FileDropSubscription } from "./lib/fileDrop";
 import "./app.css";
@@ -10,20 +10,6 @@ import "./app.css";
 interface AppProps {
   backend?: Backend;
   subscribeFileDrop?: FileDropSubscription;
-}
-
-function ReaderPlaceholder({ paper }: { paper: PaperSummary }) {
-  return (
-    <main className="library-view reader-placeholder">
-      <p className="paper-meta">
-        {[
-          paper.authors.length > 0 ? paper.authors.join(", ") : "未知作者",
-          paper.year ?? "年份未知",
-        ].join(" · ")}
-      </p>
-      <p>阅读器将在后续版本提供。</p>
-    </main>
-  );
 }
 
 export function App({
@@ -78,22 +64,18 @@ export function App({
   }, [backend, subscribeFileDrop]);
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div>
-          <p className="eyebrow">Paper Reading Assistant</p>
-          <h1>{openedPaper ? openedPaper.title : "文库"}</h1>
-        </div>
-        {openedPaper ? (
-          <button type="button" className="secondary-button" onClick={closePaper}>
-            文库
-          </button>
-        ) : (
+    <div className={`app-shell${openedPaper ? " app-shell-reader" : ""}`}>
+      {openedPaper ? null : (
+        <header className="app-header">
+          <div>
+            <p className="eyebrow">Paper Reading Assistant</p>
+            <h1>文库</h1>
+          </div>
           <span className="paper-count" aria-live="polite">
             {papers.length} 篇论文
           </span>
-        )}
-      </header>
+        </header>
+      )}
 
       {notice ? (
         <div className="notice" role="status" aria-live="polite">
@@ -110,7 +92,12 @@ export function App({
       ) : null}
 
       {openedPaper ? (
-        <ReaderPlaceholder paper={openedPaper} />
+        <ReaderPage
+          key={openedPaper.id}
+          paper={openedPaper}
+          backend={backend}
+          onClose={closePaper}
+        />
       ) : (
         <LibraryPage backend={backend} />
       )}

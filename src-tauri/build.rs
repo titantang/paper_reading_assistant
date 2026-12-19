@@ -9,6 +9,9 @@ fn main() {
             "library_prepare_import",
             "import_paper",
             "library_update_metadata",
+            "reader_open_paper",
+            "reader_save_progress",
+            "reader_pdf_bytes",
             "job_cancel",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

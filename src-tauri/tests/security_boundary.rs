@@ -58,7 +58,7 @@ fn tauri_identifier_single_main_window_and_strict_csp() {
     assert_eq!(directives["worker-src"], vec!["'self'", "blob:"]);
     assert_eq!(
         directives["connect-src"],
-        vec!["ipc:", "http://ipc.localhost"]
+        vec!["'self'", "ipc:", "http://ipc.localhost"]
     );
     assert_eq!(directives["img-src"], vec!["'self'", "data:", "blob:"]);
     assert_eq!(directives["font-src"], vec!["'self'", "data:"]);
@@ -100,6 +100,9 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-library-prepare-import",
             "allow-import-paper",
             "allow-library-update-metadata",
+            "allow-reader-open-paper",
+            "allow-reader-save-progress",
+            "allow-reader-pdf-bytes",
             "allow-job-cancel",
         ]
     );
@@ -160,6 +163,9 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "library_prepare_import",
         "import_paper",
         "library_update_metadata",
+        "reader_open_paper",
+        "reader_save_progress",
+        "reader_pdf_bytes",
         "job_cancel",
     ] {
         assert!(
@@ -177,6 +183,9 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::library::library_prepare_import"));
     assert!(lib_rs.contains("commands::library::import_paper"));
     assert!(lib_rs.contains("commands::library::library_update_metadata"));
+    assert!(lib_rs.contains("commands::reader::reader_open_paper"));
+    assert!(lib_rs.contains("commands::reader::reader_save_progress"));
+    assert!(lib_rs.contains("commands::reader::reader_pdf_bytes"));
     assert!(lib_rs.contains("commands::jobs::job_cancel"));
     for forbidden in [
         "tauri_plugin_fs",
@@ -212,6 +221,26 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     }
     assert!(deps.contains_key("@tauri-apps/api"));
     assert!(dev_deps.contains_key("@tauri-apps/cli"));
+}
+
+#[test]
+fn reader_pdf_bytes_uses_tauri_ipc_response_and_no_asset_protocol() {
+    let source =
+        std::fs::read_to_string(manifest_dir().join("src/commands/reader.rs")).unwrap();
+    assert!(source.contains("tauri::ipc::Response"));
+    assert!(source.contains("tauri::ipc::Response::new(bytes)"));
+    assert!(!source.contains("asset://"));
+    assert!(!source.contains("asset.localhost"));
+    assert!(!source.contains("convertFileSrc"));
+    let config = read_json(&manifest_dir().join("tauri.conf.json"));
+    assert!(!config["app"]["security"]["csp"]
+        .as_str()
+        .unwrap()
+        .contains("asset:"));
+    assert!(!config["app"]["security"]["csp"]
+        .as_str()
+        .unwrap()
+        .contains("http://asset.localhost"));
 }
 
 #[test]
