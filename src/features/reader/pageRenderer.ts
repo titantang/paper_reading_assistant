@@ -16,7 +16,7 @@ export interface PdfRenderTaskLike {
 }
 
 export interface PdfPageLike {
-  getViewport(params: { scale: number }): PdfViewportLike;
+  getViewport(params: { scale: number; rotation?: number }): PdfViewportLike;
   render(params: {
     canvas: HTMLCanvasElement;
     viewport: PdfViewportLike;
@@ -66,6 +66,7 @@ export interface StartPageRenderOptions {
   pageIndex: number;
   pageElement: HTMLElement;
   displayWidth: number;
+  rotation?: number;
   deps: PageRenderDeps;
   onReady?: (info: PageRenderReadyInfo) => void;
 }
@@ -79,9 +80,21 @@ export interface StartPageRenderOptions {
 export function startPageRender(options: StartPageRenderOptions): PageRenderSession {
   const { page, pageIndex, pageElement, displayWidth, deps, onReady } = options;
   const doc = pageElement.ownerDocument;
-  const baseViewport = page.getViewport({ scale: 1 });
+  const userRotation = ((options.rotation ?? 0) % 360 + 360) % 360;
+  const rawBaseViewport = page.getViewport({ scale: 1 });
+  const baseViewport =
+    userRotation === 0
+      ? rawBaseViewport
+      : page.getViewport({
+          scale: 1,
+          rotation:
+            (((rawBaseViewport.rotation ?? 0) + userRotation) % 360 + 360) % 360,
+        });
   const scale = baseViewport.width > 0 ? displayWidth / baseViewport.width : 1;
-  const viewport = page.getViewport({ scale });
+  const viewport =
+    userRotation === 0
+      ? page.getViewport({ scale })
+      : page.getViewport({ scale, rotation: baseViewport.rotation });
   const outputScale = effectiveOutputScale(
     viewport.width,
     viewport.height,

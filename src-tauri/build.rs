@@ -39,6 +39,13 @@ fn main() {
             "translation_translate_whole_paper",
             "translation_translate_selection",
             "translation_switch_to_local_ollama",
+            "annotations_snapshot",
+            "highlight_create",
+            "highlight_update_color",
+            "highlight_set_note",
+            "highlight_delete",
+            "annotations_undo",
+            "annotations_redo",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

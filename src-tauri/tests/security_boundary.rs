@@ -130,6 +130,13 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-translation-translate-whole-paper",
             "allow-translation-translate-selection",
             "allow-translation-switch-to-local-ollama",
+            "allow-annotations-snapshot",
+            "allow-highlight-create",
+            "allow-highlight-update-color",
+            "allow-highlight-set-note",
+            "allow-highlight-delete",
+            "allow-annotations-undo",
+            "allow-annotations-redo",
         ]
     );
     let forbidden = [
@@ -207,6 +214,13 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "translation_translate_whole_paper",
         "translation_translate_selection",
         "translation_switch_to_local_ollama",
+        "annotations_snapshot",
+        "highlight_create",
+        "highlight_update_color",
+        "highlight_set_note",
+        "highlight_delete",
+        "annotations_undo",
+        "annotations_redo",
     ] {
         assert!(
             build_rs.contains(&format!("\"{command}\"")),
@@ -263,6 +277,13 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::translation::translation_translate_whole_paper"));
     assert!(lib_rs.contains("commands::translation::translation_translate_selection"));
     assert!(lib_rs.contains("commands::translation::translation_switch_to_local_ollama"));
+    assert!(lib_rs.contains("commands::annotations::annotations_snapshot"));
+    assert!(lib_rs.contains("commands::annotations::highlight_create"));
+    assert!(lib_rs.contains("commands::annotations::highlight_update_color"));
+    assert!(lib_rs.contains("commands::annotations::highlight_set_note"));
+    assert!(lib_rs.contains("commands::annotations::highlight_delete"));
+    assert!(lib_rs.contains("commands::annotations::annotations_undo"));
+    assert!(lib_rs.contains("commands::annotations::annotations_redo"));
     for forbidden in [
         "tauri_plugin_fs",
         "tauri_plugin_http",

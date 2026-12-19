@@ -1,3 +1,4 @@
+pub mod annotations;
 pub mod clock;
 pub mod commands;
 pub mod db;
@@ -85,6 +86,13 @@ pub fn run() {
             commands::translation::translation_translate_whole_paper,
             commands::translation::translation_translate_selection,
             commands::translation::translation_switch_to_local_ollama,
+            commands::annotations::annotations_snapshot,
+            commands::annotations::highlight_create,
+            commands::annotations::highlight_update_color,
+            commands::annotations::highlight_set_note,
+            commands::annotations::highlight_delete,
+            commands::annotations::annotations_undo,
+            commands::annotations::annotations_redo,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

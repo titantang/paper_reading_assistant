@@ -16,6 +16,9 @@ export interface DomRectLike {
 
 export type NormalizedPdfPoint = [number, number];
 
+/** Maximum characters of page text captured as quote selector context. */
+export const QUOTE_CONTEXT_CHARS = 32;
+
 export interface MapDomRangeParams {
   pageIndex: number;
   range: Range;
@@ -184,11 +187,21 @@ export function mapDomRangeToPageSelection(
       rects.push(normalized);
     }
   }
+  const quotePrefix = index.text.slice(
+    Math.max(0, textStart - QUOTE_CONTEXT_CHARS),
+    textStart,
+  );
+  const quoteSuffix = index.text.slice(
+    textEnd,
+    textEnd + QUOTE_CONTEXT_CHARS,
+  );
   return {
     pageIndex,
     textStart,
     textEnd,
     quoteExact,
+    quotePrefix,
+    quoteSuffix,
     rects,
   };
 }

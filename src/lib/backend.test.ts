@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { tauriBackend } from "./backend";
+import type { CreateHighlightRequest } from "../features/reader/annotations/types";
 
 describe("tauriBackend", () => {
   beforeEach(() => {
@@ -451,6 +452,54 @@ describe("tauriBackend", () => {
       "translation_switch_to_local_ollama",
       { paperId: "paper-1" },
     );
+  });
+
+  it("invokes annotation commands with camelCase payloads", async () => {
+    const paperId = "0193b1a0-0000-7000-8000-000000000001";
+    const highlightId = "0193b1a0-0000-7000-8000-000000000101";
+    invokeMock.mockResolvedValue({ paperId, highlights: [], canUndo: true, canRedo: false });
+    await tauriBackend.annotationsSnapshot(paperId);
+    expect(invokeMock).toHaveBeenLastCalledWith("annotations_snapshot", { paperId });
+
+    const createRequest: CreateHighlightRequest = {
+      paperId,
+      pageIndex: 0,
+      textStart: 0,
+      textEnd: 5,
+      quoteExact: "quote",
+      quotePrefix: "pre",
+      quoteSuffix: "post",
+      rects: [[0.1, 0.2, 0.3, 0.4]],
+      colorKey: "yellow" as const,
+      translationSnapshot: null,
+    };
+    await tauriBackend.createHighlight(createRequest);
+    expect(invokeMock).toHaveBeenLastCalledWith("highlight_create", {
+      request: createRequest,
+    });
+
+    const colorRequest = { paperId, highlightId, colorKey: "blue" as const };
+    await tauriBackend.updateHighlightColor(colorRequest);
+    expect(invokeMock).toHaveBeenLastCalledWith("highlight_update_color", {
+      request: colorRequest,
+    });
+
+    const noteRequest = { paperId, highlightId, bodyMarkdown: "note" };
+    await tauriBackend.setHighlightNote(noteRequest);
+    expect(invokeMock).toHaveBeenLastCalledWith("highlight_set_note", {
+      request: noteRequest,
+    });
+
+    const deleteRequest = { paperId, highlightId };
+    await tauriBackend.deleteHighlight(deleteRequest);
+    expect(invokeMock).toHaveBeenLastCalledWith("highlight_delete", {
+      request: deleteRequest,
+    });
+
+    await tauriBackend.annotationsUndo(paperId);
+    expect(invokeMock).toHaveBeenLastCalledWith("annotations_undo", { paperId });
+    await tauriBackend.annotationsRedo(paperId);
+    expect(invokeMock).toHaveBeenLastCalledWith("annotations_redo", { paperId });
   });
 
   it("updates metadata through the allowlisted command", async () => {

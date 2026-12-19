@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-annotations-snapshot"
+description = "Enables the annotations_snapshot command without any pre-configured scope."
+commands.allow = ["annotations_snapshot"]
+
+[[permission]]
+identifier = "deny-annotations-snapshot"
+description = "Denies the annotations_snapshot command without any pre-configured scope."
+commands.deny = ["annotations_snapshot"]

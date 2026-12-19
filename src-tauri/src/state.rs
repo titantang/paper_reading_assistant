@@ -1,5 +1,6 @@
 //! Process-wide Tauri state owned by Rust.
 
+use crate::annotations::AnnotationHistory;
 use crate::db::Database;
 use crate::error::AppError;
 use crate::jobs::JobRegistry;
@@ -17,6 +18,7 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     pub providers: Arc<ProviderRegistry>,
     pub translation_concurrency: Arc<TranslationConcurrency>,
+    pub annotations: Arc<AnnotationHistory>,
 }
 
 impl AppState {
@@ -45,6 +47,7 @@ impl AppState {
             secrets,
             providers,
             translation_concurrency: Arc::new(TranslationConcurrency::default()),
+            annotations: Arc::new(AnnotationHistory::new()),
         })
     }
 }

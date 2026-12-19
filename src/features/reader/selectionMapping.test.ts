@@ -93,6 +93,8 @@ describe("DOM selection to page-level selection mapping", () => {
     expect(selection!.textStart).toBe(3);
     expect(selection!.textEnd).toBe(16);
     expect(selection!.quoteExact).toBe("ention is all");
+    expect(selection!.quotePrefix).toBe("Att");
+    expect(selection!.quoteSuffix).toBe(" you need.");
     expect(selection!.rects).toHaveLength(2);
     expect(selection!.rects[0][0]).toBeCloseTo(0.1, 6);
     expect(selection!.rects[0][1]).toBeCloseTo(1 - 120 / 900, 6);

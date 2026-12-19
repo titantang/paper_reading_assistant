@@ -23,6 +23,12 @@ import {
   type PdfViewportLike,
 } from "./pageRenderer";
 import { mapDomRangeToPageSelection } from "./selectionMapping";
+import { HighlightOverlay } from "./annotations/HighlightOverlay";
+import {
+  SELECTION_SCOPE_ERROR,
+  selectionSpansMultipleColumns,
+} from "./annotations/selectionScope";
+import type { Highlight } from "./annotations/types";
 import { loadOrExtractTextModel } from "./text/extraction";
 import type { PdfTextDocumentLike } from "./text/extraction";
 import type { DocumentTextModel } from "./text/types";
@@ -90,6 +96,12 @@ export interface PdfViewerProps {
   translationStates?: TranslationStateMap;
   onRetryBlock?: (blockId: string) => void;
   onToggleBlockExpanded?: (blockId: string) => void;
+  /** Highlight snapshot for source-anchored marks. */
+  highlights?: readonly Highlight[];
+  onSelectHighlight?: (highlightId: string) => void;
+  onSelectionRejected?: (message: string | null) => void;
+  /** Session-only page rotation in degrees (0/90/180/270). */
+  rotation?: number;
 }
 
 function viewportHeightOf(element: HTMLElement): number {
@@ -140,6 +152,10 @@ export function PdfViewer({
   translationStates,
   onRetryBlock,
   onToggleBlockExpanded,
+  highlights = [],
+  onSelectHighlight,
+  onSelectionRejected,
+  rotation = 0,
 }: PdfViewerProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -187,12 +203,17 @@ export function PdfViewer({
     pageOffset: initialPageOffset,
   });
   const lastSelectionKeyRef = useRef("");
+  const textModelRef = useRef<DocumentTextModel | null>(textModel);
+  textModelRef.current = textModel;
+  const rotationRef = useRef(rotation);
+  rotationRef.current = rotation;
 
   const callbacksRef = useRef({
     onProgressChange,
     onDocumentLoaded,
     onSelectionChange,
     onTextModelLoaded,
+    onSelectionRejected,
     onError,
   });
   callbacksRef.current = {
@@ -200,6 +221,7 @@ export function PdfViewer({
     onDocumentLoaded,
     onSelectionChange,
     onTextModelLoaded,
+    onSelectionRejected,
     onError,
   };
 
@@ -395,9 +417,16 @@ export function PdfViewer({
   }, []);
 
   const pageWidth = displayPageWidth(viewportWidth, zoom);
+  const displayPageSizes = useMemo(
+    () =>
+      Math.abs(rotation) % 180 === 90
+        ? pageSizes.map((size) => ({ width: size.height, height: size.width }))
+        : pageSizes,
+    [pageSizes, rotation],
+  );
   const layout = useMemo(
-    () => computePageLayouts(pageSizes, pageWidth),
-    [pageSizes, pageWidth],
+    () => computePageLayouts(displayPageSizes, pageWidth),
+    [displayPageSizes, pageWidth],
   );
   layoutsRef.current = layout;
 
@@ -422,6 +451,7 @@ export function PdfViewer({
           pageIndex: index,
           pageElement,
           displayWidth: displayWidthRef.current,
+          rotation: rotationRef.current,
           deps: {
             createTextLayer: ({ textContentSource, container, viewport }) =>
               new api.TextLayer({
@@ -644,25 +674,139 @@ export function PdfViewer({
       lastSelectionKeyRef.current = key;
       callbacksRef.current.onSelectionChange?.(selection);
     };
-    const handleSelection = () => {
-      const host = hostRef.current;
-      if (!host) {
-        return;
+    const host = hostRef.current;
+    if (!host) {
+      return;
+    }
+    const rejectSelection = (message: string) => {
+      callbacksRef.current.onSelectionRejected?.(message);
+      emitSelection(null);
+    };
+
+    let blockRejectedMessage: string | null = null;
+    const mapTranslationBlockSelection = (
+      range: Range,
+    ): PageTextSelection | null => {
+      const findBlockAncestor = (
+        node: Node,
+      ): { blockId: string; pageIndex: number } | null => {
+        let current: Node | null =
+          node.nodeType === 3 ? node.parentNode : node;
+        while (current && current !== host) {
+          if (current instanceof HTMLElement) {
+            const blockId = current.dataset.blockId;
+            const pageElement = current.closest(
+              ".translation-page-overlay",
+            ) as HTMLElement | null;
+            const pageIndex = pageElement?.dataset.pageIndex;
+            if (blockId && pageIndex !== undefined) {
+              return { blockId, pageIndex: Number(pageIndex) };
+            }
+          }
+          current = current.parentNode;
+        }
+        return null;
+      };
+      const startBlock = findBlockAncestor(range.startContainer);
+      const endBlock = findBlockAncestor(range.endContainer);
+      if (!startBlock || !endBlock) {
+        return null;
       }
+      if (startBlock.pageIndex !== endBlock.pageIndex) {
+        blockRejectedMessage = SELECTION_SCOPE_ERROR;
+        return null;
+      }
+      const pageIndex = startBlock.pageIndex;
+      const pageModel = textModelRef.current?.pages.find(
+        (page) => page.pageIndex === pageIndex,
+      );
+      if (!pageModel) {
+        return null;
+      }
+      const startIndex = pageModel.blocks.findIndex(
+        (block) => block.id === startBlock.blockId,
+      );
+      const endIndex = pageModel.blocks.findIndex(
+        (block) => block.id === endBlock.blockId,
+      );
+      if (startIndex === -1 || endIndex === -1) {
+        return null;
+      }
+      const first = Math.min(startIndex, endIndex);
+      const last = Math.max(startIndex, endIndex);
+      const blocks = pageModel.blocks.slice(first, last + 1);
+      if (blocks.length === 0) {
+        return null;
+      }
+      const columns = new Set(blocks.map((block) => block.column ?? 0));
+      if (columns.size > 1) {
+        blockRejectedMessage = SELECTION_SCOPE_ERROR;
+        return null;
+      }
+      const quoteExact = blocks.map((block) => block.text).join("");
+      if (quoteExact.trim().length === 0) {
+        return null;
+      }
+      const context = selectionContextsRef.current.get(pageIndex);
+      const pageText = context ? context.textItems.join("") : "";
+      const foundStart = pageText.indexOf(blocks[0].text);
+      let textStart = 0;
+      let textEnd = quoteExact.length;
+      let quotePrefix = "";
+      let quoteSuffix = "";
+      if (foundStart !== -1) {
+        textStart = foundStart;
+        textEnd = foundStart + quoteExact.length;
+        quotePrefix = pageText.slice(Math.max(0, textStart - 32), textStart);
+        quoteSuffix = pageText.slice(textEnd, textEnd + 32);
+      }
+      const rects = blocks
+        .map((block) => block.bbox)
+        .filter((bbox): bbox is [number, number, number, number] => Boolean(bbox));
+      return {
+        pageIndex,
+        textStart,
+        textEnd,
+        quoteExact,
+        quotePrefix,
+        quoteSuffix,
+        rects,
+      };
+    };
+
+    const handleSelection = () => {
       const selection = window.getSelection();
       if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+        callbacksRef.current.onSelectionRejected?.(null);
         emitSelection(null);
         return;
       }
       const range = selection.getRangeAt(0);
+      const startPage = findPageElement(range.startContainer, host);
+      const endPage = findPageElement(range.endContainer, host);
+      if (startPage && endPage && startPage !== endPage) {
+        rejectSelection(SELECTION_SCOPE_ERROR);
+        return;
+      }
       const pageElement = findPageElement(range.commonAncestorContainer, host);
       if (!pageElement) {
-        emitSelection(null);
+        blockRejectedMessage = null;
+        const blockSelection = mapTranslationBlockSelection(range);
+        if (blockRejectedMessage) {
+          rejectSelection(blockRejectedMessage);
+        } else if (blockSelection) {
+          callbacksRef.current.onSelectionRejected?.(null);
+          emitSelection(blockSelection);
+        } else {
+          callbacksRef.current.onSelectionRejected?.(null);
+          emitSelection(null);
+        }
         return;
       }
       const pageIndex = Number(pageElement.dataset.pageIndex);
       const context = selectionContextsRef.current.get(pageIndex);
       if (!context) {
+        callbacksRef.current.onSelectionRejected?.(null);
         emitSelection(null);
         return;
       }
@@ -683,6 +827,19 @@ export function PdfViewer({
           ];
         },
       });
+      if (!mapped) {
+        callbacksRef.current.onSelectionRejected?.(null);
+        emitSelection(null);
+        return;
+      }
+      const pageModel = textModelRef.current?.pages.find(
+        (page) => page.pageIndex === pageIndex,
+      );
+      if (selectionSpansMultipleColumns(mapped, pageModel)) {
+        rejectSelection(SELECTION_SCOPE_ERROR);
+        return;
+      }
+      callbacksRef.current.onSelectionRejected?.(null);
       emitSelection(mapped);
     };
     document.addEventListener("selectionchange", handleSelection);
@@ -721,8 +878,18 @@ export function PdfViewer({
               pages={textModel.pages}
               states={translationStates}
               viewMode={viewMode}
+              rotation={rotation}
               onRetryBlock={onRetryBlock}
               onToggleExpanded={onToggleBlockExpanded}
+            />
+          ) : null}
+          {docState === "ready" && highlights.length > 0 ? (
+            <HighlightOverlay
+              layout={layout}
+              highlights={highlights}
+              viewMode={viewMode}
+              rotation={rotation}
+              onSelectHighlight={onSelectHighlight}
             />
           ) : null}
         </div>

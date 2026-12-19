@@ -17,9 +17,11 @@
 - **ticket 07（#23）按页沉浸式翻译流水线**：阅读器内 `翻译本页` 按需翻译当前可见页，滚动时低优先级预取下一页；`原文 / 双语 / 译文` 仍只改变呈现，打开论文与切换视图不触发翻译；通用设置提供默认关闭的「打开论文时自动翻译当前页」可选开关。Rust 侧确定性块策略（翻译标题/摘要/章节标题/正文/caption/脚注；公式、图表内部、代码、参考文献、页眉页脚、纯数字/引用块与目标语言块硬跳过且绝不进入 Provider 请求；扫描页明示跳过）、行内数学/引用占位符保护与令牌计数校验、8–20 短块或约 2–4k token 批处理、按稳定 `blockId` 的严格 JSON 校验（OpenAI/Anthropic strict JSON Schema，DeepSeek `json_object` + JSON 示例）与仅对受影响块的有限校验重试、云端 2 / 本地 1 并发上限、仅瞬态失败自动退避重试（遵守 `Retry-After`）、取消、披露门禁与不静默回退；成功译文按完整内容哈希键（`file_sha256`、`block_id`、源文本哈希、源/目标语言、provider/model、prompt/glossary 版本）写入 `translation_entries`，保留多 Provider/模型变体。阅读器页内覆盖层在源 Text Block 范围内逐块显示 `queued / loading / translated / error(+重试) / skipped(原因)`，长译文可展开/在块内滚动，并提供阅读顺序侧栏回退；翻译触发/进度区常驻显示 Provider、模型与本地/云端徽章，首次云端请求前经过披露确认模态。开发/测试构建提供确定性 mock Provider 验证首批译文上屏。
 - **ticket 08（#24）整篇翻译、选区翻译与自动翻译控制**：`翻译整篇` 在发出任何请求前弹出显式确认对话框，展示页数、Text Block 总数/可翻译/已缓存/待翻译/跳过计数（可选地在通用设置中配置 USD / 百万 token 输入与输出价格后展示费用估算），确认后才开始。整篇翻译在单一可暂停/取消任务下按页执行；暂停或取消会中断在途请求但保留已完成的 Translation Entry，再次开始（暂停后点 `继续翻译` 或重新确认 `翻译整篇`）复用缓存续跑且不重复请求已成功块。阅读器选区工具条接入 `翻译选区`，按需调用翻译路由并临时展示结果，不触发页面翻译请求、不写回 Text Block 译文、不读写 Translation Entries；选区翻译同样经过云端披露门禁并支持显式 `重试`。云端失败后仅提供显式 `重试` 或（已保存并启用本地 Ollama 且已知模型时）显式 `切换到本地 Ollama`；切换仅更新翻译默认，不改解释默认，任何失败都不自动切换 Provider 或自动重放。通用设置继续提供默认关闭的「打开论文时自动翻译当前页」，只影响打开 Paper 时的当前页行为。
 
+- **ticket 09（#25）Highlight、Highlight Note、锚定与撤销/重做**：单页内任意多行（含跨相邻 Text Block）文本可创建 Highlight；跨栏/跨页 Selection 在 WebView 选区映射阶段被拒绝并提示「请分开选择」。选区工具条提供 5 色高亮、`翻译选区` 与 `附加笔记`；颜色只持久化稳定 key（`yellow/green/blue/pink/purple`，无语义、无 hex），可随时改色。锚点保存页级 0-based `text_start`/`text_end`、`quote_exact`、`quote_prefix/suffix` 与归一化 PDF 空间 rects（0..1、原点左下、未旋转，绝不保存屏幕坐标）；缩放、窗口调整、旋转（阅读器提供会话内旋转）与切换 Translation Mode 时均从归一化锚点重投影；Translated 模式下 Highlight 覆盖层仍显示在译文块之上并保持源文本/源 quote 锚定，在译文模式创建也映射到源 Text Block 并保存源 quote，译文块已翻译时记录 Translation Entry 的译文快照。点击高亮或叠加区域最上层高亮打开 popover：显示原文引文、可选译文快照、单个 Highlight Note 文本域（防抖自动保存，空内容删除 `highlight_notes` 行），动作含改色、复制页链接与删除；完全相同的选区复用已有 Highlight（唯一索引），部分重叠按确定 z-order 顶层命中。Rust 侧 `annotations` 模块是唯一 mutation service：SQLite 为唯一事实源、PDF 只读不写入原生标注；删除 Highlight 在单事务中级联删除 Highlight Note、关联 AI Excerpts 与锚定 AI Threads/Messages，撤销/重做以行快照原子恢复并保留原 ID/时间戳。撤销栈位于 Rust 进程内存（按 Paper 每会话保留最近 100 步，≥50 步），覆盖创建/删除/改色/笔记编辑；前端 `⌘Z`/`⇧⌘Z` 触发 Rust undo/redo，聚焦输入框时保留原生文本撤销，译文与 AI 消息不入栈。IPC 命令：`annotations_snapshot`、`highlight_create`、`highlight_update_color`、`highlight_set_note`、`highlight_delete`、`annotations_undo`、`annotations_redo`。
+
 **尚未实现**：
 
-- 高亮与标注（含 Selection 工具条的高亮/笔记动作）、AI 解释界面、Obsidian 写入、备份/恢复尚未实现；设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
+- 高亮 popover 的 `问 AI` 入口（由 ticket 10 接入）、AI 解释界面、Obsidian 写入、备份/恢复尚未实现；设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
 
 规划与决策记录在 GitHub Issues：
 
@@ -54,6 +56,8 @@ Text Block 提取实现位于 `src/features/reader/text/`：PDF.js 适配器把 
 
 按页与整篇翻译实现位于 Rust `src-tauri/src/translation/`（`policy.rs` 块策略/语言检测/占位符、`batch.rs` 批处理规划、`pipeline.rs` 预检/并发/校验重试/缓存/逐页与整篇流水线/本地 Ollama 显式切换、`selection.rs` 选区临时翻译）与前端 `src/features/reader/translation/`（`state.ts` 逐块状态、`TranslationOverlay.tsx` 源块覆盖层）；`ReaderPage` 负责触发、整篇确认/暂停/取消/续跑、滚动预取队列、选区工具条与临时结果、披露门禁、Provider 徽章、云端失败动作与阅读顺序侧栏。IPC 命令为 `translation_route`、`translation_cached_page`（只读缓存、不发起网络请求）、`translation_translate_page`（`Channel<TranslationEvent>` 渐进事件）、`translation_cancel`、`translation_pause`、`translation_whole_paper_plan`（只读页/块计数与可选费用估算）、`translation_translate_whole_paper`（`Channel<WholePaperEvent>`）、`translation_translate_selection`（不读写缓存）与 `translation_switch_to_local_ollama`（显式切换翻译默认）；翻译缓存查找/写入复用 `translation_entries` 与 `translation::lookup_translation` / `store_translation`。通用设置新增可选的 `translationInputPricePerMillion` / `translationOutputPricePerMillion`，仅用于整篇翻译确认中的费用估算。
 
+Highlight/Highlight Note 实现位于 Rust `src-tauri/src/annotations.rs`（mutation service、校验、级联删除行快照与 undo/redo，命令封装在 `src-tauri/src/commands/annotations.rs`）与前端 `src/features/reader/annotations/`（`HighlightOverlay.tsx` 归一化 rect 投影与 z-order 命中、`HighlightPopover.tsx` 防抖笔记 autosave、`geometry.ts` 支持旋转重投影、`selectionScope.ts` 跨栏检测、`types.ts` DTO）；`PdfViewer` 扩展了选区拒绝回调、译文块选区回退到源块与 Highlight 覆盖层，`ReaderPage` 负责 Selection 工具条、popover、`⌘Z`/`⇧⌘Z` 全局快捷键（输入框内不拦截）与标注快照状态；`selectionMapping.ts` 在 0-based 页偏移之外计算 `quotePrefix`/`quoteSuffix`。Rust 集成测试见 `src-tauri/tests/annotations.rs`，前端测试见 `src/features/reader/readerAnnotations.test.tsx`、`annotations/*.test.*`。
+
 ## MVP 目标功能
 
 当前状态见上文；以下为 MVP 整体目标范围，未完成部分仍待后续 tickets 实现。
@@ -72,7 +76,7 @@ Text Block 提取实现位于 `src/features/reader/text/`：PDF.js 适配器把 
 | 方面 | 方向 | 当前状态 |
 | --- | --- | --- |
 | 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite 8 + Zustand 5（macOS 优先，保持跨平台可能） | 已实现 |
-| PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） | 阅读器与 Text Block 提取/缓存已实现 |
+| PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） | 阅读器、Text Block 提取/缓存与 Highlight 源锚定覆盖层已实现 |
 | 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` | 已实现 |
 | AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain | Provider、译文缓存、按页与整篇沉浸式翻译（确认/暂停/取消/缓存续跑/费用估算）、选区临时翻译与显式本地 Ollama 切换已实现；AI 解释待实现 |
 | Obsidian | Rust 后端直接读写 vault 文件；`NSFileCoordinator` 协调原子写、hash / `NSFileVersion` 冲突检测 | 未实现（仅模块占位） |

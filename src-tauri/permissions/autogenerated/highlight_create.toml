@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-highlight-create"
+description = "Enables the highlight_create command without any pre-configured scope."
+commands.allow = ["highlight_create"]
+
+[[permission]]
+identifier = "deny-highlight-create"
+description = "Denies the highlight_create command without any pre-configured scope."
+commands.deny = ["highlight_create"]

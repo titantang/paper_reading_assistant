@@ -37,6 +37,8 @@ export interface PageTextSelection {
   textStart: number;
   textEnd: number;
   quoteExact: string;
+  quotePrefix?: string;
+  quoteSuffix?: string;
   rects: NormalizedRect[];
 }
 

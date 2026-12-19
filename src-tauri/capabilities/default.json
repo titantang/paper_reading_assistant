@@ -41,6 +41,13 @@
     "allow-translation-whole-paper-plan",
     "allow-translation-translate-whole-paper",
     "allow-translation-translate-selection",
-    "allow-translation-switch-to-local-ollama"
+    "allow-translation-switch-to-local-ollama",
+    "allow-annotations-snapshot",
+    "allow-highlight-create",
+    "allow-highlight-update-color",
+    "allow-highlight-set-note",
+    "allow-highlight-delete",
+    "allow-annotations-undo",
+    "allow-annotations-redo"
   ]
 }

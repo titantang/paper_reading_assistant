@@ -12,6 +12,13 @@ import type {
   ReadingProgress,
   SaveReadingProgressRequest,
 } from "../features/reader/types";
+import type {
+  AnnotationSnapshot,
+  CreateHighlightRequest,
+  DeleteHighlightRequest,
+  SetHighlightNoteRequest,
+  UpdateHighlightColorRequest,
+} from "../features/reader/annotations/types";
 import type { DocumentTextModel } from "../features/reader/text/types";
 import type {
   CachedPageTranslations,
@@ -99,6 +106,19 @@ export interface Backend {
   translationSwitchToLocalOllama(
     paperId: string,
   ): Promise<TranslationRouteInfo>;
+  annotationsSnapshot(paperId: string): Promise<AnnotationSnapshot>;
+  createHighlight(request: CreateHighlightRequest): Promise<AnnotationSnapshot>;
+  updateHighlightColor(
+    request: UpdateHighlightColorRequest,
+  ): Promise<AnnotationSnapshot>;
+  setHighlightNote(
+    request: SetHighlightNoteRequest,
+  ): Promise<AnnotationSnapshot>;
+  deleteHighlight(
+    request: DeleteHighlightRequest,
+  ): Promise<AnnotationSnapshot>;
+  annotationsUndo(paperId: string): Promise<AnnotationSnapshot>;
+  annotationsRedo(paperId: string): Promise<AnnotationSnapshot>;
 }
 
 export const tauriBackend: Backend = {
@@ -195,4 +215,18 @@ export const tauriBackend: Backend = {
     invoke<TranslationRouteInfo>("translation_switch_to_local_ollama", {
       paperId,
     }),
+  annotationsSnapshot: (paperId) =>
+    invoke<AnnotationSnapshot>("annotations_snapshot", { paperId }),
+  createHighlight: (request) =>
+    invoke<AnnotationSnapshot>("highlight_create", { request }),
+  updateHighlightColor: (request) =>
+    invoke<AnnotationSnapshot>("highlight_update_color", { request }),
+  setHighlightNote: (request) =>
+    invoke<AnnotationSnapshot>("highlight_set_note", { request }),
+  deleteHighlight: (request) =>
+    invoke<AnnotationSnapshot>("highlight_delete", { request }),
+  annotationsUndo: (paperId) =>
+    invoke<AnnotationSnapshot>("annotations_undo", { paperId }),
+  annotationsRedo: (paperId) =>
+    invoke<AnnotationSnapshot>("annotations_redo", { paperId }),
 };

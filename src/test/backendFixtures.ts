@@ -21,6 +21,14 @@ import type {
   SaveReadingProgressRequest,
 } from "../features/reader/types";
 import type {
+  AnnotationSnapshot,
+  CreateHighlightRequest,
+  DeleteHighlightRequest,
+  Highlight,
+  SetHighlightNoteRequest,
+  UpdateHighlightColorRequest,
+} from "../features/reader/annotations/types";
+import type {
   CachedPageTranslations,
   SelectionTranslationResult,
   TranslatePageRequest,
@@ -376,6 +384,16 @@ export function makeSnapshot(
 export function makeBackend(overrides: Partial<Backend> = {}): Backend {
   const snapshot = makeSnapshot();
   let general = makeGeneralSettings();
+  let annotationHighlights: Highlight[] = [];
+  let annotationCounter = 100;
+  let canUndo = false;
+  let canRedo = false;
+  const annotationSnapshot = (): AnnotationSnapshot => ({
+    paperId: "0193b1a0-0000-7000-8000-000000000001",
+    highlights: annotationHighlights,
+    canUndo,
+    canRedo,
+  });
   return {
     listLibrary: async () => ({ papers: [] }),
     pickPdf: async () => null,
@@ -614,6 +632,83 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       _request: TranslateSelectionRequest,
     ): Promise<SelectionTranslationResult> => makeSelectionTranslationResult(),
     translationSwitchToLocalOllama: async () => makeTranslationRoute(),
+    annotationsSnapshot: async () => annotationSnapshot(),
+    createHighlight: async (request: CreateHighlightRequest) => {
+      const existing = annotationHighlights.find(
+        (item) =>
+          item.paperId === request.paperId &&
+          item.pageIndex === request.pageIndex &&
+          item.textStart === request.textStart &&
+          item.textEnd === request.textEnd,
+      );
+      if (!existing) {
+        annotationCounter += 1;
+        const id = `0193b1a0-0000-7000-8000-${String(annotationCounter).padStart(12, "0")}`;
+        annotationHighlights = [
+          ...annotationHighlights,
+          {
+            id,
+            paperId: request.paperId,
+            pageIndex: request.pageIndex,
+            textStart: request.textStart,
+            textEnd: request.textEnd,
+            quoteExact: request.quoteExact,
+            quotePrefix: request.quotePrefix,
+            quoteSuffix: request.quoteSuffix,
+            rects: request.rects,
+            colorKey: request.colorKey,
+            translationSnapshot: request.translationSnapshot,
+            anchorStatus: "valid",
+            note: null,
+            createdAt: "2026-12-19T00:00:00.000Z",
+            updatedAt: "2026-12-19T00:00:00.000Z",
+          },
+        ];
+        canUndo = true;
+        canRedo = false;
+      }
+      return annotationSnapshot();
+    },
+    updateHighlightColor: async (request: UpdateHighlightColorRequest) => {
+      annotationHighlights = annotationHighlights.map((item) =>
+        item.id === request.highlightId
+          ? { ...item, colorKey: request.colorKey }
+          : item,
+      );
+      canUndo = true;
+      canRedo = false;
+      return annotationSnapshot();
+    },
+    setHighlightNote: async (request: SetHighlightNoteRequest) => {
+      annotationHighlights = annotationHighlights.map((item) =>
+        item.id === request.highlightId
+          ? {
+              ...item,
+              note: request.bodyMarkdown.trim()
+                ? {
+                    bodyMarkdown: request.bodyMarkdown,
+                    createdAt:
+                      item.note?.createdAt ?? "2026-12-19T00:00:01.000Z",
+                    updatedAt: "2026-12-19T00:00:02.000Z",
+                  }
+                : null,
+            }
+          : item,
+      );
+      canUndo = true;
+      canRedo = false;
+      return annotationSnapshot();
+    },
+    deleteHighlight: async (request: DeleteHighlightRequest) => {
+      annotationHighlights = annotationHighlights.filter(
+        (item) => item.id !== request.highlightId,
+      );
+      canUndo = true;
+      canRedo = false;
+      return annotationSnapshot();
+    },
+    annotationsUndo: async () => annotationSnapshot(),
+    annotationsRedo: async () => annotationSnapshot(),
     ...overrides,
   };
 }

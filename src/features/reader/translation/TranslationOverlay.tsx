@@ -1,4 +1,5 @@
 import type { PageLayouts } from "../pageLayout";
+import { projectNormalizedRect } from "../annotations/geometry";
 import type { PageTextModel, TextBlock } from "../text/types";
 import type { ViewMode } from "../types";
 import type { BlockTranslationState, TranslationStateMap } from "./types";
@@ -8,6 +9,7 @@ interface TranslationOverlayProps {
   pages: readonly PageTextModel[];
   states: TranslationStateMap;
   viewMode: ViewMode;
+  rotation?: number;
   onRetryBlock?: (blockId: string) => void;
   onToggleExpanded?: (blockId: string) => void;
 }
@@ -34,6 +36,7 @@ function TranslationBlockOverlay({
   state,
   pageWidth,
   pageHeight,
+  rotation,
   onRetryBlock,
   onToggleExpanded,
 }: {
@@ -41,14 +44,15 @@ function TranslationBlockOverlay({
   state: BlockTranslationState;
   pageWidth: number;
   pageHeight: number;
+  rotation?: number;
   onRetryBlock?: (blockId: string) => void;
   onToggleExpanded?: (blockId: string) => void;
 }) {
-  const [x0, y0, x1, y1] = block.bbox;
-  const left = x0 * pageWidth;
-  const width = Math.max((x1 - x0) * pageWidth, 24);
-  const height = Math.max((y1 - y0) * pageHeight, 16);
-  const top = (1 - y1) * pageHeight;
+  const box = projectNormalizedRect(block.bbox, pageWidth, pageHeight, rotation ?? 0);
+  const left = box.left;
+  const width = Math.max(box.width, 24);
+  const height = Math.max(box.height, 16);
+  const top = box.top;
   const lineHeight = height / Math.max(block.lineCount, 1);
   const fontSize = Math.min(15, Math.max(9, lineHeight * 0.62));
   const translatedText = state.translatedText ?? "";
@@ -134,6 +138,7 @@ export function TranslationOverlay({
   pages,
   states,
   viewMode,
+  rotation = 0,
   onRetryBlock,
   onToggleExpanded,
 }: TranslationOverlayProps) {
@@ -180,6 +185,7 @@ export function TranslationOverlay({
                 state={states[block.id]}
                 pageWidth={pageWidth}
                 pageHeight={metrics.height}
+                rotation={rotation}
                 onRetryBlock={onRetryBlock}
                 onToggleExpanded={onToggleExpanded}
               />

@@ -6,6 +6,14 @@ import { useLibraryStore } from "../library/libraryStore";
 import { PrivacyDisclosureModal } from "../settings/PrivacyDisclosureModal";
 import type { ProviderSummary } from "../settings/types";
 import { PdfViewer } from "./PdfViewer";
+import { HighlightPopover } from "./annotations/HighlightPopover";
+import {
+  HIGHLIGHT_COLOR_KEYS,
+  HIGHLIGHT_COLOR_LABELS,
+  type AnnotationSnapshot,
+  type Highlight,
+  type HighlightColorKey,
+} from "./annotations/types";
 import type { DocumentTextModel, TextBlockKind } from "./text/types";
 import { translationPolicyForKind } from "./text/policy";
 import {
@@ -120,6 +128,47 @@ interface SelectionTranslationState {
   error: AppErrorEnvelope | null;
 }
 
+function findHighlightForSelection(
+  snapshot: AnnotationSnapshot | null,
+  paperId: string,
+  selection: PageTextSelection,
+): Highlight | null {
+  if (!snapshot) return null;
+  return (
+    snapshot.highlights.find(
+      (highlight) =>
+        highlight.paperId === paperId &&
+        highlight.pageIndex === selection.pageIndex &&
+        highlight.textStart === selection.textStart &&
+        highlight.textEnd === selection.textEnd,
+    ) ?? null
+  );
+}
+
+function translationSnapshotForSelection(
+  selection: PageTextSelection,
+  page: { blocks: Array<{ id: string; text: string }> } | null | undefined,
+  states: TranslationStateMap,
+): string | null {
+  if (!page) return null;
+  const quote = selection.quoteExact.trim();
+  if (!quote) return null;
+  for (const block of page.blocks) {
+    const state = states[block.id];
+    if (state?.status !== "translated" || !state.translatedText) continue;
+    const blockText = block.text.trim();
+    if (
+      blockText.length > 0 &&
+      (blockText === quote ||
+        blockText.includes(quote) ||
+        quote.includes(blockText))
+    ) {
+      return state.translatedText;
+    }
+  }
+  return null;
+}
+
 export interface ReaderPageProps {
   paper: PaperSummary;
   backend: Backend;
@@ -175,6 +224,19 @@ export function ReaderPage({
   const [selectionTranslation, setSelectionTranslation] =
     useState<SelectionTranslationState | null>(null);
   const [switchingProvider, setSwitchingProvider] = useState(false);
+  const [annotations, setAnnotations] = useState<AnnotationSnapshot | null>(null);
+  const [annotationError, setAnnotationError] =
+    useState<AppErrorEnvelope | null>(null);
+  const [annotationBusy, setAnnotationBusy] = useState(false);
+  const [annotationNotice, setAnnotationNotice] = useState<string | null>(null);
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
+    null,
+  );
+  const [autoFocusNote, setAutoFocusNote] = useState(false);
+  const [selectionRejected, setSelectionRejected] = useState<string | null>(
+    null,
+  );
+  const [pageRotation, setPageRotation] = useState<0 | 90 | 180 | 270>(0);
 
   const progressRef = useRef<ReadingProgress | null>(null);
   const dirtyRef = useRef(false);
@@ -200,12 +262,17 @@ export function ReaderPage({
   const selectionTranslationSeqRef = useRef(0);
   const selectionTranslationRef = useRef<SelectionTranslationState | null>(null);
   const wholeRunStateRef = useRef<WholePaperRunState | null>(null);
+  const annotationsRef = useRef<AnnotationSnapshot | null>(null);
+  const annotationChainRef = useRef<Promise<void>>(Promise.resolve());
+  const annotationRequestSeqRef = useRef(0);
+  const annotationAppliedSeqRef = useRef(0);
 
   textModelRef.current = textModel;
   translationRouteRef.current = translationRoute;
   translationStatesRef.current = translationStates;
   wholeRunStateRef.current = wholeRun;
   selectionTranslationRef.current = selectionTranslation;
+  annotationsRef.current = annotations;
 
   const applyProgressState = useCallback((next: ReadingProgress | null) => {
     progressRef.current = next;
@@ -527,6 +594,17 @@ export function ReaderPage({
     setWholeRun(null);
     setSelectionTranslation(null);
     setSwitchingProvider(false);
+    setAnnotations(null);
+    annotationsRef.current = null;
+    setAnnotationError(null);
+    setAnnotationBusy(false);
+    setAnnotationNotice(null);
+    setActiveHighlightId(null);
+    setAutoFocusNote(false);
+    setSelectionRejected(null);
+    annotationRequestSeqRef.current = 0;
+    annotationAppliedSeqRef.current = 0;
+    annotationChainRef.current = Promise.resolve();
     wholePlanSeqRef.current += 1;
     selectionTranslationSeqRef.current += 1;
     wholeActiveRef.current = false;
@@ -1062,6 +1140,313 @@ export function ReaderPage({
     }
   };
 
+  // Load persisted Highlights and Highlight Notes for this Paper.
+  useEffect(() => {
+    let cancelled = false;
+    backend
+      .annotationsSnapshot(paper.id)
+      .then((snapshot) => {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          annotationRequestSeqRef.current !== 0
+        ) {
+          return;
+        }
+        annotationsRef.current = snapshot;
+        setAnnotations(snapshot);
+        setAnnotationError(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled || !mountedRef.current) return;
+        setAnnotationError(normalizeError(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, paper.id]);
+
+  const enqueueAnnotation = useCallback(
+    (task: () => Promise<AnnotationSnapshot>): Promise<AnnotationSnapshot | null> => {
+      const seq = ++annotationRequestSeqRef.current;
+      const run = annotationChainRef.current.then(async () => {
+        try {
+          const snapshot = await task();
+          if (!mountedRef.current) return null;
+          if (seq >= annotationAppliedSeqRef.current) {
+            annotationAppliedSeqRef.current = seq;
+            annotationsRef.current = snapshot;
+            setAnnotations(snapshot);
+            setAnnotationError(null);
+          }
+          return snapshot;
+        } catch (error: unknown) {
+          if (mountedRef.current) {
+            setAnnotationError(normalizeError(error));
+          }
+          throw error;
+        }
+      });
+      annotationChainRef.current = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    },
+    [],
+  );
+
+  const activeHighlight = useMemo(
+    () =>
+      annotations?.highlights.find((item) => item.id === activeHighlightId) ??
+      null,
+    [activeHighlightId, annotations],
+  );
+
+  useEffect(() => {
+    if (
+      activeHighlightId &&
+      annotations &&
+      !annotations.highlights.some((item) => item.id === activeHighlightId)
+    ) {
+      setActiveHighlightId(null);
+      setAutoFocusNote(false);
+    }
+  }, [activeHighlightId, annotations]);
+
+  const handleCreateHighlight = useCallback(
+    async (colorKey: HighlightColorKey, attachNote: boolean) => {
+      const targetSelection = selection;
+      if (!targetSelection) return;
+      setAnnotationNotice(null);
+      setAnnotationBusy(true);
+      try {
+        const existing = findHighlightForSelection(
+          annotationsRef.current,
+          paper.id,
+          targetSelection,
+        );
+        let targetId: string | null = existing?.id ?? null;
+        if (existing) {
+          if (existing.colorKey !== colorKey) {
+            await enqueueAnnotation(() =>
+              backend.updateHighlightColor({
+                paperId: paper.id,
+                highlightId: existing.id,
+                colorKey,
+              }),
+            );
+          }
+        } else {
+          const pageModel =
+            textModelRef.current?.pages.find(
+              (page) => page.pageIndex === targetSelection.pageIndex,
+            ) ?? null;
+          const translationSnapshot = translationSnapshotForSelection(
+            targetSelection,
+            pageModel,
+            translationStatesRef.current,
+          );
+          const snapshot = await enqueueAnnotation(() =>
+            backend.createHighlight({
+              paperId: paper.id,
+              pageIndex: targetSelection.pageIndex,
+              textStart: targetSelection.textStart,
+              textEnd: targetSelection.textEnd,
+              quoteExact: targetSelection.quoteExact,
+              quotePrefix: targetSelection.quotePrefix ?? null,
+              quoteSuffix: targetSelection.quoteSuffix ?? null,
+              rects: targetSelection.rects,
+              colorKey,
+              translationSnapshot,
+            }),
+          );
+          const created = findHighlightForSelection(
+            snapshot,
+            paper.id,
+            targetSelection,
+          );
+          targetId = created?.id ?? targetId;
+        }
+        if (targetId && mountedRef.current) {
+          setActiveHighlightId(targetId);
+          setAutoFocusNote(attachNote);
+          setSelection(null);
+          setSelectionRejected(null);
+          try {
+            window.getSelection()?.removeAllRanges();
+          } catch {
+            // Selection clearing is best-effort.
+          }
+        }
+      } catch {
+        // Error envelope is surfaced through annotationError.
+      } finally {
+        if (mountedRef.current) {
+          setAnnotationBusy(false);
+        }
+      }
+    },
+    [backend, enqueueAnnotation, paper.id, selection],
+  );
+
+  const handleHighlightColorChange = useCallback(
+    async (highlightId: string, colorKey: HighlightColorKey) => {
+      setAnnotationNotice(null);
+      setAnnotationBusy(true);
+      try {
+        await enqueueAnnotation(() =>
+          backend.updateHighlightColor({
+            paperId: paper.id,
+            highlightId,
+            colorKey,
+          }),
+        );
+      } catch {
+        // Error envelope is surfaced through annotationError.
+      } finally {
+        if (mountedRef.current) {
+          setAnnotationBusy(false);
+        }
+      }
+    },
+    [backend, enqueueAnnotation, paper.id],
+  );
+
+  const handleHighlightNoteChange = useCallback(
+    async (highlightId: string, bodyMarkdown: string) => {
+      try {
+        await enqueueAnnotation(() =>
+          backend.setHighlightNote({
+            paperId: paper.id,
+            highlightId,
+            bodyMarkdown,
+          }),
+        );
+      } catch {
+        // Error envelope is surfaced through annotationError.
+      }
+    },
+    [backend, enqueueAnnotation, paper.id],
+  );
+
+  const handleDeleteHighlight = useCallback(
+    async (highlightId: string) => {
+      setAnnotationBusy(true);
+      setAnnotationNotice(null);
+      try {
+        await enqueueAnnotation(() =>
+          backend.deleteHighlight({ paperId: paper.id, highlightId }),
+        );
+        if (mountedRef.current) {
+          setActiveHighlightId((current) =>
+            current === highlightId ? null : current,
+          );
+          setAutoFocusNote(false);
+        }
+      } catch {
+        // Error envelope is surfaced through annotationError.
+      } finally {
+        if (mountedRef.current) {
+          setAnnotationBusy(false);
+        }
+      }
+    },
+    [backend, enqueueAnnotation, paper.id],
+  );
+
+  const handleCopyPageLink = useCallback(
+    async (highlight: Highlight) => {
+      const link = `paper-assistant://paper/${paper.id}?page=${highlight.pageIndex + 1}&highlight=${highlight.id}`;
+      try {
+        if (!navigator.clipboard?.writeText) {
+          throw new Error("clipboard unavailable");
+        }
+        await navigator.clipboard.writeText(link);
+        if (mountedRef.current) {
+          setAnnotationNotice("已复制页链接");
+        }
+      } catch {
+        if (mountedRef.current) {
+          setAnnotationNotice(`复制失败，请手动复制：${link}`);
+        }
+      }
+    },
+    [paper.id],
+  );
+
+  const runAnnotationHistory = useCallback(
+    async (direction: "undo" | "redo") => {
+      setAnnotationNotice(null);
+      try {
+        const snapshot = await enqueueAnnotation(() =>
+          direction === "undo"
+            ? backend.annotationsUndo(paper.id)
+            : backend.annotationsRedo(paper.id),
+        );
+        if (snapshot && mountedRef.current) {
+          setActiveHighlightId((current) =>
+            current &&
+            !snapshot.highlights.some((item) => item.id === current)
+              ? null
+              : current,
+          );
+        }
+      } catch {
+        // Error envelope is surfaced through annotationError.
+      }
+    },
+    [backend, enqueueAnnotation, paper.id],
+  );
+
+  const handleSelectHighlight = useCallback((highlightId: string) => {
+    setActiveHighlightId(highlightId);
+    setAutoFocusNote(false);
+    setAnnotationNotice(null);
+    setSelection(null);
+  }, []);
+
+  const closeHighlightPopover = useCallback(() => {
+    setActiveHighlightId(null);
+    setAutoFocusNote(false);
+    setAnnotationNotice(null);
+  }, []);
+
+  // Global annotation shortcuts: ⌘Z / ⇧⌘Z outside editable inputs. Focused
+  // inputs retain native text undo/redo. Escape closes the Highlight popover.
+  useEffect(() => {
+    const isEditableTarget = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        node.isContentEditable
+      );
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && activeHighlightId) {
+        setActiveHighlightId(null);
+        setAutoFocusNote(false);
+        setAnnotationNotice(null);
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== "z") return;
+      if (
+        isEditableTarget(event.target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void runAnnotationHistory(event.shiftKey ? "redo" : "undo");
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeHighlightId, runAnnotationHistory]);
+
   const currentMode = progress?.viewMode ?? "bilingual";
   const currentZoom = zoomFromProgress(progress?.zoom ?? null);
   const currentPage = progress?.pageIndex ?? 0;
@@ -1171,6 +1556,18 @@ export function ReaderPage({
                 A＋
               </button>
             </div>
+            <button
+              type="button"
+              aria-label="旋转页面"
+              title="旋转页面"
+              onClick={() =>
+                setPageRotation(
+                  (current) => ((current + 90) % 360) as 0 | 90 | 180 | 270,
+                )
+              }
+            >
+              旋转
+            </button>
             <button
               type="button"
               className="primary-button translate-page-button"
@@ -1377,6 +1774,21 @@ export function ReaderPage({
               “{selection.quoteExact.slice(0, 80)}
               {selection.quoteExact.length > 80 ? "…" : ""}”
             </span>
+            <div className="highlight-color-row" role="group" aria-label="高亮颜色">
+              {HIGHLIGHT_COLOR_KEYS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`color-swatch color-${color}`}
+                  data-color-key={color}
+                  aria-label={HIGHLIGHT_COLOR_LABELS[color]}
+                  title={HIGHLIGHT_COLOR_LABELS[color]}
+                  disabled={annotationBusy}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void handleCreateHighlight(color, false)}
+                />
+              ))}
+            </div>
             <button
               type="button"
               onMouseDown={(event) => event.preventDefault()}
@@ -1386,8 +1798,53 @@ export function ReaderPage({
             >
               翻译选区
             </button>
+            <button
+              type="button"
+              disabled={annotationBusy}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void handleCreateHighlight("yellow", true)}
+            >
+              附加笔记
+            </button>
           </div>
         </>
+      ) : null}
+
+      {selectionRejected ? (
+        <p className="selection-rejection" role="alert">
+          {selectionRejected}
+        </p>
+      ) : null}
+
+      {annotationError ? (
+        <div className="annotation-error-banner" role="alert">
+          <span>
+            标注操作失败：{annotationError.message}
+            <span className="error-kind-inline">
+              （{annotationError.kind}）
+            </span>
+          </span>
+        </div>
+      ) : null}
+
+      {activeHighlight ? (
+        <HighlightPopover
+          key={activeHighlight.id}
+          highlight={activeHighlight}
+          busy={annotationBusy}
+          error={annotationError}
+          statusMessage={annotationNotice}
+          autoFocusNote={autoFocusNote}
+          onClose={closeHighlightPopover}
+          onColorChange={(highlightId, colorKey) =>
+            void handleHighlightColorChange(highlightId, colorKey)
+          }
+          onNoteChange={(highlightId, bodyMarkdown) =>
+            void handleHighlightNoteChange(highlightId, bodyMarkdown)
+          }
+          onDelete={(highlightId) => void handleDeleteHighlight(highlightId)}
+          onCopyPageLink={(highlight) => void handleCopyPageLink(highlight)}
+        />
       ) : null}
 
       {selectionTranslation ? (
@@ -1504,12 +1961,16 @@ export function ReaderPage({
             onProgressChange={handleProgressChange}
             onDocumentLoaded={setPageCount}
             onSelectionChange={setSelection}
+            onSelectionRejected={setSelectionRejected}
             onTextModelLoaded={handleTextModelLoaded}
             onRetry={() => setViewerKey((key) => key + 1)}
             textModel={textModel}
             translationStates={translationStates}
             onRetryBlock={handleRetryBlock}
             onToggleBlockExpanded={handleToggleBlockExpanded}
+            highlights={annotations?.highlights ?? []}
+            onSelectHighlight={handleSelectHighlight}
+            rotation={pageRotation}
           />
           {sidebarOpen ? (
             <aside
