@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues (`titantang/paper_reading_assistant`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues (`titantang/paper_reading_assistant`) via the `gh` CLI. Read `docs/agents/issue-tracker.md` before creating, updating, or closing an issue.
 
 ### Triage labels
 
