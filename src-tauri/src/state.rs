@@ -6,6 +6,7 @@ use crate::jobs::JobRegistry;
 use crate::platform::paths::AppPaths;
 use crate::platform::secrets::{KeychainSecretStore, SecretStore};
 use crate::providers::ProviderRegistry;
+use crate::translation::pipeline::TranslationConcurrency;
 use std::sync::Arc;
 
 /// State managed by Tauri and passed to commands.
@@ -15,6 +16,7 @@ pub struct AppState {
     pub jobs: Arc<JobRegistry>,
     pub secrets: Arc<dyn SecretStore>,
     pub providers: Arc<ProviderRegistry>,
+    pub translation_concurrency: Arc<TranslationConcurrency>,
 }
 
 impl AppState {
@@ -42,6 +44,7 @@ impl AppState {
             jobs: Arc::new(JobRegistry::new()),
             secrets,
             providers,
+            translation_concurrency: Arc::new(TranslationConcurrency::default()),
         })
     }
 }

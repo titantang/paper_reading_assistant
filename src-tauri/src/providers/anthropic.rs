@@ -9,7 +9,10 @@ use crate::providers::error::{
 use crate::providers::http::{anthropic_endpoint, check_response, map_reqwest_error};
 use crate::providers::retry::{run_with_retry, RetryPolicy};
 use crate::providers::traits::{ChatProvider, TranslationProvider};
-use crate::providers::translation::{build_translation_chat_request, parse_translation_response};
+use crate::providers::translation::{
+    build_translation_chat_request, parse_translation_response, parse_translation_response_partial,
+    PartialTranslationResult,
+};
 use crate::providers::types::{
     capabilities_for, Capabilities, ChatRequest, ChatResponse, ChatRole, ProviderConfig,
     ResponseFormat, StreamOutcome, TokenUsage, TranslationRequest, TranslationResult,
@@ -397,5 +400,24 @@ impl TranslationProvider for AnthropicProvider {
             &self.config.id,
             response.usage,
         )
+    }
+
+    async fn translate_blocks_partial(
+        &self,
+        request: TranslationRequest,
+    ) -> Result<PartialTranslationResult, AppError> {
+        let capabilities = capabilities_for(&self.config);
+        let expected_ids: Vec<String> = request
+            .blocks
+            .iter()
+            .map(|block| block.block_id.clone())
+            .collect();
+        let chat_request = build_translation_chat_request(&request, &capabilities);
+        let response = self.chat(chat_request).await?;
+        Ok(parse_translation_response_partial(
+            &response.text,
+            &expected_ids,
+            response.usage,
+        ))
     }
 }

@@ -1,10 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../../lib/backend";
-import { normalizeError } from "../../lib/errors";
+import { isSettingsAction, normalizeError } from "../../lib/errors";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
+import { PrivacyDisclosureModal } from "../settings/PrivacyDisclosureModal";
+import type { ProviderSummary } from "../settings/types";
 import { PdfViewer } from "./PdfViewer";
-import type { DocumentTextModel } from "./text/types";
+import type { DocumentTextModel, TextBlockKind } from "./text/types";
+import { translationPolicyForKind } from "./text/policy";
+import {
+  applyTranslationEvent,
+  applyCachedTranslations,
+  failPendingBlocks,
+  findBlockPageIndex,
+  isPageTranslationDone,
+  prepareBlocksForRetry,
+  preparePageForTranslation,
+  summarizePageStates,
+  toggleBlockExpanded,
+} from "./translation/state";
+import type {
+  BlockTranslationState,
+  TranslationEvent,
+  TranslationPriority,
+  TranslationRouteInfo,
+  TranslationStateMap,
+} from "./translation/types";
 import {
   adjustZoom,
   MAX_ZOOM,
@@ -21,6 +42,7 @@ import type {
 } from "./types";
 
 export const PROGRESS_SAVE_DEBOUNCE_MS = 300;
+export const PREFETCH_DELAY_MS = 300;
 
 const VIEW_MODES: Array<{ key: ViewMode; label: string }> = [
   { key: "original", label: "原文" },
@@ -28,8 +50,52 @@ const VIEW_MODES: Array<{ key: ViewMode; label: string }> = [
   { key: "translated", label: "译文" },
 ];
 
+const KIND_LABELS: Record<TextBlockKind, string> = {
+  title: "标题",
+  abstract: "摘要",
+  body: "正文",
+  section_heading: "章节标题",
+  caption: "图表 caption",
+  footnote: "脚注",
+  formula: "公式",
+  figure_table_internal: "图/表内部",
+  code: "代码",
+  reference_entry: "参考文献",
+  header: "页眉",
+  footer: "页脚",
+  numeric_citation: "纯数字/引用",
+};
+
 function viewModeLabel(mode: ViewMode): string {
   return VIEW_MODES.find((entry) => entry.key === mode)?.label ?? "双语";
+}
+
+function blockStatusLabel(state: BlockTranslationState | undefined): string {
+  if (!state) return "未翻译";
+  switch (state.status) {
+    case "queued":
+      return "排队中";
+    case "loading":
+      return "翻译中";
+    case "translated":
+      return "已翻译";
+    case "error":
+      return "失败";
+    case "skipped":
+      return "已跳过";
+  }
+}
+
+interface ActiveRun {
+  priority: TranslationPriority;
+  jobId: string | null;
+  promise: Promise<void>;
+}
+
+interface PendingTranslation {
+  pageIndex: number;
+  priority: TranslationPriority;
+  blockIds?: string[];
 }
 
 export interface ReaderPageProps {
@@ -37,6 +103,7 @@ export interface ReaderPageProps {
   backend: Backend;
   onClose: () => void;
   onOpenSettings?: () => void;
+  autoTranslateCurrentPage?: boolean;
 }
 
 export function ReaderPage({
@@ -44,6 +111,7 @@ export function ReaderPage({
   backend,
   onClose,
   onOpenSettings,
+  autoTranslateCurrentPage = false,
 }: ReaderPageProps) {
   const applyPaperUpdate = useLibraryStore((state) => state.applyPaperUpdate);
   const beginEditMetadata = useLibraryStore((state) => state.beginEditMetadata);
@@ -57,11 +125,48 @@ export function ReaderPage({
   const [openAttempt, setOpenAttempt] = useState(0);
   const [viewerKey, setViewerKey] = useState(0);
 
+  const [translationRoute, setTranslationRoute] =
+    useState<TranslationRouteInfo | null>(null);
+  const [translationRouteError, setTranslationRouteError] =
+    useState<AppErrorEnvelope | null>(null);
+  const [translationStates, setTranslationStates] =
+    useState<TranslationStateMap>({});
+  const [translationError, setTranslationError] =
+    useState<AppErrorEnvelope | null>(null);
+  const [visibleRun, setVisibleRun] = useState<{
+    pageIndex: number;
+    jobId: string | null;
+  } | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const [disclosureProvider, setDisclosureProvider] =
+    useState<ProviderSummary | null>(null);
+  const [disclosureBusy, setDisclosureBusy] = useState(false);
+  const [disclosureError, setDisclosureError] =
+    useState<AppErrorEnvelope | null>(null);
+
   const progressRef = useRef<ReadingProgress | null>(null);
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const textModelRef = useRef<DocumentTextModel | null>(null);
+  const translationRouteRef = useRef<TranslationRouteInfo | null>(null);
+  const translationStatesRef = useRef<TranslationStateMap>({});
+  const translationActivatedRef = useRef(false);
+  const autoTriggeredRef = useRef(false);
+  const cachedLoadedPagesRef = useRef<Set<number>>(new Set());
+  const activeRunsRef = useRef<Map<number, ActiveRun>>(new Map());
+  const pendingPrefetchPageRef = useRef<number | null>(null);
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchReadyRef = useRef(false);
+  const pumpPrefetchRef = useRef<() => void>(() => {});
+  const pendingTranslationRef = useRef<PendingTranslation | null>(null);
+
+  textModelRef.current = textModel;
+  translationRouteRef.current = translationRoute;
+  translationStatesRef.current = translationStates;
 
   const applyProgressState = useCallback((next: ReadingProgress | null) => {
     progressRef.current = next;
@@ -135,6 +240,230 @@ export function ReaderPage({
     [applyProgressState, flushProgress],
   );
 
+  // Load translation route metadata (provider + local/cloud badge + privacy
+  // state). This never triggers a Provider request.
+  useEffect(() => {
+    let cancelled = false;
+    setTranslationRoute(null);
+    setTranslationRouteError(null);
+    backend
+      .translationRoute(paper.id)
+      .then((route) => {
+        if (cancelled) return;
+        translationRouteRef.current = route;
+        setTranslationRoute(route);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setTranslationRouteError(normalizeError(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, paper.id]);
+
+  // Run a page translation (visible page or low-priority prefetch). State is
+  // updated progressively from per-block backend events.
+  const runTranslation = useCallback(
+    (
+      pageIndex: number,
+      priority: TranslationPriority,
+      blockIds?: string[],
+    ): Promise<void> => {
+      const model = textModelRef.current;
+      const page = model?.pages.find((item) => item.pageIndex === pageIndex);
+      if (!page || page.isScanned) {
+        return Promise.resolve();
+      }
+      if (priority === "visible") {
+        translationActivatedRef.current = true;
+      }
+      const existing = activeRunsRef.current.get(pageIndex);
+      if (existing) {
+        if (priority === "visible" && existing.priority !== "visible") {
+          existing.priority = "visible";
+          setTranslationStates((previous) =>
+            blockIds
+              ? prepareBlocksForRetry(blockIds, previous)
+              : preparePageForTranslation(page, previous),
+          );
+          setVisibleRun({ pageIndex, jobId: existing.jobId });
+        }
+        return existing.promise;
+      }
+
+      const route = translationRouteRef.current;
+      if (!route) {
+        setTranslationError({
+          kind: "internal",
+          message: "正在读取翻译配置，请稍后重试",
+        });
+        return Promise.resolve();
+      }
+      if (!route.configured) {
+        setTranslationError({
+          kind: "validation",
+          message:
+            route.message ??
+            "尚未配置翻译默认；请在设置中选择 Provider 与模型",
+          field: "taskDefaults",
+          action: route.action ?? "open_settings:providers",
+        });
+        return Promise.resolve();
+      }
+      const provider = route.provider;
+      if (
+        provider &&
+        provider.cloud &&
+        provider.privacy.requiresDisclosure &&
+        !provider.privacy.acknowledged
+      ) {
+        pendingTranslationRef.current = { pageIndex, priority, blockIds };
+        setDisclosureProvider(provider);
+        setDisclosureError(null);
+        setDisclosureOpen(true);
+        return Promise.resolve();
+      }
+
+      if (priority === "visible") {
+        setTranslationError(null);
+      }
+      setTranslationStates((previous) =>
+        blockIds
+          ? prepareBlocksForRetry(blockIds, previous)
+          : preparePageForTranslation(page, previous),
+      );
+
+      let resolveDone: () => void = () => {};
+      const promise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const entry: ActiveRun = { priority, jobId: null, promise };
+      activeRunsRef.current.set(pageIndex, entry);
+      if (priority === "visible") {
+        setVisibleRun({ pageIndex, jobId: null });
+      }
+
+      void (async () => {
+        try {
+          await backend.translatePage(
+            {
+              paperId: paper.id,
+              pageIndex,
+              priority,
+              blockIds: blockIds ?? null,
+            },
+            (event: TranslationEvent) => {
+              if (!mountedRef.current) return;
+              if (event.type === "started") {
+                entry.jobId = event.jobId;
+                setVisibleRun((current) =>
+                  current && current.pageIndex === pageIndex
+                    ? { ...current, jobId: event.jobId }
+                    : current,
+                );
+              } else if (event.type === "block") {
+                setTranslationStates((previous) =>
+                  applyTranslationEvent(previous, event),
+                );
+              }
+            },
+          );
+        } catch (error: unknown) {
+          const envelope = normalizeError(error);
+          if (!mountedRef.current) return;
+          if (
+            envelope.action === "show_privacy_disclosure" &&
+            translationRouteRef.current?.provider
+          ) {
+            pendingTranslationRef.current = {
+              pageIndex,
+              priority,
+              blockIds,
+            };
+            setDisclosureProvider(translationRouteRef.current.provider);
+            setDisclosureError(null);
+            setDisclosureOpen(true);
+          } else {
+            setTranslationError(envelope);
+            setTranslationStates((previous) =>
+              failPendingBlocks(previous, page, envelope),
+            );
+          }
+        } finally {
+          activeRunsRef.current.delete(pageIndex);
+          if (mountedRef.current && priority === "visible") {
+            setVisibleRun((current) =>
+              current && current.pageIndex === pageIndex ? null : current,
+            );
+          }
+          resolveDone();
+          pumpPrefetchRef.current?.();
+        }
+      })();
+
+      return promise;
+    },
+    [backend, paper.id],
+  );
+
+  // Low-priority next-page prefetch: debounced, skipped when complete/in-flight,
+  // and deferred while a visible-page request is running.
+  const pumpPrefetch = useCallback(() => {
+    if (!prefetchReadyRef.current) return;
+    const pageIndex = pendingPrefetchPageRef.current;
+    if (pageIndex === null) return;
+    const model = textModelRef.current;
+    const page = model?.pages.find((item) => item.pageIndex === pageIndex);
+    if (!page || page.isScanned) {
+      pendingPrefetchPageRef.current = null;
+      prefetchReadyRef.current = false;
+      return;
+    }
+    const anyVisible = Array.from(activeRunsRef.current.values()).some(
+      (run) => run.priority === "visible",
+    );
+    if (anyVisible) {
+      return;
+    }
+    if (activeRunsRef.current.has(pageIndex)) {
+      pendingPrefetchPageRef.current = null;
+      prefetchReadyRef.current = false;
+      return;
+    }
+    if (isPageTranslationDone(page, translationStatesRef.current)) {
+      pendingPrefetchPageRef.current = null;
+      prefetchReadyRef.current = false;
+      return;
+    }
+    pendingPrefetchPageRef.current = null;
+    prefetchReadyRef.current = false;
+    void runTranslation(pageIndex, "prefetch");
+  }, [runTranslation]);
+
+  useEffect(() => {
+    pumpPrefetchRef.current = pumpPrefetch;
+  }, [pumpPrefetch]);
+
+  const scheduleNextPage = useCallback((pageIndex: number) => {
+    const model = textModelRef.current;
+    if (!model) return;
+    const page = model.pages.find((item) => item.pageIndex === pageIndex);
+    if (!page || page.isScanned) return;
+    if (activeRunsRef.current.has(pageIndex)) return;
+    if (isPageTranslationDone(page, translationStatesRef.current)) return;
+    pendingPrefetchPageRef.current = pageIndex;
+    prefetchReadyRef.current = false;
+    if (prefetchTimerRef.current !== null) {
+      clearTimeout(prefetchTimerRef.current);
+    }
+    prefetchTimerRef.current = setTimeout(() => {
+      prefetchTimerRef.current = null;
+      prefetchReadyRef.current = true;
+      pumpPrefetchRef.current?.();
+    }, PREFETCH_DELAY_MS);
+  }, []);
+
   // Open the Paper and restore persisted Reading Progress.
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +471,25 @@ export function ReaderPage({
     setOpenError(null);
     setSelection(null);
     setTextModel(null);
+    setTranslationStates({});
+    setTranslationError(null);
+    setVisibleRun(null);
+    setSidebarOpen(false);
+    translationActivatedRef.current = false;
+    autoTriggeredRef.current = false;
+    cachedLoadedPagesRef.current.clear();
+    pendingPrefetchPageRef.current = null;
+    prefetchReadyRef.current = false;
+    if (prefetchTimerRef.current !== null) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+    for (const run of activeRunsRef.current.values()) {
+      if (run.jobId) {
+        void backend.translationCancel(run.jobId).catch(() => {});
+      }
+    }
+    activeRunsRef.current.clear();
     progressRef.current = null;
     dirtyRef.current = false;
     if (timerRef.current !== null) {
@@ -172,7 +520,7 @@ export function ReaderPage({
     };
   }, [applyPaperUpdate, backend, openAttempt, paper.id]);
 
-  // Flush progress on unmount if it was not already flushed by the back button.
+  // Flush progress and cancel active translation jobs on unmount.
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -181,6 +529,16 @@ export function ReaderPage({
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      if (prefetchTimerRef.current !== null) {
+        clearTimeout(prefetchTimerRef.current);
+        prefetchTimerRef.current = null;
+      }
+      for (const run of activeRunsRef.current.values()) {
+        if (run.jobId) {
+          void backend.translationCancel(run.jobId).catch(() => {});
+        }
+      }
+      activeRunsRef.current.clear();
       const snapshot = progressRef.current;
       if (snapshot && dirtyRef.current) {
         dirtyRef.current = false;
@@ -242,11 +600,154 @@ export function ReaderPage({
       pageIndex: reported.pageIndex,
       pageOffset: reported.pageOffset,
     });
+    if (translationActivatedRef.current) {
+      scheduleNextPage(reported.pageIndex + 1);
+    }
+  };
+
+  const handleTextModelLoaded = useCallback((model: DocumentTextModel) => {
+    textModelRef.current = model;
+    setTextModel(model);
+  }, []);
+
+  const handleRetryBlock = useCallback(
+    (blockId: string) => {
+      const model = textModelRef.current;
+      const pageIndex =
+        (model ? findBlockPageIndex(model.pages, blockId) : null) ??
+        progressRef.current?.pageIndex ??
+        0;
+      void runTranslation(pageIndex, "visible", [blockId]);
+    },
+    [runTranslation],
+  );
+
+  const handleToggleBlockExpanded = useCallback((blockId: string) => {
+    setTranslationStates((previous) =>
+      toggleBlockExpanded(previous, blockId),
+    );
+  }, []);
+
+  const handleCancelTranslation = () => {
+    const jobId = visibleRun?.jobId;
+    if (!jobId) return;
+    void backend.translationCancel(jobId).catch(() => {});
+  };
+
+  const handleCancelDisclosure = () => {
+    if (disclosureBusy) return;
+    setDisclosureOpen(false);
+    setDisclosureProvider(null);
+    setDisclosureError(null);
+    pendingTranslationRef.current = null;
+  };
+
+  const handleConfirmDisclosure = async () => {
+    const provider = disclosureProvider;
+    if (!provider) return;
+    setDisclosureBusy(true);
+    setDisclosureError(null);
+    try {
+      await backend.settingsAcknowledgeDisclosure(provider.id);
+      let refreshed: TranslationRouteInfo | null = null;
+      try {
+        refreshed = await backend.translationRoute(paper.id);
+      } catch {
+        refreshed = null;
+      }
+      if (!refreshed && translationRouteRef.current) {
+        const updatedProvider: ProviderSummary = {
+          ...provider,
+          privacy: {
+            ...provider.privacy,
+            acknowledged: true,
+            acknowledgedVersion: provider.privacy.disclosure.version,
+            acknowledgementOutdated: false,
+          },
+        };
+        refreshed = {
+          ...translationRouteRef.current,
+          provider: updatedProvider,
+        };
+      }
+      if (refreshed) {
+        translationRouteRef.current = refreshed;
+        setTranslationRoute(refreshed);
+      }
+      const pending = pendingTranslationRef.current;
+      pendingTranslationRef.current = null;
+      setDisclosureOpen(false);
+      setDisclosureProvider(null);
+      if (pending) {
+        void runTranslation(pending.pageIndex, pending.priority, pending.blockIds);
+      }
+    } catch (error) {
+      setDisclosureError(normalizeError(error));
+    } finally {
+      setDisclosureBusy(false);
+    }
   };
 
   const currentMode = progress?.viewMode ?? "bilingual";
   const currentZoom = zoomFromProgress(progress?.zoom ?? null);
   const currentPage = progress?.pageIndex ?? 0;
+  const currentPageModel = useMemo(
+    () =>
+      textModel?.pages.find((page) => page.pageIndex === currentPage) ?? null,
+    [currentPage, textModel],
+  );
+
+  // Hydrate cached Translation Entries for the visible page without any
+  // Provider request (offline cache viewing).
+  useEffect(() => {
+    if (!textModel) return;
+    const page = textModel.pages.find((item) => item.pageIndex === currentPage);
+    if (!page || page.isScanned) return;
+    if (cachedLoadedPagesRef.current.has(currentPage)) return;
+    cachedLoadedPagesRef.current.add(currentPage);
+    let cancelled = false;
+    backend
+      .translationCachedPage(paper.id, currentPage)
+      .then((result) => {
+        if (cancelled || !mountedRef.current || result.blocks.length === 0) {
+          return;
+        }
+        setTranslationStates((previous) =>
+          applyCachedTranslations(previous, result.blocks),
+        );
+      })
+      .catch(() => {
+        cachedLoadedPagesRef.current.delete(currentPage);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, currentPage, paper.id, textModel]);
+
+  // Optional explicit opt-in: translate the current page when opening a Paper.
+  // Default off; opening and mode switching never trigger translation.
+  useEffect(() => {
+    if (!autoTranslateCurrentPage || autoTriggeredRef.current) return;
+    if (status !== "ready" || !progressRef.current || !textModel) return;
+    const pageIndex = progressRef.current.pageIndex;
+    const page = textModel.pages.find((item) => item.pageIndex === pageIndex);
+    if (!page || page.isScanned) return;
+    autoTriggeredRef.current = true;
+    translationActivatedRef.current = true;
+    void runTranslation(pageIndex, "visible");
+  }, [autoTranslateCurrentPage, status, textModel, runTranslation]);
+
+  const pageSummary = summarizePageStates(currentPageModel, translationStates);
+  const hasPageState = Boolean(
+    currentPageModel?.blocks.some((block) => translationStates[block.id]),
+  );
+  const currentPageScanned = Boolean(currentPageModel?.isScanned);
+  const routeLabel =
+    translationRoute?.providerLabel ??
+    translationRoute?.provider?.label ??
+    translationRoute?.providerId ??
+    "";
+  const routeModel = translationRoute?.model ?? "";
 
   return (
     <main className="reader-view" data-view-mode={currentMode}>
@@ -296,6 +797,30 @@ export function ReaderPage({
                 A＋
               </button>
             </div>
+            <button
+              type="button"
+              className="primary-button translate-page-button"
+              onClick={() => void runTranslation(currentPage, "visible")}
+              disabled={!textModel || !currentPageModel || currentPageScanned}
+            >
+              翻译本页
+            </button>
+            {visibleRun ? (
+              <button
+                type="button"
+                onClick={handleCancelTranslation}
+                disabled={!visibleRun.jobId}
+              >
+                取消翻译
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-pressed={sidebarOpen}
+              onClick={() => setSidebarOpen((open) => !open)}
+            >
+              阅读顺序侧栏
+            </button>
             <span className="page-indicator" aria-live="polite">
               第 {currentPage + 1}
               {pageCount > 0 ? ` / ${pageCount}` : ""} 页
@@ -324,6 +849,86 @@ export function ReaderPage({
       <p className="view-mode-note">
         当前视图：{viewModeLabel(currentMode)}（仅切换呈现，不触发翻译）
       </p>
+
+      <div className="translation-bar" aria-label="翻译状态与 Provider">
+        {translationRoute?.configured ? (
+          <>
+            <span className="translation-route-label">
+              翻译：{routeLabel} · {routeModel}
+            </span>
+            <span
+              className={
+                translationRoute.local
+                  ? "badge badge-local"
+                  : "badge badge-cloud"
+              }
+            >
+              {translationRoute.local ? "本地" : "云端"}
+            </span>
+            {translationRoute.cloud &&
+            translationRoute.provider &&
+            !translationRoute.provider.privacy.acknowledged ? (
+              <span className="badge badge-warning">未确认云端披露</span>
+            ) : null}
+            <span className="translation-target-label">
+              目标语言：{translationRoute.targetLanguage}
+              {translationRoute.followsGlobal ? "（跟随全局）" : "（单篇覆盖）"}
+            </span>
+            {translationRoute.provider?.deepseekRisk ? (
+              <span className="badge badge-danger">DeepSeek 风险提示</span>
+            ) : null}
+            <span className="translation-progress" aria-live="polite">
+              {!currentPageModel
+                ? "尚未提取文本块"
+                : currentPageScanned
+                  ? "扫描页（无文本层）已跳过翻译"
+                  : hasPageState
+                    ? `已译 ${pageSummary.translated}/${pageSummary.total} · 跳过 ${pageSummary.skipped} · 失败 ${pageSummary.failed} · 待处理 ${pageSummary.pending}`
+                    : "尚未翻译本页"}
+            </span>
+          </>
+        ) : translationRoute ? (
+          <>
+            <span className="translation-route-missing">
+              {translationRoute.message ??
+                "尚未配置翻译默认；请在设置中选择 Provider 与模型"}
+            </span>
+            {onOpenSettings ? (
+              <button type="button" onClick={onOpenSettings}>
+                打开设置
+              </button>
+            ) : null}
+          </>
+        ) : translationRouteError ? (
+          <span className="inline-error" role="alert">
+            无法读取翻译配置：{translationRouteError.message}
+          </span>
+        ) : (
+          <span>正在读取翻译配置…</span>
+        )}
+      </div>
+
+      {translationError ? (
+        <div className="translation-error-banner" role="alert">
+          <span>
+            {translationError.message}
+            <span className="error-kind-inline">
+              （{translationError.kind}）
+            </span>
+          </span>
+          {onOpenSettings && isSettingsAction(translationError.action) ? (
+            <button type="button" onClick={onOpenSettings}>
+              打开设置
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void runTranslation(currentPage, "visible")}
+          >
+            重试
+          </button>
+        </div>
+      ) : null}
 
       {selection ? (
         <p className="selection-status" role="status" aria-live="polite">
@@ -368,19 +973,114 @@ export function ReaderPage({
       ) : null}
 
       {status === "ready" && progress ? (
-        <PdfViewer
-          key={viewerKey}
-          backend={backend}
-          paperId={paper.id}
-          viewMode={progress.viewMode}
-          zoom={currentZoom}
-          initialPageIndex={progress.pageIndex}
-          initialPageOffset={progress.pageOffset}
-          onProgressChange={handleProgressChange}
-          onDocumentLoaded={setPageCount}
-          onSelectionChange={setSelection}
-          onTextModelLoaded={setTextModel}
-          onRetry={() => setViewerKey((key) => key + 1)}
+        <div
+          className={`reader-stage${sidebarOpen ? " with-sidebar" : ""}`}
+        >
+          <PdfViewer
+            key={viewerKey}
+            backend={backend}
+            paperId={paper.id}
+            viewMode={progress.viewMode}
+            zoom={currentZoom}
+            initialPageIndex={progress.pageIndex}
+            initialPageOffset={progress.pageOffset}
+            onProgressChange={handleProgressChange}
+            onDocumentLoaded={setPageCount}
+            onSelectionChange={setSelection}
+            onTextModelLoaded={handleTextModelLoaded}
+            onRetry={() => setViewerKey((key) => key + 1)}
+            textModel={textModel}
+            translationStates={translationStates}
+            onRetryBlock={handleRetryBlock}
+            onToggleBlockExpanded={handleToggleBlockExpanded}
+          />
+          {sidebarOpen ? (
+            <aside
+              className="translation-sidebar"
+              aria-label="翻译阅读顺序侧栏"
+            >
+              <h2>阅读顺序</h2>
+              {!currentPageModel ? (
+                <p className="field-hint">尚未提取当前页 Text Block。</p>
+              ) : currentPageModel.isScanned ? (
+                <p className="field-hint">扫描页（无文本层）已跳过翻译。</p>
+              ) : (
+                <ol className="translation-sidebar-list">
+                  {currentPageModel.blocks.map((block, index) => {
+                    const state = translationStates[block.id];
+                    const policy = translationPolicyForKind(block.kind);
+                    const effectiveStatus =
+                      state?.status ??
+                      (policy.translatable ? "untranslated" : "skipped");
+                    const skipReason =
+                      state?.skipReason ?? policy.skipReason ?? null;
+                    return (
+                      <li
+                        key={block.id}
+                        className="translation-sidebar-item"
+                        data-testid={`sidebar-block-${block.id}`}
+                        data-status={effectiveStatus}
+                      >
+                        <div className="sidebar-item-header">
+                          <span className="sidebar-kind">
+                            {index + 1}. {KIND_LABELS[block.kind]}
+                          </span>
+                          <span
+                            className={`state-badge state-${effectiveStatus}`}
+                          >
+                            {state
+                              ? blockStatusLabel(state)
+                              : policy.translatable
+                                ? "未翻译"
+                                : "已跳过"}
+                          </span>
+                        </div>
+                        <p className="sidebar-source">{block.text}</p>
+                        {state?.status === "translated" ? (
+                          <p className="sidebar-translation">
+                            {state.translatedText}
+                          </p>
+                        ) : null}
+                        {state?.status === "error" ? (
+                          <p className="inline-error" role="alert">
+                            失败：{state.error?.message ?? "翻译失败"}{" "}
+                            <button
+                              type="button"
+                              onClick={() => handleRetryBlock(block.id)}
+                            >
+                              重试
+                            </button>
+                          </p>
+                        ) : null}
+                        {effectiveStatus === "skipped" ? (
+                          <p className="sidebar-skipped">
+                            已跳过 · {skipReason ?? "不翻译"}
+                          </p>
+                        ) : null}
+                        {state?.status === "queued" ||
+                        state?.status === "loading" ? (
+                          <p className="sidebar-pending">
+                            {state.status === "queued" ? "排队中…" : "翻译中…"}
+                          </p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </aside>
+          ) : null}
+        </div>
+      ) : null}
+
+      {disclosureOpen && disclosureProvider ? (
+        <PrivacyDisclosureModal
+          provider={disclosureProvider}
+          acknowledge
+          busy={disclosureBusy}
+          error={disclosureError}
+          onCancel={handleCancelDisclosure}
+          onConfirm={handleConfirmDisclosure}
         />
       ) : null}
     </main>

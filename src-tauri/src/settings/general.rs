@@ -24,6 +24,9 @@ pub struct GeneralSettings {
     pub target_language: String,
     pub explanation_language: String,
     pub custom_instructions: String,
+    /// Optional explicit opt-in; default off so opening a Paper never spends
+    /// tokens (AC-TRN-02).
+    pub auto_translate_current_page: bool,
 }
 
 impl Default for GeneralSettings {
@@ -32,6 +35,7 @@ impl Default for GeneralSettings {
             target_language: DEFAULT_TARGET_LANGUAGE.to_string(),
             explanation_language: DEFAULT_EXPLANATION_LANGUAGE.to_string(),
             custom_instructions: String::new(),
+            auto_translate_current_page: false,
         }
     }
 }
@@ -43,6 +47,7 @@ pub struct GeneralSettingsSnapshot {
     pub target_language: String,
     pub explanation_language: String,
     pub custom_instructions: String,
+    pub auto_translate_current_page: bool,
     pub base_prompt_version: String,
 }
 
@@ -56,6 +61,8 @@ pub struct UpdateGeneralSettingsInput {
     pub explanation_language: Option<String>,
     #[serde(default)]
     pub custom_instructions: Option<String>,
+    #[serde(default)]
+    pub auto_translate_current_page: Option<bool>,
 }
 
 /// Load general settings, applying defaults when none have been saved.
@@ -70,6 +77,7 @@ pub fn snapshot(conn: &Connection) -> Result<GeneralSettingsSnapshot, AppError> 
         target_language: settings.target_language,
         explanation_language: settings.explanation_language,
         custom_instructions: settings.custom_instructions,
+        auto_translate_current_page: settings.auto_translate_current_page,
         base_prompt_version: EXPLANATION_PROMPT_VERSION.to_string(),
     })
 }
@@ -89,6 +97,9 @@ pub fn update(
     }
     if let Some(custom) = input.custom_instructions {
         next.custom_instructions = validate_custom_instructions(&custom)?;
+    }
+    if let Some(auto) = input.auto_translate_current_page {
+        next.auto_translate_current_page = auto;
     }
     settings::set_json(conn, KEY_GENERAL, &next)?;
     snapshot(conn)

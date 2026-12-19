@@ -26,6 +26,10 @@ pub use service::{
     DeleteProviderResult, ProviderPrivacyStatus, ProviderSummary, ProvidersSnapshot,
 };
 pub use traits::{ChatProvider, TranslationProvider};
+pub use translation::{
+    parse_translation_response, parse_translation_response_partial, PartialTranslationResult,
+    TRANSLATION_PROMPT_VERSION,
+};
 pub use types::{
     Capabilities, ChatMessage, ChatRequest, ChatResponse, ChatRole, ModelInfo, OllamaProbeResult,
     OllamaStatus, ProviderConfig, ProviderConfigInput, ProviderDeleteInput, ProviderKind,

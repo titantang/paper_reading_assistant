@@ -26,6 +26,8 @@ import { mapDomRangeToPageSelection } from "./selectionMapping";
 import { loadOrExtractTextModel } from "./text/extraction";
 import type { PdfTextDocumentLike } from "./text/extraction";
 import type { DocumentTextModel } from "./text/types";
+import { TranslationOverlay } from "./translation/TranslationOverlay";
+import type { TranslationStateMap } from "./translation/types";
 import type {
   AppErrorEnvelope,
   PageTextSelection,
@@ -82,6 +84,12 @@ export interface PdfViewerProps {
   onTextModelLoaded?: (model: DocumentTextModel) => void;
   onError?: (error: AppErrorEnvelope) => void;
   onRetry?: () => void;
+  /** Text Block model used for in-page translation overlay placement. */
+  textModel?: DocumentTextModel | null;
+  /** Per-block translation UI states (presentational only). */
+  translationStates?: TranslationStateMap;
+  onRetryBlock?: (blockId: string) => void;
+  onToggleBlockExpanded?: (blockId: string) => void;
 }
 
 function viewportHeightOf(element: HTMLElement): number {
@@ -128,6 +136,10 @@ export function PdfViewer({
   onTextModelLoaded,
   onError,
   onRetry,
+  textModel = null,
+  translationStates,
+  onRetryBlock,
+  onToggleBlockExpanded,
 }: PdfViewerProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -691,7 +703,29 @@ export function PdfViewer({
         tabIndex={0}
         aria-label="PDF 页面"
       >
-        <div className="pdf-pages" ref={hostRef} />
+        <div
+          className="pdf-stage"
+          style={
+            layout.pages.length > 0
+              ? {
+                  width: `${layout.displayWidth}px`,
+                  height: `${layout.totalHeight}px`,
+                }
+              : undefined
+          }
+        >
+          <div className="pdf-pages" ref={hostRef} />
+          {docState === "ready" && textModel && translationStates ? (
+            <TranslationOverlay
+              layout={layout}
+              pages={textModel.pages}
+              states={translationStates}
+              viewMode={viewMode}
+              onRetryBlock={onRetryBlock}
+              onToggleExpanded={onToggleBlockExpanded}
+            />
+          ) : null}
+        </div>
       </div>
       {docState === "loading" ? (
         <p role="status" className="pdf-viewer-status">

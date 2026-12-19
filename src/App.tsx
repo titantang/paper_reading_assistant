@@ -127,6 +127,9 @@ export function App({
           backend={backend}
           onClose={closePaper}
           onOpenSettings={() => openSettings()}
+          autoTranslateCurrentPage={
+            general?.autoTranslateCurrentPage ?? false
+          }
         />
       ) : (
         <LibraryPage backend={backend} />

@@ -134,6 +134,7 @@ export interface GeneralSettings {
   targetLanguage: string;
   explanationLanguage: string;
   customInstructions: string;
+  autoTranslateCurrentPage: boolean;
   basePromptVersion: string;
 }
 
@@ -141,4 +142,5 @@ export interface UpdateGeneralSettingsInput {
   targetLanguage?: string;
   explanationLanguage?: string;
   customInstructions?: string;
+  autoTranslateCurrentPage?: boolean;
 }

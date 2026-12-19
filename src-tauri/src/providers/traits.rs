@@ -5,6 +5,7 @@
 //! `TranslationProvider`.
 
 use crate::error::AppError;
+use crate::providers::translation::PartialTranslationResult;
 use crate::providers::types::{
     Capabilities, ChatRequest, ChatResponse, StreamOutcome, TranslationRequest, TranslationResult,
 };
@@ -33,6 +34,22 @@ pub trait TranslationProvider: Send + Sync {
         &self,
         request: TranslationRequest,
     ) -> Result<TranslationResult, AppError>;
+
+    /// Lenient batch translation used by the page pipeline: valid entries are
+    /// returned even when some IDs are missing/blank/duplicated so only the
+    /// affected blocks are retried. Implementations without partial recovery
+    /// fall back to the strict method.
+    async fn translate_blocks_partial(
+        &self,
+        request: TranslationRequest,
+    ) -> Result<PartialTranslationResult, AppError> {
+        let result = self.translate_blocks(request).await?;
+        Ok(PartialTranslationResult {
+            translations: result.translations,
+            usage: result.usage,
+            ..PartialTranslationResult::default()
+        })
+    }
 }
 
 // Future extension point: a dedicated DeepL adapter would implement only

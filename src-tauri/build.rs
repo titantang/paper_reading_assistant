@@ -30,6 +30,10 @@ fn main() {
             "settings_privacy_revoke",
             "settings_get_general",
             "settings_update_general",
+            "translation_route",
+            "translation_cached_page",
+            "translation_translate_page",
+            "translation_cancel",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

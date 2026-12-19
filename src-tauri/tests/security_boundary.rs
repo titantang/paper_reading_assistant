@@ -121,6 +121,10 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-settings-privacy-revoke",
             "allow-settings-get-general",
             "allow-settings-update-general",
+            "allow-translation-route",
+            "allow-translation-cached-page",
+            "allow-translation-translate-page",
+            "allow-translation-cancel",
         ]
     );
     let forbidden = [
@@ -189,6 +193,10 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "reader_text_model_save",
         "reader_thumbnail_save",
         "job_cancel",
+        "translation_route",
+        "translation_cached_page",
+        "translation_translate_page",
+        "translation_cancel",
     ] {
         assert!(
             build_rs.contains(&format!("\"{command}\"")),
@@ -236,6 +244,10 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::reader::reader_text_model_save"));
     assert!(lib_rs.contains("commands::reader::reader_thumbnail_save"));
     assert!(lib_rs.contains("commands::jobs::job_cancel"));
+    assert!(lib_rs.contains("commands::translation::translation_route"));
+    assert!(lib_rs.contains("commands::translation::translation_cached_page"));
+    assert!(lib_rs.contains("commands::translation::translation_translate_page"));
+    assert!(lib_rs.contains("commands::translation::translation_cancel"));
     for forbidden in [
         "tauri_plugin_fs",
         "tauri_plugin_http",

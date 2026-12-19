@@ -513,6 +513,109 @@ async fn translation_response_validation_rejects_bad_ids() {
 }
 
 #[tokio::test]
+async fn partial_translation_keeps_valid_ids_and_reports_affected_blocks() {
+    let content = json!({
+        "translations": [
+            { "id": "p0_b0", "text": "第一块" },
+            { "id": "p0_b1", "text": "   " },
+            { "id": "p9_b9", "text": "未知" }
+        ]
+    })
+    .to_string();
+    let server = MockHttpServer::start(move |_req, _idx| {
+        MockResponse::json(
+            200,
+            json!({
+                "choices": [{ "message": { "content": content }, "finish_reason": "stop" }],
+                "usage": { "prompt_tokens": 20, "completion_tokens": 8 }
+            }),
+        )
+    });
+    let (registry, _) = registry_with_recording_sleeper();
+    let runtime = make_runtime(
+        openai_config(&format!("{}/v1", server.base_url())),
+        Some("sk-openai-12345678"),
+        true,
+    );
+    let partial = registry
+        .translate_partial(&runtime, translation_request("gpt-6-luna"))
+        .await
+        .unwrap();
+    assert_eq!(
+        partial.translations.get("p0_b0").map(String::as_str),
+        Some("第一块")
+    );
+    assert!(!partial.translations.contains_key("p0_b1"));
+    assert_eq!(partial.invalid_ids, vec!["p0_b1".to_string()]);
+    assert_eq!(partial.unknown_ids, vec!["p9_b9".to_string()]);
+    assert!(partial
+        .reasons
+        .get("p0_b1")
+        .unwrap()
+        .contains("空白"));
+    assert!(partial.structural_error.is_none());
+
+    // Duplicate IDs invalidate that ID rather than trusting ambiguous output.
+    let duplicate_content = json!({
+        "translations": [
+            { "id": "p0_b0", "text": "一" },
+            { "id": "p0_b0", "text": "二" },
+            { "id": "p0_b1", "text": "三" }
+        ]
+    })
+    .to_string();
+    let duplicate_server = MockHttpServer::start(move |_req, _idx| {
+        MockResponse::json(
+            200,
+            json!({
+                "choices": [{ "message": { "content": duplicate_content }, "finish_reason": "stop" }]
+            }),
+        )
+    });
+    let runtime = make_runtime(
+        openai_config(&format!("{}/v1", duplicate_server.base_url())),
+        Some("sk-openai-12345678"),
+        true,
+    );
+    let partial = registry
+        .translate_partial(&runtime, translation_request("gpt-6-luna"))
+        .await
+        .unwrap();
+    assert!(!partial.translations.contains_key("p0_b0"));
+    assert_eq!(
+        partial.translations.get("p0_b1").map(String::as_str),
+        Some("三")
+    );
+    assert_eq!(partial.invalid_ids, vec!["p0_b0".to_string()]);
+
+    // Blank/invalid whole output is reported as a structural validation issue
+    // (retried by the pipeline), not an HTTP transport error.
+    let invalid_server = MockHttpServer::start(|_req, _idx| {
+        MockResponse::json(
+            200,
+            json!({
+                "choices": [{ "message": { "content": "not-json" }, "finish_reason": "stop" }]
+            }),
+        )
+    });
+    let runtime = make_runtime(
+        openai_config(&format!("{}/v1", invalid_server.base_url())),
+        Some("sk-openai-12345678"),
+        true,
+    );
+    let partial = registry
+        .translate_partial(&runtime, translation_request("gpt-6-luna"))
+        .await
+        .unwrap();
+    assert!(partial.translations.is_empty());
+    assert_eq!(
+        partial.invalid_ids,
+        vec!["p0_b0".to_string(), "p0_b1".to_string()]
+    );
+    assert!(partial.structural_error.unwrap().contains("不是合法 JSON"));
+}
+
+#[tokio::test]
 async fn transient_errors_retry_and_honor_retry_after() {
     let server = MockHttpServer::start_sequence(vec![
         MockResponse {

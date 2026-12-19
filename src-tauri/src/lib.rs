@@ -76,6 +76,10 @@ pub fn run() {
             commands::providers::settings_privacy_revoke,
             commands::settings::settings_get_general,
             commands::settings::settings_update_general,
+            commands::translation::translation_route,
+            commands::translation::translation_cached_page,
+            commands::translation::translation_translate_page,
+            commands::translation::translation_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

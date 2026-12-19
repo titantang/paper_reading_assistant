@@ -29,6 +29,7 @@ fn general_settings_default_to_english_to_simplified_chinese_with_empty_custom_i
     assert_eq!(snapshot.explanation_language, "zh-CN");
     assert_eq!(snapshot.explanation_language, DEFAULT_EXPLANATION_LANGUAGE);
     assert_eq!(snapshot.custom_instructions, "");
+    assert!(!snapshot.auto_translate_current_page);
     assert_eq!(snapshot.base_prompt_version, EXPLANATION_PROMPT_VERSION);
 
     let value = serde_json::to_value(&snapshot).unwrap();
@@ -38,6 +39,7 @@ fn general_settings_default_to_english_to_simplified_chinese_with_empty_custom_i
             "targetLanguage": "zh-CN",
             "explanationLanguage": "zh-CN",
             "customInstructions": "",
+            "autoTranslateCurrentPage": false,
             "basePromptVersion": EXPLANATION_PROMPT_VERSION,
         })
     );
@@ -55,6 +57,7 @@ fn update_general_settings_patches_fields_and_persists_across_reads() {
                     target_language: Some(" en ".into()),
                     explanation_language: None,
                     custom_instructions: Some("Use bullet points.\nKeep formulas intact.".into()),
+                    auto_translate_current_page: Some(true),
                 },
             )
         })
@@ -75,6 +78,7 @@ fn update_general_settings_patches_fields_and_persists_across_reads() {
                     target_language: None,
                     explanation_language: Some("ja".into()),
                     custom_instructions: None,
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -93,6 +97,7 @@ fn update_general_settings_patches_fields_and_persists_across_reads() {
             target_language: "en".into(),
             explanation_language: "ja".into(),
             custom_instructions: "Use bullet points.\nKeep formulas intact.".into(),
+            auto_translate_current_page: true,
         }
     );
 }
@@ -111,6 +116,7 @@ fn update_general_settings_rejects_invalid_values_without_saving_any_field() {
                     target_language: Some("not a language!".into()),
                     explanation_language: None,
                     custom_instructions: Some("must not be saved".into()),
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -127,6 +133,7 @@ fn update_general_settings_rejects_invalid_values_without_saving_any_field() {
                     target_language: Some("en".into()),
                     explanation_language: Some("   ".into()),
                     custom_instructions: None,
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -147,6 +154,7 @@ fn update_general_settings_rejects_invalid_values_without_saving_any_field() {
                     target_language: None,
                     explanation_language: None,
                     custom_instructions: Some(too_long),
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -163,6 +171,7 @@ fn update_general_settings_rejects_invalid_values_without_saving_any_field() {
                     target_language: None,
                     explanation_language: None,
                     custom_instructions: Some("bad\u{0000}instruction".into()),
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -181,6 +190,7 @@ fn general_settings_update_input_deserializes_camel_case_partial_patches() {
     assert_eq!(input.target_language.as_deref(), Some("en"));
     assert_eq!(input.explanation_language, None);
     assert_eq!(input.custom_instructions, None);
+    assert_eq!(input.auto_translate_current_page, None);
 }
 
 #[test]
@@ -239,6 +249,7 @@ fn custom_explanation_instructions_append_to_fixed_base_prompt_and_reset_to_defa
                     target_language: None,
                     explanation_language: None,
                     custom_instructions: Some("Custom only".into()),
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -252,6 +263,7 @@ fn custom_explanation_instructions_append_to_fixed_base_prompt_and_reset_to_defa
                     target_language: None,
                     explanation_language: None,
                     custom_instructions: Some(String::new()),
+                    auto_translate_current_page: None,
                 },
             )
         })

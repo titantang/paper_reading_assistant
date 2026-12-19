@@ -20,6 +20,13 @@ import type {
   ReadingProgress,
   SaveReadingProgressRequest,
 } from "../features/reader/types";
+import type {
+  CachedPageTranslations,
+  TranslatePageRequest,
+  TranslationEvent,
+  TranslationRouteInfo,
+  TranslationRunSummary,
+} from "../features/reader/translation/types";
 
 export function makeReadingProgress(
   overrides: Partial<ReadingProgress> = {},
@@ -196,7 +203,83 @@ export function makeGeneralSettings(
     targetLanguage: "zh-CN",
     explanationLanguage: "zh-CN",
     customInstructions: "",
+    autoTranslateCurrentPage: false,
     basePromptVersion: "explanation-v1",
+    ...overrides,
+  };
+}
+
+export function makeLocalTranslationProvider(): ProviderSummary {
+  return makeProvider({
+    id: "mock",
+    preset: null,
+    kind: "ollama",
+    label: "Deterministic Mock",
+    baseUrl: "http://127.0.0.1:0",
+    saved: true,
+    hasKey: false,
+    keyHint: null,
+    models: ["mock-fast"],
+    enabled: true,
+    local: true,
+    cloud: false,
+    deepseekRisk: false,
+    riskNotice: null,
+    privacy: {
+      requiresDisclosure: false,
+      acknowledged: true,
+      acknowledgementOutdated: false,
+      acknowledgedVersion: null,
+      disclosure: makeDisclosure({
+        providerLabel: "Deterministic Mock",
+        endpoint: "http://127.0.0.1:0",
+        trainingRetention: "本地 mock Provider 不联网。",
+        deepseekWarning: null,
+      }),
+    },
+    isPreset: false,
+    canDelete: true,
+  });
+}
+
+export function makeTranslationRoute(
+  overrides: Partial<TranslationRouteInfo> = {},
+): TranslationRouteInfo {
+  const provider = makeLocalTranslationProvider();
+  return {
+    configured: true,
+    provider,
+    providerId: provider.id,
+    providerLabel: provider.label,
+    model: "mock-fast",
+    local: true,
+    cloud: false,
+    deepseekRisk: false,
+    targetLanguage: "zh-CN",
+    followsGlobal: true,
+    promptVersion: "translation-v1",
+    message: null,
+    action: null,
+    ...overrides,
+  };
+}
+
+export function makeTranslationSummary(
+  overrides: Partial<TranslationRunSummary> = {},
+): TranslationRunSummary {
+  return {
+    jobId: "0193b1a0-0000-7000-8000-000000000099",
+    providerId: "mock",
+    providerLabel: "Deterministic Mock",
+    model: "mock-fast",
+    targetLanguage: "zh-CN",
+    scannedPage: false,
+    totalBlocks: 0,
+    translatedCount: 0,
+    cachedCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    cancelled: false,
     ...overrides,
   };
 }
@@ -372,6 +455,49 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       general = { ...general, ...input };
       return general;
     },
+    translationRoute: async () => makeTranslationRoute(),
+    translationCachedPage: async (): Promise<CachedPageTranslations> => ({
+      routeConfigured: true,
+      targetLanguage: "zh-CN",
+      blocks: [],
+    }),
+    translatePage: async (
+      _request: TranslatePageRequest,
+      onEvent: (event: TranslationEvent) => void,
+    ): Promise<TranslationRunSummary> => {
+      const started: TranslationEvent = {
+        type: "started",
+        jobId: "0193b1a0-0000-7000-8000-000000000099",
+        providerId: "mock",
+        providerLabel: "Deterministic Mock",
+        model: "mock-fast",
+        local: true,
+        cloud: false,
+        targetLanguage: "zh-CN",
+        promptVersion: "translation-v1",
+      };
+      onEvent(started);
+      const completed: TranslationEvent = {
+        type: "completed",
+        jobId: started.jobId,
+        totalBlocks: 0,
+        translatedCount: 0,
+        cachedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        cancelled: false,
+        scannedPage: false,
+      };
+      onEvent(completed);
+      return makeTranslationSummary({
+        jobId: started.jobId,
+        providerId: started.providerId,
+        providerLabel: started.providerLabel,
+        model: started.model,
+        targetLanguage: started.targetLanguage,
+      });
+    },
+    translationCancel: async () => true,
     ...overrides,
   };
 }

@@ -5,6 +5,10 @@
 //! global default only affects subsequent requests; existing rows stay intact
 //! and can be looked up per target language.
 
+pub mod batch;
+pub mod pipeline;
+pub mod policy;
+
 use crate::clock::now_utc_millis;
 use crate::error::AppError;
 use crate::ids::new_uuid_v7;

@@ -248,6 +248,7 @@ fn effective_target_language_uses_paper_override_or_global_default() {
                     target_language: Some("ja".into()),
                     explanation_language: None,
                     custom_instructions: None,
+                    auto_translate_current_page: None,
                 },
             )
         })
@@ -352,6 +353,7 @@ fn translation_cache_is_keyed_by_target_language_and_language_changes_keep_entri
                     target_language: Some("fr".into()),
                     explanation_language: None,
                     custom_instructions: None,
+                    auto_translate_current_page: None,
                 },
             )
         })

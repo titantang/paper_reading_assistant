@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.fn();
+const { MockChannel } = vi.hoisted(() => {
+  class MockChannel<T> {
+    onmessage: ((message: T) => void) | null = null;
+  }
+  return { MockChannel };
+});
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
+  Channel: MockChannel,
 }));
 
 import { tauriBackend } from "./backend";
@@ -282,6 +289,72 @@ describe("tauriBackend", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("reader_thumbnail_save", {
       paperId: "0193b1a0-0000-7000-8000-000000000001",
       pngBytes: [0x89, 0x50, 0x4e, 0x47],
+    });
+  });
+
+  it("invokes allowlisted translation commands and wires the event Channel", async () => {
+    invokeMock.mockResolvedValue({
+      configured: true,
+      local: true,
+      cloud: false,
+      deepseekRisk: false,
+      targetLanguage: "zh-CN",
+      followsGlobal: true,
+      promptVersion: "translation-v1",
+    });
+    await tauriBackend.translationRoute("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("translation_route", {
+      paperId: "paper-1",
+    });
+
+    invokeMock.mockResolvedValue({
+      routeConfigured: true,
+      targetLanguage: "zh-CN",
+      blocks: [],
+    });
+    await tauriBackend.translationCachedPage("paper-1", 2);
+    expect(invokeMock).toHaveBeenLastCalledWith("translation_cached_page", {
+      paperId: "paper-1",
+      pageIndex: 2,
+    });
+
+    const onEvent = vi.fn();
+    const summary = {
+      jobId: "0193b1a0-0000-7000-8000-000000000099",
+      providerId: "mock",
+      providerLabel: "Deterministic Mock",
+      model: "mock-fast",
+      targetLanguage: "zh-CN",
+      scannedPage: false,
+      totalBlocks: 0,
+      translatedCount: 0,
+      cachedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      cancelled: false,
+    };
+    invokeMock.mockResolvedValue(summary);
+    const request = {
+      paperId: "paper-1",
+      pageIndex: 0,
+      priority: "visible" as const,
+      blockIds: null,
+    };
+    const result = await tauriBackend.translatePage(request, onEvent);
+    expect(result).toEqual(summary);
+    const [command, args] = invokeMock.mock.calls.at(-1)!;
+    expect(command).toBe("translation_translate_page");
+    expect(args.request).toEqual(request);
+    const channel = args.onEvent as {
+      onmessage: ((event: unknown) => void) | null;
+    };
+    expect(channel).toBeInstanceOf(MockChannel);
+    expect(channel.onmessage).toBe(onEvent);
+
+    invokeMock.mockResolvedValue(true);
+    await tauriBackend.translationCancel("0193b1a0-0000-7000-8000-000000000099");
+    expect(invokeMock).toHaveBeenLastCalledWith("translation_cancel", {
+      jobId: "0193b1a0-0000-7000-8000-000000000099",
     });
   });
 

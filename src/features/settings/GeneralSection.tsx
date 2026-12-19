@@ -177,6 +177,26 @@ export function GeneralSection({ backend }: { backend: Backend }) {
             </div>
 
             <div className="form-field">
+              <label className="checkbox-row" htmlFor="general-auto-translate">
+                <input
+                  id="general-auto-translate"
+                  type="checkbox"
+                  checked={general.autoTranslateCurrentPage}
+                  onChange={(event) =>
+                    void updateGeneral(backend, {
+                      autoTranslateCurrentPage: event.target.checked,
+                    })
+                  }
+                />
+                打开论文时自动翻译当前页
+              </label>
+              <p className="field-hint">
+                默认关闭。开启后仅在打开 Paper
+                时显式触发当前可见页翻译；切换原文/双语/译文仍只改变呈现。
+              </p>
+            </div>
+
+            <div className="form-field">
               <label htmlFor="general-custom-instructions">
                 自定义解释指令
               </label>

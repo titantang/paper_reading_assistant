@@ -32,6 +32,10 @@
     "allow-settings-privacy-acknowledge",
     "allow-settings-privacy-revoke",
     "allow-settings-get-general",
-    "allow-settings-update-general"
+    "allow-settings-update-general",
+    "allow-translation-route",
+    "allow-translation-cached-page",
+    "allow-translation-translate-page",
+    "allow-translation-cancel"
   ]
 }

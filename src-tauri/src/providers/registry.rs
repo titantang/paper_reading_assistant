@@ -11,6 +11,7 @@ use crate::providers::openai::OpenAiCompatibleProvider;
 use crate::providers::privacy::ensure_provider_allowed;
 use crate::providers::retry::{run_with_retry, RetryPolicy};
 use crate::providers::traits::{ChatProvider, TranslationProvider};
+use crate::providers::translation::PartialTranslationResult;
 use crate::providers::types::{
     capabilities_for, Capabilities, ChatRequest, ChatResponse, OllamaProbeResult, ProviderConfig,
     ProviderKind, ProviderRuntime, StreamOutcome, TestConnectionResult, TranslationRequest,
@@ -95,6 +96,10 @@ impl ProviderRegistry {
 
     pub fn translation_provider(&self, runtime: &ProviderRuntime) -> Arc<dyn TranslationProvider> {
         let config = runtime.config.clone();
+        #[cfg(debug_assertions)]
+        if config.id == "mock" {
+            return Arc::new(crate::providers::mock::MockProvider::new());
+        }
         let key = if config.kind == ProviderKind::Ollama {
             None
         } else {
@@ -159,6 +164,27 @@ impl ProviderRegistry {
         self.translation_provider(runtime)
             .translate_blocks(request)
             .await
+    }
+
+    /// Lenient translation call used by the page pipeline; still enforces the
+    /// same privacy gate and never falls back to another Provider.
+    pub async fn translate_partial(
+        &self,
+        runtime: &ProviderRuntime,
+        request: TranslationRequest,
+    ) -> Result<PartialTranslationResult, AppError> {
+        ensure_provider_allowed(runtime)?;
+        ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())?;
+        self.translation_provider(runtime)
+            .translate_blocks_partial(request)
+            .await
+    }
+
+    /// Preflight gate for a translation job: validate disclosure/opt-in and
+    /// API key presence before starting or emitting progress.
+    pub fn preflight_translation(&self, runtime: &ProviderRuntime) -> Result<(), AppError> {
+        ensure_provider_allowed(runtime)?;
+        ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())
     }
 
     /// Model discovery: `/models` for OpenAI-compatible and Anthropic,

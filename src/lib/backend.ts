@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ImportOutcome,
   ImportPaperRequest,
@@ -13,6 +13,13 @@ import type {
   SaveReadingProgressRequest,
 } from "../features/reader/types";
 import type { DocumentTextModel } from "../features/reader/text/types";
+import type {
+  CachedPageTranslations,
+  TranslatePageRequest,
+  TranslationEvent,
+  TranslationRouteInfo,
+  TranslationRunSummary,
+} from "../features/reader/translation/types";
 import type {
   DeleteProviderResult,
   GeneralSettings,
@@ -65,6 +72,16 @@ export interface Backend {
   settingsUpdateGeneral(
     input: UpdateGeneralSettingsInput,
   ): Promise<GeneralSettings>;
+  translationRoute(paperId: string): Promise<TranslationRouteInfo>;
+  translationCachedPage(
+    paperId: string,
+    pageIndex: number,
+  ): Promise<CachedPageTranslations>;
+  translatePage(
+    request: TranslatePageRequest,
+    onEvent: (event: TranslationEvent) => void,
+  ): Promise<TranslationRunSummary>;
+  translationCancel(jobId: string): Promise<boolean>;
 }
 
 export const tauriBackend: Backend = {
@@ -124,4 +141,21 @@ export const tauriBackend: Backend = {
   settingsGetGeneral: () => invoke<GeneralSettings>("settings_get_general"),
   settingsUpdateGeneral: (input) =>
     invoke<GeneralSettings>("settings_update_general", { input }),
+  translationRoute: (paperId) =>
+    invoke<TranslationRouteInfo>("translation_route", { paperId }),
+  translationCachedPage: (paperId, pageIndex) =>
+    invoke<CachedPageTranslations>("translation_cached_page", {
+      paperId,
+      pageIndex,
+    }),
+  translatePage: (request, onEvent) => {
+    const channel = new Channel<TranslationEvent>();
+    channel.onmessage = onEvent;
+    return invoke<TranslationRunSummary>("translation_translate_page", {
+      request,
+      onEvent: channel,
+    });
+  },
+  translationCancel: (jobId) =>
+    invoke<boolean>("translation_cancel", { jobId }),
 };

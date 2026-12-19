@@ -55,7 +55,7 @@ fn is_sha256_hex(raw: &str) -> bool {
 }
 
 /// Resolve the Paper's current PDF SHA-256 from `paper_files`.
-fn lookup_sha256(db: &Database, paper_id: &str) -> Result<String, AppError> {
+pub(crate) fn lookup_sha256(db: &Database, paper_id: &str) -> Result<String, AppError> {
     validate_paper_id(paper_id)?;
     let sha = db.with_conn(|conn| {
         use rusqlite::OptionalExtension;

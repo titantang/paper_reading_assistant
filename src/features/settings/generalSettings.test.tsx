@@ -107,6 +107,28 @@ describe("General settings", () => {
     expect(textarea).toHaveValue("");
   });
 
+  it("keeps auto-translate off by default and saves the explicit opt-in immediately", async () => {
+    const settingsUpdateGeneral = vi.fn(
+      async (input: Record<string, unknown>) => ({
+        ...makeGeneralSettings(),
+        ...input,
+      }),
+    );
+    const backend = makeBackend({ settingsUpdateGeneral });
+    const user = await openGeneralSection(backend);
+
+    const checkbox = await screen.findByLabelText("打开论文时自动翻译当前页");
+    expect(checkbox).not.toBeChecked();
+    await user.click(checkbox);
+    await waitFor(() =>
+      expect(settingsUpdateGeneral).toHaveBeenCalledWith({
+        autoTranslateCurrentPage: true,
+      }),
+    );
+    expect(checkbox).toBeChecked();
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
+  });
+
   it("shows a lightweight failure status when a general setting cannot be saved", async () => {
     const settingsUpdateGeneral = vi
       .fn()

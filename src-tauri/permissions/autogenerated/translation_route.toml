@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-translation-route"
+description = "Enables the translation_route command without any pre-configured scope."
+commands.allow = ["translation_route"]
+
+[[permission]]
+identifier = "deny-translation-route"
+description = "Denies the translation_route command without any pre-configured scope."
+commands.deny = ["translation_route"]
