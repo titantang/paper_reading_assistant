@@ -5,12 +5,18 @@
 //! raw SQL access.
 
 pub mod import;
+mod manage;
 mod metadata;
 
 pub use import::{
     import_paper, prepare_import, update_metadata, update_paper_info, ImportDraft, ImportOutcome,
     ImportPaperRequest, ImportPreparation, PaperMetadata, UpdatePaperInfoRequest,
     UpdatePaperMetadataRequest, MAX_PDF_BYTES, MAX_PDF_PAGES,
+};
+pub use manage::{
+    cancel_replacement, commit_replacement, delete_paper, read_staged_pdf, stage_replacement,
+    CommitReplacementRequest, DeletePaperOutcome, ReplacementDraft, ReplacementOutcome,
+    StageReplacementRequest,
 };
 
 use crate::error::AppError;

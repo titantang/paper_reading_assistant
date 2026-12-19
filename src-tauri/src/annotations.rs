@@ -181,6 +181,16 @@ impl AnnotationHistory {
         Self::default()
     }
 
+    /// Drop all in-memory undo/redo history for a Paper (used when the PDF is
+    /// replaced or the Paper is hard-deleted). Not itself an undoable step.
+    pub fn clear_paper(&self, paper_id: &str) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(paper_id);
+    }
+
     fn with_paper<T>(
         &self,
         paper_id: &str,

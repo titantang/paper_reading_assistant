@@ -1833,7 +1833,8 @@ pub async fn execute_ai_run(
     executor: Arc<dyn AiStreamExecutor>,
     sink: AiEventSink,
 ) -> Result<AiRunResult, AppError> {
-    let registration = jobs.register_ai_for_provider(&prepared.provider_id);
+    let registration =
+        jobs.register_ai_for_provider_and_paper(&prepared.provider_id, &prepared.paper_id);
     let job_id = registration.job_id.clone();
     let cancel = registration.token.clone();
 

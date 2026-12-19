@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { tauriBackend, type Backend } from "../../lib/backend";
+import { extractReplacementArtifacts } from "./replacementExtraction";
 import type {
   AppErrorEnvelope,
   ImportDraft,
   PaperMetadata,
   PaperSummary,
+  ReplacementOutcome,
 } from "./types";
 
 export type LibraryStatus = "idle" | "loading" | "ready" | "error";
@@ -14,6 +16,11 @@ export type ImportPhase =
   | "preparing"
   | "editing"
   | "committing";
+
+export interface PaperActionState {
+  paperId: string;
+  kind: "replace" | "delete";
+}
 
 interface LibraryStore {
   status: LibraryStatus;
@@ -29,6 +36,9 @@ interface LibraryStore {
   editingPaper: PaperSummary | null;
   editError: AppErrorEnvelope | null;
   editSaving: boolean;
+
+  paperAction: PaperActionState | null;
+  paperActionError: AppErrorEnvelope | null;
 
   load: (backend?: Backend) => Promise<void>;
   pickAndPrepare: (backend?: Backend) => Promise<void>;
@@ -50,6 +60,13 @@ interface LibraryStore {
     targetLanguage?: string | null,
   ) => Promise<void>;
 
+  replacePdf: (
+    paper: PaperSummary,
+    backend?: Backend,
+  ) => Promise<ReplacementOutcome | null>;
+  deletePaper: (paperId: string, backend?: Backend) => Promise<boolean>;
+  clearPaperActionError: () => void;
+
   dismissNotice: () => void;
   reset: () => void;
 }
@@ -66,6 +83,8 @@ const initialState = {
   editingPaper: null as PaperSummary | null,
   editError: null as AppErrorEnvelope | null,
   editSaving: false,
+  paperAction: null as PaperActionState | null,
+  paperActionError: null as AppErrorEnvelope | null,
 };
 
 function normalizeError(error: unknown): AppErrorEnvelope {
@@ -246,6 +265,105 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       set({ editSaving: false, editError: normalizeError(error) });
     }
   },
+  replacePdf: async (paper, backend = tauriBackend) => {
+    if (get().paperAction) {
+      return null;
+    }
+    set({
+      paperAction: { paperId: paper.id, kind: "replace" },
+      paperActionError: null,
+      notice: null,
+    });
+    let token: string | null = null;
+    try {
+      const sourcePath = await backend.pickPdf();
+      if (!sourcePath) {
+        set({ paperAction: null });
+        return null;
+      }
+      const draft = await backend.stagePdfReplacement({
+        paperId: paper.id,
+        sourcePath,
+      });
+      token = draft.token;
+      const bytes = await backend.loadStagedPdfBytes(draft.token);
+      const artifacts = await extractReplacementArtifacts(bytes);
+      const outcome = await backend.commitPdfReplacement({
+        paperId: paper.id,
+        token: draft.token,
+        textModel: artifacts.model,
+      });
+      token = null;
+      if (artifacts.thumbnail) {
+        try {
+          await backend.saveThumbnail(paper.id, artifacts.thumbnail);
+        } catch {
+          // Thumbnail generation is best-effort after a committed replacement.
+        }
+      }
+      set((state) => ({
+        papers: state.papers.map((item) =>
+          item.id === outcome.paper.id ? outcome.paper : item,
+        ),
+        openedPaper:
+          state.openedPaper?.id === outcome.paper.id
+            ? outcome.paper
+            : state.openedPaper,
+        editingPaper:
+          state.editingPaper?.id === outcome.paper.id
+            ? outcome.paper
+            : state.editingPaper,
+        paperAction: null,
+        paperActionError: null,
+        notice: outcome.message,
+      }));
+      return outcome;
+    } catch (error) {
+      if (token) {
+        try {
+          await backend.cancelPdfReplacement(token);
+        } catch {
+          // Best-effort cleanup; the original Paper remains untouched.
+        }
+      }
+      set({
+        paperAction: null,
+        paperActionError: normalizeError(error),
+      });
+      return null;
+    }
+  },
+  deletePaper: async (paperId, backend = tauriBackend) => {
+    if (get().paperAction) {
+      return false;
+    }
+    set({
+      paperAction: { paperId, kind: "delete" },
+      paperActionError: null,
+      notice: null,
+    });
+    try {
+      const outcome = await backend.deletePaper(paperId);
+      set((state) => ({
+        papers: state.papers.filter((paper) => paper.id !== paperId),
+        openedPaper:
+          state.openedPaper?.id === paperId ? null : state.openedPaper,
+        editingPaper:
+          state.editingPaper?.id === paperId ? null : state.editingPaper,
+        paperAction: null,
+        paperActionError: null,
+        notice: outcome.message,
+      }));
+      return true;
+    } catch (error) {
+      set({
+        paperAction: null,
+        paperActionError: normalizeError(error),
+      });
+      return false;
+    }
+  },
+  clearPaperActionError: () => set({ paperActionError: null }),
   dismissNotice: () => set({ notice: null }),
   reset: () => set({ ...initialState }),
 }));

@@ -3,7 +3,8 @@
 use crate::db::Database;
 use crate::error::AppError;
 use crate::library::{
-    self, ImportOutcome, ImportPaperRequest, ImportPreparation, LibraryState,
+    self, CommitReplacementRequest, DeletePaperOutcome, ImportOutcome, ImportPaperRequest,
+    ImportPreparation, LibraryState, ReplacementDraft, ReplacementOutcome, StageReplacementRequest,
     UpdatePaperInfoRequest, UpdatePaperMetadataRequest,
 };
 use crate::state::AppState;
@@ -102,6 +103,95 @@ pub async fn library_update_paper_info(
     let db = Arc::clone(&state.db);
     super::run_blocking("library_update_paper_info", move || {
         library::update_paper_info(&db, &request)
+    })
+    .await
+}
+
+/// Validate and stage a replacement PDF without changing the active Paper.
+#[tauri::command]
+pub async fn library_stage_pdf_replacement(
+    request: StageReplacementRequest,
+    state: State<'_, AppState>,
+) -> Result<ReplacementDraft, AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    super::run_blocking("library_stage_pdf_replacement", move || {
+        library::stage_replacement(&db, &paths, &request)
+    })
+    .await
+}
+
+/// Return staged replacement PDF bytes for PDF.js Text Block extraction.
+#[tauri::command]
+pub async fn library_staged_pdf_bytes(
+    token: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, AppError> {
+    let paths = state.paths.clone();
+    let bytes = super::run_blocking("library_staged_pdf_bytes", move || {
+        library::read_staged_pdf(&paths, &token)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Atomically commit a staged replacement plus re-anchoring using the newly
+/// extracted Text Block model.
+#[tauri::command]
+pub async fn library_commit_pdf_replacement(
+    request: CommitReplacementRequest,
+    state: State<'_, AppState>,
+) -> Result<ReplacementOutcome, AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    let jobs = Arc::clone(&state.jobs);
+    let history = Arc::clone(&state.annotations);
+    super::run_blocking("library_commit_pdf_replacement", move || {
+        library::commit_replacement(
+            &db,
+            &paths,
+            Some(jobs.as_ref()),
+            Some(history.as_ref()),
+            &request,
+        )
+    })
+    .await
+}
+
+/// Discard a staged replacement after a failed extraction or cancellation.
+#[tauri::command]
+pub async fn library_cancel_pdf_replacement(
+    token: String,
+    state: State<'_, AppState>,
+) -> Result<bool, AppError> {
+    let paths = state.paths.clone();
+    super::run_blocking("library_cancel_pdf_replacement", move || {
+        library::cancel_replacement(&paths, &token)
+    })
+    .await
+}
+
+/// Hard-delete a Paper's app-owned data while never deleting the Obsidian
+/// Paper Note. In-flight jobs for the Paper are cancelled.
+#[tauri::command]
+pub async fn library_delete_paper(
+    paper_id: String,
+    state: State<'_, AppState>,
+) -> Result<DeletePaperOutcome, AppError> {
+    let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
+    let jobs = Arc::clone(&state.jobs);
+    let history = Arc::clone(&state.annotations);
+    let obsidian = Arc::clone(&state.obsidian);
+    super::run_blocking("library_delete_paper", move || {
+        library::delete_paper(
+            &db,
+            &paths,
+            &jobs,
+            &history,
+            Some(obsidian.as_ref()),
+            &paper_id,
+        )
     })
     .await
 }

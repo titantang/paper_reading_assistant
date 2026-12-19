@@ -101,6 +101,11 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-import-paper",
             "allow-library-update-metadata",
             "allow-library-update-paper-info",
+            "allow-library-stage-pdf-replacement",
+            "allow-library-staged-pdf-bytes",
+            "allow-library-commit-pdf-replacement",
+            "allow-library-cancel-pdf-replacement",
+            "allow-library-delete-paper",
             "allow-reader-open-paper",
             "allow-reader-save-progress",
             "allow-reader-pdf-bytes",
@@ -226,6 +231,11 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "import_paper",
         "library_update_metadata",
         "library_update_paper_info",
+        "library_stage_pdf_replacement",
+        "library_staged_pdf_bytes",
+        "library_commit_pdf_replacement",
+        "library_cancel_pdf_replacement",
+        "library_delete_paper",
         "reader_open_paper",
         "reader_save_progress",
         "reader_pdf_bytes",
@@ -315,6 +325,11 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::library::import_paper"));
     assert!(lib_rs.contains("commands::library::library_update_metadata"));
     assert!(lib_rs.contains("commands::library::library_update_paper_info"));
+    assert!(lib_rs.contains("commands::library::library_stage_pdf_replacement"));
+    assert!(lib_rs.contains("commands::library::library_staged_pdf_bytes"));
+    assert!(lib_rs.contains("commands::library::library_commit_pdf_replacement"));
+    assert!(lib_rs.contains("commands::library::library_cancel_pdf_replacement"));
+    assert!(lib_rs.contains("commands::library::library_delete_paper"));
     assert!(lib_rs.contains("commands::settings::settings_get_general"));
     assert!(lib_rs.contains("commands::settings::settings_update_general"));
     assert!(lib_rs.contains("commands::cache::cache_usage"));

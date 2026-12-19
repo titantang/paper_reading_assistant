@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { computePageLayouts } from "../pageLayout";
 import { HighlightOverlay } from "./HighlightOverlay";
+import { HighlightPopover } from "./HighlightPopover";
 import { projectNormalizedRect } from "./geometry";
 import type { Highlight } from "./types";
 
@@ -100,5 +101,52 @@ describe("HighlightOverlay", () => {
     expect(onSelectHighlight).toHaveBeenCalledWith(
       "0193b1a0-0000-7000-8000-000000000102",
     );
+  });
+
+  it("marks orphaned Highlights with a visible warning and keeps them deletable", async () => {
+    const user = userEvent.setup();
+    const orphaned = makeHighlight({ anchorStatus: "orphaned" });
+    const layout = computePageLayouts([{ width: 612, height: 792 }], 600);
+    const onSelectHighlight = vi.fn();
+    const { rerender } = render(
+      <HighlightOverlay
+        layout={layout}
+        highlights={[orphaned]}
+        viewMode="bilingual"
+        onSelectHighlight={onSelectHighlight}
+      />,
+    );
+    const mark = screen.getByRole("button", {
+      name: /孤立高亮（Orphaned Highlight/,
+    });
+    expect(mark).toHaveClass("highlight-orphaned");
+    expect(mark).toHaveAttribute("data-anchor-status", "orphaned");
+    expect(mark).toHaveTextContent("!");
+
+    const onDelete = vi.fn();
+    rerender(
+      <>
+        <HighlightOverlay
+          layout={layout}
+          highlights={[orphaned]}
+          viewMode="bilingual"
+          onSelectHighlight={onSelectHighlight}
+        />
+        <HighlightPopover
+          highlight={orphaned}
+          onClose={() => {}}
+          onColorChange={() => {}}
+          onNoteChange={() => {}}
+          onDelete={onDelete}
+          onCopyPageLink={() => {}}
+        />
+      </>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "孤立高亮（Orphaned Highlight）",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("不会被自动删除");
+    await user.click(screen.getByRole("button", { name: "删除" }));
+    expect(onDelete).toHaveBeenCalledWith(orphaned.id);
   });
 });

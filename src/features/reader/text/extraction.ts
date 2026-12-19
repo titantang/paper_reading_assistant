@@ -179,7 +179,7 @@ export async function extractDocumentTextModel(
   };
 }
 
-async function defaultRenderThumbnail(
+export async function defaultRenderThumbnail(
   doc: PdfTextDocumentLike,
 ): Promise<Uint8Array | null> {
   if (doc.numPages < 1 || typeof document === "undefined") {

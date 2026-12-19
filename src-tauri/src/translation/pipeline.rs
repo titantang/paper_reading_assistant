@@ -1851,7 +1851,8 @@ pub async fn execute_translation(
         return Ok(summary);
     }
 
-    let registration = jobs.register_for_provider(&prepared.provider_id);
+    let registration =
+        jobs.register_for_provider_and_paper(&prepared.provider_id, &prepared.paper_id);
     let job_id = registration.job_id.clone();
     let cancel = registration.token.clone();
     let meta = RunMeta {
@@ -1939,9 +1940,9 @@ pub async fn execute_whole_paper(
     sink: WholePaperEventSink,
 ) -> Result<WholePaperSummary, AppError> {
     let registration = if prepared.provider_id.is_empty() {
-        jobs.register()
+        jobs.register_for_paper(&prepared.paper_id)
     } else {
-        jobs.register_for_provider(&prepared.provider_id)
+        jobs.register_for_provider_and_paper(&prepared.provider_id, &prepared.paper_id)
     };
     let job_id = registration.job_id.clone();
     let cancel = registration.token.clone();
