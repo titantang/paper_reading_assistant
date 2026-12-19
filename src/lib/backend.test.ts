@@ -122,6 +122,14 @@ describe("tauriBackend", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("settings_update_general", {
       input: { targetLanguage: "en" },
     });
+
+    await tauriBackend.settingsGetOnboarding();
+    expect(invokeMock).toHaveBeenLastCalledWith("settings_get_onboarding");
+
+    await tauriBackend.settingsUpdateOnboarding({ wizardCompleted: true });
+    expect(invokeMock).toHaveBeenLastCalledWith("settings_update_onboarding", {
+      input: { wizardCompleted: true },
+    });
   });
 
   it("opens the native picker through the allowlisted command", async () => {

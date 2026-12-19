@@ -79,6 +79,8 @@ pub fn run() {
             commands::providers::settings_privacy_revoke,
             commands::settings::settings_get_general,
             commands::settings::settings_update_general,
+            commands::settings::settings_get_onboarding,
+            commands::settings::settings_update_onboarding,
             commands::cache::cache_usage,
             commands::cache::cache_clear_extraction,
             commands::cache::cache_clear_translation,

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../../lib/backend";
-import { isSettingsAction, normalizeError } from "../../lib/errors";
+import { FocusTrap } from "../../lib/FocusTrap";
+import {
+  isSettingsAction,
+  normalizeError,
+  parseSettingsAction,
+  type SettingsSection,
+} from "../../lib/errors";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
 import { SyncStatusCapsule } from "../obsidian/SyncStatusCapsule";
@@ -211,7 +217,7 @@ export interface ReaderPageProps {
   paper: PaperSummary;
   backend: Backend;
   onClose: () => void;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (section?: SettingsSection) => void;
   autoTranslateCurrentPage?: boolean;
 }
 
@@ -2566,7 +2572,7 @@ export function ReaderPage({
           <button
             type="button"
             className="secondary-button"
-            onClick={onOpenSettings}
+            onClick={() => onOpenSettings()}
           >
             设置
           </button>
@@ -2621,7 +2627,15 @@ export function ReaderPage({
                 "尚未配置翻译默认；请在设置中选择 Provider 与模型"}
             </span>
             {onOpenSettings ? (
-              <button type="button" onClick={onOpenSettings}>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenSettings(
+                    parseSettingsAction(translationRoute.action ?? undefined) ??
+                      "providers",
+                  )
+                }
+              >
                 打开设置
               </button>
             ) : null}
@@ -2681,7 +2695,14 @@ export function ReaderPage({
             </span>
           </span>
           {onOpenSettings && isSettingsAction(translationError.action) ? (
-            <button type="button" onClick={onOpenSettings}>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenSettings(
+                  parseSettingsAction(translationError.action) ?? "providers",
+                )
+              }
+            >
               打开设置
             </button>
           ) : null}
@@ -3066,11 +3087,12 @@ export function ReaderPage({
             }
           }}
         >
-          <section
+          <FocusTrap
             className="metadata-dialog whole-paper-dialog"
             role="dialog"
             aria-modal="true"
             aria-label="整篇翻译确认"
+            onEscape={() => setWholeDialogOpen(false)}
           >
             <h2>整篇翻译确认</h2>
             {wholePlanLoading ? (
@@ -3123,7 +3145,16 @@ export function ReaderPage({
                         "尚未配置翻译默认；请在设置中选择 Provider 与模型"}
                     </span>
                     {onOpenSettings ? (
-                      <button type="button" onClick={onOpenSettings}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenSettings(
+                            parseSettingsAction(
+                              wholePlan.action ?? undefined,
+                            ) ?? "providers",
+                          )
+                        }
+                      >
                         打开设置
                       </button>
                     ) : null}
@@ -3156,7 +3187,7 @@ export function ReaderPage({
                 开始翻译
               </button>
             </div>
-          </section>
+          </FocusTrap>
         </div>
       ) : null}
 

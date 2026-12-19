@@ -581,9 +581,18 @@ describe("Reader immersive translation", () => {
       await screen.findByText(/尚未配置翻译默认；请在设置中选择 Provider 与模型/),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "翻译本页" }));
+    const openSettingsButtons = screen.getAllByRole("button", {
+      name: "打开设置",
+    });
+    expect(openSettingsButtons.length).toBeGreaterThan(0);
+    useNavigationStore.getState().setSettingsSection("general");
+    await user.click(openSettingsButtons[0]);
     expect(
-      screen.getAllByRole("button", { name: "打开设置" }).length,
-    ).toBeGreaterThan(0);
+      await screen.findByRole("heading", { name: "设置" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "供应商与模型" }),
+    ).toHaveAttribute("aria-current", "page");
     expect(translatePage).not.toHaveBeenCalled();
   });
 

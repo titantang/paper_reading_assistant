@@ -11,6 +11,7 @@ import type {
   Capabilities,
   DisclosureCopy,
   GeneralSettings,
+  OnboardingState,
   PrivacyAcknowledgement,
   ProviderSummary,
   ProvidersSnapshot,
@@ -75,6 +76,26 @@ import type {
   WholePaperPlan,
   WholePaperSummary,
 } from "../features/reader/translation/types";
+
+export function makePaper(overrides: Partial<PaperSummary> = {}): PaperSummary {
+  return {
+    id: "0193b1a0-0000-7000-8000-000000000001",
+    title: "Attention Is All You Need",
+    authors: ["Vaswani"],
+    year: 2017,
+    venue: null,
+    doi: null,
+    arxiv: null,
+    targetLanguage: null,
+    tags: [],
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    importedAt: "2026-12-19T00:00:00.000Z",
+    pageCount: 15,
+    lastOpenedAt: null,
+    ...overrides,
+  };
+}
 
 export function makeReadingProgress(
   overrides: Partial<ReadingProgress> = {},
@@ -242,6 +263,15 @@ export function makeDefaultProviders(): ProviderSummary[] {
       canDelete: false,
     }),
   ];
+}
+
+export function makeOnboardingState(
+  overrides: Partial<OnboardingState> = {},
+): OnboardingState {
+  return {
+    wizardCompleted: false,
+    ...overrides,
+  };
 }
 
 export function makeCacheUsage(
@@ -910,6 +940,10 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       general = { ...general, ...input };
       return general;
     },
+    settingsGetOnboarding: async () =>
+      makeOnboardingState({ wizardCompleted: true }),
+    settingsUpdateOnboarding: async (input) =>
+      makeOnboardingState({ wizardCompleted: input.wizardCompleted ?? false }),
     cacheUsage: async () => makeCacheUsage(),
     cacheClearExtraction: async () => ({
       removedFiles: 0,

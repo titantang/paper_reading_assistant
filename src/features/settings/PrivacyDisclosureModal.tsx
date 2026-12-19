@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { AppErrorEnvelope } from "../../lib/errors";
+import { useFocusTrap } from "../../lib/useFocusTrap";
 import type { ProviderSummary } from "./types";
 
 interface PrivacyDisclosureModalProps {
@@ -22,55 +23,16 @@ export function PrivacyDisclosureModal({
 }: PrivacyDisclosureModalProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
   const [deepseekChecked, setDeepseekChecked] = useState(false);
   const disclosure = provider.privacy.disclosure;
   const isDeepseek = Boolean(provider.deepseekRisk || disclosure.deepseekWarning);
   const confirmDisabled = busy || (isDeepseek && !deepseekChecked);
 
-  useEffect(() => {
-    previousFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
-    return () => {
-      previousFocus.current?.focus?.();
-    };
-  }, []);
+  useFocusTrap(dialogRef, { active: true, onEscape: onCancel });
 
   useEffect(() => {
     setDeepseekChecked(false);
   }, [provider.id, provider.baseUrl]);
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      event.preventDefault();
-      onCancel();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    ).filter((element) => !element.hasAttribute("hidden"));
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   return (
     <div className="modal-backdrop">
@@ -81,7 +43,6 @@ export function PrivacyDisclosureModal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={handleKeyDown}
       >
         <h2 id={titleId}>云端隐私披露 — {provider.label}</h2>
         <p className="disclosure-version">

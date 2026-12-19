@@ -41,6 +41,8 @@ fn main() {
             "settings_privacy_revoke",
             "settings_get_general",
             "settings_update_general",
+            "settings_get_onboarding",
+            "settings_update_onboarding",
             "cache_usage",
             "cache_clear_extraction",
             "cache_clear_translation",

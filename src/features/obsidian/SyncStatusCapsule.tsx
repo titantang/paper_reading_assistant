@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Backend } from "../../lib/backend";
+import { FocusTrap } from "../../lib/FocusTrap";
 import { normalizeBackendError } from "../../lib/errors";
 import { useObsidianStore } from "./obsidianStore";
 import type { ConflictResolution, NoteSyncStatus } from "./types";
@@ -223,10 +224,13 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
 
           {status?.needsFolderCreation ? (
             confirmCreate ? (
-              <div
+              <FocusTrap
                 className="sync-confirm"
                 role="alertdialog"
                 aria-label="确认创建目标文件夹"
+                onEscape={() => {
+                  if (!busy) setConfirmCreate(false);
+                }}
               >
                 <p>
                   目标文件夹 <code>{status.noteFolder}</code> 尚不存在。是否在 Vault 中创建并于首次写入？
@@ -248,7 +252,7 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
                     取消
                   </button>
                 </div>
-              </div>
+              </FocusTrap>
             ) : (
               <div className="sync-actions">
                 <button

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Backend } from "../../lib/backend";
+import { FocusTrap } from "../../lib/FocusTrap";
 import type { AppErrorEnvelope } from "../../lib/errors";
 import { useSettingsStore, type ProviderFeedback } from "./settingsStore";
 import type {
@@ -316,10 +317,11 @@ function ProviderCard({
       </div>
 
       {confirmDeleteKey ? (
-        <div
+        <FocusTrap
           className="confirm-panel"
           role="alertdialog"
           aria-label={`确认删除 ${provider.label} 密钥`}
+          onEscape={() => setConfirmDeleteKey(false)}
         >
           <p>
             删除密钥将从 macOS Keychain 清除该 Provider 的 API Key，且不可恢复。
@@ -336,14 +338,15 @@ function ProviderCard({
               确认删除密钥
             </button>
           </div>
-        </div>
+        </FocusTrap>
       ) : null}
 
       {confirmDeleteProvider ? (
-        <div
+        <FocusTrap
           className="confirm-panel"
           role="alertdialog"
           aria-label={`确认删除 ${provider.label} Provider`}
+          onEscape={() => setConfirmDeleteProvider(false)}
         >
           {affectedDefaults.length > 0 ? (
             <p>
@@ -368,7 +371,7 @@ function ProviderCard({
               {affectedDefaults.length > 0 ? "确认清空默认并删除" : "确认删除"}
             </button>
           </div>
-        </div>
+        </FocusTrap>
       ) : null}
 
       <div className="card-feedback" aria-live="polite">

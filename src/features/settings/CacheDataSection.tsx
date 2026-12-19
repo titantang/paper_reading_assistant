@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Backend } from "../../lib/backend";
+import { FocusTrap } from "../../lib/FocusTrap";
 import { formatBytes } from "./cacheFormat";
 import { useSettingsStore } from "./settingsStore";
 
@@ -152,10 +153,13 @@ export function CacheDataSection({ backend }: { backend: Backend }) {
         </div>
 
         {confirming === "extraction" ? (
-          <div
+          <FocusTrap
             className="confirm-panel"
             role="alertdialog"
             aria-label="确认清理提取/缩略图缓存"
+            onEscape={() => {
+              if (!working) setConfirming(null);
+            }}
           >
             <p>
               将删除应用缓存目录中的提取文本（text/）与缩略图（thumbs/）文件
@@ -181,14 +185,20 @@ export function CacheDataSection({ backend }: { backend: Backend }) {
                 确认清理提取/缩略图缓存
               </button>
             </div>
-          </div>
+          </FocusTrap>
         ) : null}
 
         {confirming === "translation" ? (
-          <div
+          <FocusTrap
             className="confirm-panel"
             role="alertdialog"
             aria-label="确认清除翻译缓存"
+            onEscape={() => {
+              if (!working) {
+                setConfirming(null);
+                setTranslationConfirmed(false);
+              }
+            }}
           >
             <p>
               将删除全部{" "}
@@ -227,14 +237,17 @@ export function CacheDataSection({ backend }: { backend: Backend }) {
                 确认清除翻译缓存
               </button>
             </div>
-          </div>
+          </FocusTrap>
         ) : null}
 
         {confirming === "ai" ? (
-          <div
+          <FocusTrap
             className="confirm-panel"
             role="alertdialog"
             aria-label="确认清除 AI 历史"
+            onEscape={() => {
+              if (!working) setConfirming(null);
+            }}
           >
             <p>
               将删除全部{" "}
@@ -261,7 +274,7 @@ export function CacheDataSection({ backend }: { backend: Backend }) {
                 确认清除 AI 历史
               </button>
             </div>
-          </div>
+          </FocusTrap>
         ) : null}
 
         <div className="card-feedback" aria-live="polite">

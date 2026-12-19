@@ -168,11 +168,82 @@ h1 {
 }
 
 .onboarding-checklist li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 14px 16px;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #f8fafc;
   font-weight: 600;
+}
+
+.onboarding-checklist-section {
+  margin-top: 20px;
+  padding: 20px 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.onboarding-checklist-section h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.checklist-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #0f172a;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.checklist-button[data-complete="true"] {
+  color: #166534;
+}
+
+.checklist-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: #475569;
+}
+
+.checklist-status-done {
+  color: #166534;
+}
+
+.onboarding-wizard {
+  width: min(640px, 100%);
+}
+
+.onboarding-progress {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.onboarding-step {
+  display: grid;
+  gap: 12px;
+}
+
+.onboarding-privacy-list {
+  margin: 0;
+  padding-left: 20px;
+  color: #334155;
+  line-height: 1.6;
+}
+
+.onboarding-actions {
+  margin-top: 20px;
 }
 
 .library-controls {

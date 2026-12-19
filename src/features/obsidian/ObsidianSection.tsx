@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../../lib/backend";
+import { FocusTrap } from "../../lib/FocusTrap";
 import { normalizeBackendError } from "../../lib/errors";
 import { useObsidianStore } from "./obsidianStore";
 import type {
@@ -374,10 +375,13 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
             ) : null}
 
             {pendingSwitch ? (
-              <div
+              <FocusTrap
                 className="sync-confirm obsidian-switch-confirm"
                 role="alertdialog"
                 aria-label="确认切换 Vault 或目标文件夹"
+                onEscape={() => {
+                  if (!switchSaving) handleCancelSwitch();
+                }}
               >
                 <h3>确认切换位置</h3>
                 <p>
@@ -407,7 +411,7 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
                     取消
                   </button>
                 </div>
-              </div>
+              </FocusTrap>
             ) : null}
 
             <div className="obsidian-summary" aria-label="Obsidian 配置摘要">
@@ -538,10 +542,13 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
               </div>
 
               {templateConfirmOpen ? (
-                <div
+                <FocusTrap
                   className="sync-confirm"
                   role="alertdialog"
                   aria-label="确认保存模板选项"
+                  onEscape={() => {
+                    if (!templateBusy) setTemplateConfirmOpen(false);
+                  }}
                 >
                   <p>
                     保存模板选项将影响{" "}
@@ -568,7 +575,7 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
                       取消（仅对新写入生效）
                     </button>
                   </div>
-                </div>
+                </FocusTrap>
               ) : null}
             </section>
           </div>
