@@ -51,6 +51,7 @@ interface LibraryStore {
   ) => Promise<void>;
 
   dismissNotice: () => void;
+  reloadAfterRestore: (message: string, backend?: Backend) => Promise<void>;
   reset: () => void;
 }
 
@@ -247,5 +248,17 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
   },
   dismissNotice: () => set({ notice: null }),
+  reloadAfterRestore: async (message, backend = tauriBackend) => {
+    set({
+      openedPaper: null,
+      editingPaper: null,
+      editError: null,
+      draft: null,
+      importPhase: "idle",
+      importError: null,
+      notice: message,
+    });
+    await get().load(backend);
+  },
   reset: () => set({ ...initialState }),
 }));

@@ -67,6 +67,10 @@ import type {
 } from "../features/obsidian/types";
 import type {
   AiHistoryCleanupResult,
+  BackupExportResult,
+  BackupProgress,
+  BackupRestorePreview,
+  BackupRestoreResult,
   CacheDataUsage,
   DeleteProviderResult,
   ExtractionCacheCleanupResult,
@@ -131,6 +135,19 @@ export interface Backend {
   cacheClearExtraction(): Promise<ExtractionCacheCleanupResult>;
   cacheClearTranslation(): Promise<TranslationCacheCleanupResult>;
   cacheClearAiHistory(): Promise<AiHistoryCleanupResult>;
+  backupPickExportPath(): Promise<string | null>;
+  backupExport(
+    destinationPath: string,
+    onProgress: (progress: BackupProgress) => void,
+  ): Promise<BackupExportResult>;
+  backupRevealInFinder(path: string): Promise<void>;
+  backupPickRestoreZip(): Promise<string | null>;
+  backupPrepareRestore(zipPath: string): Promise<BackupRestorePreview>;
+  backupApplyRestore(
+    stagingId: string,
+    confirmed: boolean,
+  ): Promise<BackupRestoreResult>;
+  backupCancelRestore(stagingId: string): Promise<void>;
   translationRoute(paperId: string): Promise<TranslationRouteInfo>;
   translationCachedPage(
     paperId: string,
@@ -291,6 +308,29 @@ export const tauriBackend: Backend = {
     invoke<TranslationCacheCleanupResult>("cache_clear_translation"),
   cacheClearAiHistory: () =>
     invoke<AiHistoryCleanupResult>("cache_clear_ai_history"),
+  backupPickExportPath: () =>
+    invoke<string | null>("backup_pick_export_path"),
+  backupExport: (destinationPath, onProgress) => {
+    const channel = new Channel<BackupProgress>();
+    channel.onmessage = onProgress;
+    return invoke<BackupExportResult>("backup_export", {
+      destinationPath,
+      onProgress: channel,
+    });
+  },
+  backupRevealInFinder: (path) =>
+    invoke<void>("backup_reveal_in_finder", { path }),
+  backupPickRestoreZip: () =>
+    invoke<string | null>("backup_pick_restore_zip"),
+  backupPrepareRestore: (zipPath) =>
+    invoke<BackupRestorePreview>("backup_prepare_restore", { zipPath }),
+  backupApplyRestore: (stagingId, confirmed) =>
+    invoke<BackupRestoreResult>("backup_apply_restore", {
+      stagingId,
+      confirmed,
+    }),
+  backupCancelRestore: (stagingId) =>
+    invoke<void>("backup_cancel_restore", { stagingId }),
   translationRoute: (paperId) =>
     invoke<TranslationRouteInfo>("translation_route", { paperId }),
   translationCachedPage: (paperId, pageIndex) =>

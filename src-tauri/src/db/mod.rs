@@ -31,15 +31,18 @@ pub struct MigrationReport {
 }
 
 /// Rust-owned SQLite handle shared behind a mutex and used inside blocking tasks.
+///
+/// The connection is temporarily `None` only while an atomic restore has
+/// closed it to replace the underlying database files.
 pub struct Database {
-    conn: Mutex<Connection>,
+    conn: Mutex<Option<Connection>>,
 }
 
 impl Database {
     /// Open and migrate the database at `db_path`.
     pub fn open_at(db_path: &Path, backups_dir: &Path) -> Result<Self, AppError> {
         Ok(Self {
-            conn: Mutex::new(open_and_migrate(db_path, backups_dir)?),
+            conn: Mutex::new(Some(open_and_migrate(db_path, backups_dir)?)),
         })
     }
 
@@ -48,11 +51,103 @@ impl Database {
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let mut guard: MutexGuard<'_, Connection> = self
+        let mut guard: MutexGuard<'_, Option<Connection>> = self
             .conn
             .lock()
             .map_err(|_| AppError::internal("database lock poisoned"))?;
-        f(&mut guard)
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| AppError::internal("database is temporarily closed for restore"))?;
+        f(conn)
+    }
+
+    /// Close the live connection, run `swap` to replace the on-disk files,
+    /// then reopen and migrate the replacement database.
+    ///
+    /// If `swap` fails, `rollback` is invoked to restore the previous files
+    /// and the old connection is reopened. If reopening/migrating the
+    /// replacement fails, `rollback` is invoked, the old database is reopened,
+    /// and the reopen error is returned so the current Library stays usable.
+    pub fn replace_storage<T>(
+        &self,
+        db_path: &Path,
+        backups_dir: &Path,
+        swap: impl FnOnce() -> Result<T, AppError>,
+        rollback: impl FnOnce() -> Result<(), AppError>,
+    ) -> Result<T, AppError> {
+        let mut guard: MutexGuard<'_, Option<Connection>> = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("database lock poisoned"))?;
+        let old = guard
+            .take()
+            .ok_or_else(|| AppError::internal("database is already closed for restore"))?;
+        drop(old);
+
+        let value = match swap() {
+            Ok(value) => value,
+            Err(swap_err) => {
+                if let Err(rollback_err) = rollback() {
+                    crate::logging::log_event(
+                        log::Level::Error,
+                        "database_replace_rollback_failed",
+                        &[("error_kind", rollback_err.kind.as_str())],
+                    );
+                }
+                match open_and_migrate(db_path, backups_dir) {
+                    Ok(conn) => {
+                        *guard = Some(conn);
+                        return Err(swap_err);
+                    }
+                    Err(reopen_err) => {
+                        crate::logging::log_event(
+                            log::Level::Error,
+                            "database_reopen_after_swap_failed",
+                            &[("error_kind", reopen_err.kind.as_str())],
+                        );
+                        return Err(AppError::internal(
+                            "restore replacement failed and the current database could not be reopened",
+                        )
+                        .with_action("restart the application"));
+                    }
+                }
+            }
+        };
+
+        match open_and_migrate(db_path, backups_dir) {
+            Ok(conn) => {
+                *guard = Some(conn);
+                Ok(value)
+            }
+            Err(reopen_err) => {
+                if let Err(rollback_err) = rollback() {
+                    crate::logging::log_event(
+                        log::Level::Error,
+                        "database_replace_rollback_failed",
+                        &[("error_kind", rollback_err.kind.as_str())],
+                    );
+                }
+                match open_and_migrate(db_path, backups_dir) {
+                    Ok(conn) => {
+                        *guard = Some(conn);
+                        Err(reopen_err.with_action(
+                            "current library was restored unchanged; verify the backup is compatible and retry",
+                        ))
+                    }
+                    Err(old_err) => {
+                        crate::logging::log_event(
+                            log::Level::Error,
+                            "database_old_reopen_after_rollback_failed",
+                            &[("error_kind", old_err.kind.as_str())],
+                        );
+                        Err(AppError::internal(
+                            "restore failed and the previous database could not be reopened",
+                        )
+                        .with_action("restart the application"))
+                    }
+                }
+            }
+        }
     }
 }
 

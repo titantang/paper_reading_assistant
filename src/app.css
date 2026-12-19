@@ -2400,3 +2400,43 @@ button:disabled {
   padding-top: 8px;
   border-top: 1px dashed var(--border, #d8d8d8);
 }
+
+/* ------------------------------------------------------------------ */
+/* Backup & restore settings                                           */
+/* ------------------------------------------------------------------ */
+
+.backup-section section + section {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.backup-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 16px;
+  margin: 12px 0;
+}
+
+.backup-summary div {
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.backup-summary dt {
+  color: #475569;
+  font-size: 12px;
+}
+
+.backup-summary dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.backup-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-all;
+}

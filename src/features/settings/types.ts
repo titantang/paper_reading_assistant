@@ -192,3 +192,56 @@ export interface OnboardingState {
 export interface UpdateOnboardingInput {
   wizardCompleted?: boolean;
 }
+
+export interface BackupSummaryCounts {
+  papers: number;
+  paperFiles: number;
+  readingProgress: number;
+  highlights: number;
+  highlightNotes: number;
+  aiThreads: number;
+  aiMessages: number;
+  aiExcerpts: number;
+  translationEntries: number;
+  paperNotes: number;
+  settings: number;
+}
+
+export interface BackupProgress {
+  stage: string;
+  message: string;
+  current?: number | null;
+  total?: number | null;
+}
+
+export interface BackupExportResult {
+  path: string;
+  fileName: string;
+  byteSize: number;
+  createdAt: string;
+  appVersion: string;
+  schemaVersion: number;
+  counts: BackupSummaryCounts;
+  message: string;
+}
+
+export interface BackupRestorePreview {
+  stagingId: string;
+  sourcePath: string;
+  archiveBytes: number;
+  formatVersion: number;
+  appVersion: string;
+  schemaVersion: number;
+  createdAt: string;
+  counts: BackupSummaryCounts;
+}
+
+export interface BackupRestoreResult {
+  stagingId: string;
+  appVersion: string;
+  schemaVersion: number;
+  createdAt: string;
+  restoredAt: string;
+  counts: BackupSummaryCounts;
+  message: string;
+}

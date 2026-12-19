@@ -7,6 +7,7 @@ import {
 } from "./navigationStore";
 import { useOnboardingStore } from "../onboarding/onboardingStore";
 import { ObsidianSection } from "../obsidian/ObsidianSection";
+import { BackupSection } from "./BackupSection";
 import { CacheDataSection } from "./CacheDataSection";
 import { GeneralSection } from "./GeneralSection";
 import { PrivacyAboutSection } from "./PrivacyAboutSection";
@@ -105,6 +106,9 @@ export function SettingsView({ backend }: SettingsViewProps) {
               {section === "cache" ? (
                 <CacheDataSection backend={backend} />
               ) : null}
+              {section === "backup" ? (
+                <BackupSection backend={backend} />
+              ) : null}
               {section === "privacy" ? (
                 <PrivacyAboutSection backend={backend} />
               ) : null}
@@ -112,6 +116,7 @@ export function SettingsView({ backend }: SettingsViewProps) {
               section !== "providers" &&
               section !== "obsidian" &&
               section !== "cache" &&
+              section !== "backup" &&
               section !== "privacy" ? (
                 <PlaceholderSection section={activeDefinition} />
               ) : null}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backup-apply-restore"
+description = "Enables the backup_apply_restore command without any pre-configured scope."
+commands.allow = ["backup_apply_restore"]
+
+[[permission]]
+identifier = "deny-backup-apply-restore"
+description = "Denies the backup_apply_restore command without any pre-configured scope."
+commands.deny = ["backup_apply_restore"]

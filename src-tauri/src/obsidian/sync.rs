@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use time::OffsetDateTime;
 
@@ -479,6 +479,46 @@ fn resolve_existing_note(
     ))
 }
 
+fn find_note_by_paper_id(
+    platform: &dyn ObsidianPlatform,
+    folder_path: &Path,
+    folder_relative: &str,
+    paper_id: &str,
+) -> Option<(String, Vec<u8>)> {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    if let Ok(read_dir) = std::fs::read_dir(folder_path) {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.')
+                || !name.ends_with(".md")
+                || filename::is_conflict_copy_filename(name)
+            {
+                continue;
+            }
+            if path.is_file() {
+                entries.push(path);
+            }
+        }
+    }
+    entries.sort();
+    for path in entries {
+        let Ok(bytes) = read_coordinated(platform, &path) else {
+            continue;
+        };
+        let Ok(content) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if render::extract_paper_id(content).as_deref() == Some(paper_id) {
+            let name = path.file_name().and_then(|value| value.to_str())?;
+            return Some((format!("{folder_relative}/{name}"), bytes));
+        }
+    }
+    None
+}
+
 /// Percent-encode a URI component (RFC 3986 unreserved characters preserved).
 pub fn percent_encode_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -512,6 +552,9 @@ pub struct ObsidianService {
     saving: Mutex<HashSet<String>>,
     counter: AtomicU64,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    restoring: AtomicBool,
+    restore_gate: RwLock<()>,
+    restored_rematch: Mutex<HashSet<String>>,
 }
 
 impl ObsidianService {
@@ -530,6 +573,9 @@ impl ObsidianService {
             saving: Mutex::new(HashSet::new()),
             counter: AtomicU64::new(1),
             locks: Mutex::new(HashMap::new()),
+            restoring: AtomicBool::new(false),
+            restore_gate: RwLock::new(()),
+            restored_rematch: Mutex::new(HashSet::new()),
         }
     }
 
@@ -540,6 +586,57 @@ impl ObsidianService {
             crate::platform::obsidian::default_obsidian_platform(),
             DEFAULT_DEBOUNCE,
         )
+    }
+
+    /// Pause/serialize Obsidian syncs while a backup restore replaces the
+    /// database and PDFs. Pending debounced writes are dropped so restore
+    /// never triggers a vault write.
+    pub fn with_restore_guard<T>(
+        &self,
+        f: impl FnOnce() -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        self.restoring.store(true, Ordering::SeqCst);
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        let _guard = self
+            .restore_gate
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = f();
+        self.restoring.store(false, Ordering::SeqCst);
+        result
+    }
+
+    /// Mark every restored Paper Note row for paper_id rematching on its next
+    /// sync. This only updates in-memory state; the vault is never touched.
+    pub fn rematch_after_restore(&self) -> Result<(), AppError> {
+        let ids: Vec<String> = self.db.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT paper_id FROM paper_notes ORDER BY paper_id ASC")
+                .map_err(|e| AppError::from_sqlite("failed to list restored notes", &e))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| AppError::from_sqlite("failed to query restored notes", &e))?;
+            let mut ids = Vec::new();
+            for row in rows {
+                ids.push(row.map_err(|e| AppError::from_sqlite("failed to read restored note", &e))?);
+            }
+            Ok(ids)
+        })?;
+        self.restored_rematch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(ids);
+        Ok(())
+    }
+
+    fn take_restored_rematch(&self, paper_id: &str) -> bool {
+        self.restored_rematch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(paper_id)
     }
 
     fn lock_for(&self, key: String) -> Arc<Mutex<()>> {
@@ -779,6 +876,117 @@ impl ObsidianService {
         })
     }
 
+    /// After a restore, re-match a previously linked note by frontmatter
+    /// `paper_id` in the current vault/folder while keeping external-edit and
+    /// deleted-note protection. Returns true when the case was fully handled.
+    fn apply_restored_rematch(
+        &self,
+        paper_id: &str,
+        row: &PaperNoteRow,
+        vault_root_str: &str,
+        folder: &validation::ValidatedFolder,
+        data: &RenderInput,
+        render_options: &RenderOptions,
+    ) -> Result<bool, AppError> {
+        let same_location = row.vault_root == vault_root_str
+            && is_safe_stored_relative(&row.note_relative_path, &folder.relative);
+        if same_location {
+            let stored = Path::new(vault_root_str).join(&row.note_relative_path);
+            if stored.is_file() {
+                // Same location and present: normal sync path already applies
+                // hash/deletion protection.
+                return Ok(false);
+            }
+        }
+
+        let found = find_note_by_paper_id(
+            self.platform.as_ref(),
+            &folder.path,
+            &folder.relative,
+            paper_id,
+        );
+        if let Some((relative, bytes)) = found {
+            let current_hash = sha256_hex(&bytes);
+            if let Some(last_hash) = row.last_written_hash.as_deref() {
+                if current_hash != last_hash {
+                    let message = "笔记在 Obsidian 中被外部修改，已暂停同步以保护两者内容";
+                    self.db.with_conn(|conn| {
+                        upsert_row(
+                            conn,
+                            paper_id,
+                            NoteRowWrite {
+                                vault_root: vault_root_str,
+                                note_relative_path: &relative,
+                                note_created_at: &row.note_created_at,
+                                last_written_hash: Some(last_hash),
+                                last_synced_at: row.last_synced_at.as_deref(),
+                                sync_status: "conflict",
+                                last_error: Some(message),
+                            },
+                        )
+                    })?;
+                    crate::logging::log_event(
+                        log::Level::Warn,
+                        "obsidian_note_conflict_detected",
+                        &[("paper_id", paper_id)],
+                    );
+                    return Ok(true);
+                }
+            }
+            self.db.with_conn(|conn| {
+                upsert_row(
+                    conn,
+                    paper_id,
+                    NoteRowWrite {
+                        vault_root: vault_root_str,
+                        note_relative_path: &relative,
+                        note_created_at: &row.note_created_at,
+                        last_written_hash: Some(&current_hash),
+                        last_synced_at: row.last_synced_at.as_deref(),
+                        sync_status: "pending",
+                        last_error: None,
+                    },
+                )
+            })?;
+            self.sync_locked(
+                paper_id,
+                Path::new(vault_root_str),
+                folder,
+                data,
+                render_options,
+            )?;
+            return Ok(true);
+        }
+
+        if row.last_written_hash.is_some() {
+            let planned = planned_relative_path(&folder.relative, data);
+            let message =
+                "恢复后按 paper_id 未在当前 Vault 找到已链接笔记，已暂停同步；请在确认后显式重新创建";
+            self.db.with_conn(|conn| {
+                upsert_row(
+                    conn,
+                    paper_id,
+                    NoteRowWrite {
+                        vault_root: vault_root_str,
+                        note_relative_path: &planned,
+                        note_created_at: &row.note_created_at,
+                        last_written_hash: row.last_written_hash.as_deref(),
+                        last_synced_at: row.last_synced_at.as_deref(),
+                        sync_status: "paused_deleted",
+                        last_error: Some(message),
+                    },
+                )
+            })?;
+            crate::logging::log_event(
+                log::Level::Warn,
+                "obsidian_note_paused_deleted",
+                &[("paper_id", paper_id)],
+            );
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub fn status(&self, paper_id: &str) -> Result<ObsidianNoteStatus, AppError> {
         validate_paper_id(paper_id)?;
         let effective = self.effective_settings()?;
@@ -940,6 +1148,13 @@ impl ObsidianService {
 
     fn perform_sync(&self, paper_id: &str, confirm_create_folder: bool) -> Result<(), AppError> {
         validate_paper_id(paper_id)?;
+        let _restore_gate = self
+            .restore_gate
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.restoring.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let data = self
             .db
             .with_conn(|conn| load_render_input(conn, paper_id))?;
@@ -1073,6 +1288,20 @@ impl ObsidianService {
     ) -> Result<(), AppError> {
         let vault_root_str = vault_root.to_string_lossy().into_owned();
         let existing_row = self.db.with_conn(|conn| load_row(conn, paper_id))?;
+        if self.take_restored_rematch(paper_id) {
+            if let Some(row) = existing_row.as_ref() {
+                if self.apply_restored_rematch(
+                    paper_id,
+                    row,
+                    &vault_root_str,
+                    folder,
+                    data,
+                    render_options,
+                )? {
+                    return Ok(());
+                }
+            }
+        }
         let same_location = existing_row.as_ref().is_some_and(|row| {
             row.vault_root == vault_root_str
                 && is_safe_stored_relative(&row.note_relative_path, &folder.relative)

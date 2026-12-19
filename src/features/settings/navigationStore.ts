@@ -31,6 +31,7 @@ interface NavigationStore {
   readerState: ReaderViewState;
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
+  returnToLibraryAfterRestore: () => void;
   setSettingsSection: (section: SettingsSection) => void;
   openReader: (paperId: string) => void;
   updateReaderState: (partial: Partial<ReaderViewState>) => void;
@@ -70,6 +71,12 @@ export const useNavigationStore = create<NavigationStore>((set, get) => ({
     if (current.view !== "settings") return;
     set({ view: current.returnView });
   },
+  returnToLibraryAfterRestore: () =>
+    set({
+      view: "library",
+      returnView: "library",
+      readerState: { ...initialReaderState },
+    }),
   setSettingsSection: (section) => set({ settingsSection: section }),
   openReader: (paperId) =>
     set((state) => ({

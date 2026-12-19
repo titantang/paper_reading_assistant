@@ -55,4 +55,43 @@ impl AppState {
             obsidian,
         })
     }
+
+    /// Apply a validated/staged backup restore while serializing Obsidian
+    /// syncs, clearing stale undo state, and marking restored Paper Notes for
+    /// `paper_id` rematching. The vault itself is never written by this call.
+    pub fn apply_backup_restore(
+        &self,
+        staging_id: &str,
+        confirmed: bool,
+    ) -> Result<crate::backup::BackupRestoreResult, AppError> {
+        apply_backup_restore_with(
+            &self.db,
+            &self.paths,
+            &self.jobs,
+            &self.annotations,
+            &self.obsidian,
+            staging_id,
+            confirmed,
+        )
+    }
+}
+
+/// Shared restore orchestration used by `AppState` and the IPC command.
+pub fn apply_backup_restore_with(
+    db: &Arc<Database>,
+    paths: &AppPaths,
+    jobs: &Arc<JobRegistry>,
+    annotations: &Arc<AnnotationHistory>,
+    obsidian: &Arc<ObsidianService>,
+    staging_id: &str,
+    confirmed: bool,
+) -> Result<crate::backup::BackupRestoreResult, AppError> {
+    jobs.cancel_for_kind(crate::jobs::JobKind::Translation);
+    jobs.cancel_for_kind(crate::jobs::JobKind::Ai);
+    obsidian.with_restore_guard(|| {
+        let result = crate::backup::apply_restore(db, paths, staging_id, confirmed)?;
+        annotations.clear();
+        obsidian.rematch_after_restore()?;
+        Ok(result)
+    })
 }

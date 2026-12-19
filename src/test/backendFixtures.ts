@@ -7,6 +7,10 @@ import type {
   UpdatePaperMetadataRequest,
 } from "../features/library/types";
 import type {
+  BackupExportResult,
+  BackupRestorePreview,
+  BackupRestoreResult,
+  BackupSummaryCounts,
   CacheDataUsage,
   Capabilities,
   DisclosureCopy,
@@ -769,6 +773,72 @@ function fixtureTemplatePreview(options: ObsidianTemplateOptions): ObsidianTempl
   return { options: normalized, sampleMarkdown: lines.join("\n") };
 }
 
+export function makeBackupSummaryCounts(
+  overrides: Partial<BackupSummaryCounts> = {},
+): BackupSummaryCounts {
+  return {
+    papers: 0,
+    paperFiles: 0,
+    readingProgress: 0,
+    highlights: 0,
+    highlightNotes: 0,
+    aiThreads: 0,
+    aiMessages: 0,
+    aiExcerpts: 0,
+    translationEntries: 0,
+    paperNotes: 0,
+    settings: 0,
+    ...overrides,
+  };
+}
+
+export function makeBackupExportResult(
+  overrides: Partial<BackupExportResult> = {},
+): BackupExportResult {
+  return {
+    path: "/tmp/paper-reading-assistant-backup-20261219-000000.zip",
+    fileName: "paper-reading-assistant-backup-20261219-000000.zip",
+    byteSize: 1024,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    appVersion: "0.1.0",
+    schemaVersion: 1,
+    counts: makeBackupSummaryCounts(),
+    message: "备份已导出",
+    ...overrides,
+  };
+}
+
+export function makeBackupRestorePreview(
+  overrides: Partial<BackupRestorePreview> = {},
+): BackupRestorePreview {
+  return {
+    stagingId: "0193b1a0-0000-7000-8000-00000000a001",
+    sourcePath: "/tmp/backup.zip",
+    archiveBytes: 2048,
+    formatVersion: 1,
+    appVersion: "0.1.0",
+    schemaVersion: 1,
+    createdAt: "2026-12-18T00:00:00.000Z",
+    counts: makeBackupSummaryCounts(),
+    ...overrides,
+  };
+}
+
+export function makeBackupRestoreResult(
+  overrides: Partial<BackupRestoreResult> = {},
+): BackupRestoreResult {
+  return {
+    stagingId: "0193b1a0-0000-7000-8000-00000000a001",
+    appVersion: "0.1.0",
+    schemaVersion: 1,
+    createdAt: "2026-12-18T00:00:00.000Z",
+    restoredAt: "2026-12-19T00:00:00.000Z",
+    counts: makeBackupSummaryCounts(),
+    message: "已从备份恢复本地文库与设置",
+    ...overrides,
+  };
+}
+
 export function makeBackend(overrides: Partial<Backend> = {}): Backend {
   const snapshot = makeSnapshot();
   let general = makeGeneralSettings();
@@ -961,6 +1031,16 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       preservedExcerpts: 0,
       message: "已清除 AI 历史",
     }),
+    backupPickExportPath: async () => null,
+    backupExport: async (destinationPath: string) =>
+      makeBackupExportResult({ path: destinationPath }),
+    backupRevealInFinder: async () => undefined,
+    backupPickRestoreZip: async () => null,
+    backupPrepareRestore: async (zipPath: string) =>
+      makeBackupRestorePreview({ sourcePath: zipPath }),
+    backupApplyRestore: async (stagingId: string) =>
+      makeBackupRestoreResult({ stagingId }),
+    backupCancelRestore: async () => undefined,
     translationRoute: async () => makeTranslationRoute(),
     translationCachedPage: async (): Promise<CachedPageTranslations> => ({
       routeConfigured: true,

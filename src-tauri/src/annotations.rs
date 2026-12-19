@@ -181,6 +181,13 @@ impl AnnotationHistory {
         Self::default()
     }
 
+    /// Drop all in-memory undo/redo stacks (used after a backup restore).
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.clear();
+        }
+    }
+
     fn with_paper<T>(
         &self,
         paper_id: &str,

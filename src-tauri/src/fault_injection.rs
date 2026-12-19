@@ -24,6 +24,8 @@ pub enum FaultKind {
     PermissionDenied,
     WriteInterrupted,
     CorruptDatabase,
+    CorruptBackupManifest,
+    RestoreSwapFailed,
 }
 
 static ARMED: Mutex<Option<FaultKind>> = Mutex::new(None);
@@ -113,6 +115,150 @@ pub fn before_snapshot_write(temp_path: &Path) -> Result<(), AppError> {
             .with_retryable(true)
             .with_action("retry"))
         }
-        FaultKind::CorruptDatabase => unreachable!("filtered above"),
+        FaultKind::CorruptDatabase
+        | FaultKind::CorruptBackupManifest
+        | FaultKind::RestoreSwapFailed => unreachable!("filtered above"),
     }
+}
+
+/// Fail or interrupt the next backup database snapshot / archive write.
+pub fn before_backup_snapshot(temp_path: &Path) -> Result<(), AppError> {
+    let Some(kind) = take_if(|kind| {
+        matches!(
+            kind,
+            FaultKind::DiskFull | FaultKind::PermissionDenied | FaultKind::WriteInterrupted
+        )
+    }) else {
+        return Ok(());
+    };
+    match kind {
+        FaultKind::DiskFull => Err(AppError::io(
+            "injected fault: disk full while creating backup snapshot",
+        )
+        .with_retryable(false)
+        .with_action("free disk space and retry")),
+        FaultKind::PermissionDenied => Err(AppError::permission(
+            "injected fault: permission denied while creating backup snapshot",
+        )
+        .with_retryable(false)
+        .with_action("check folder permissions and retry")),
+        FaultKind::WriteInterrupted => {
+            let _ = std::fs::write(temp_path, b"partial backup snapshot bytes");
+            Err(AppError::io(
+                "injected fault: write interrupted while creating backup snapshot",
+            )
+            .with_retryable(true)
+            .with_action("retry"))
+        }
+        _ => unreachable!("filtered above"),
+    }
+}
+
+/// Fail or interrupt the next backup archive write.
+pub fn before_backup_write(temp_path: &Path) -> Result<(), AppError> {
+    let Some(kind) = take_if(|kind| {
+        matches!(
+            kind,
+            FaultKind::DiskFull | FaultKind::PermissionDenied | FaultKind::WriteInterrupted
+        )
+    }) else {
+        return Ok(());
+    };
+    match kind {
+        FaultKind::DiskFull => Err(AppError::io(
+            "injected fault: disk full while writing backup archive",
+        )
+        .with_retryable(false)
+        .with_action("free disk space and retry")),
+        FaultKind::PermissionDenied => Err(AppError::permission(
+            "injected fault: permission denied while writing backup archive",
+        )
+        .with_retryable(false)
+        .with_action("check folder permissions and retry")),
+        FaultKind::WriteInterrupted => {
+            let _ = std::fs::write(temp_path, b"partial backup archive bytes");
+            Err(AppError::io(
+                "injected fault: write interrupted while writing backup archive",
+            )
+            .with_retryable(true)
+            .with_action("retry"))
+        }
+        _ => unreachable!("filtered above"),
+    }
+}
+
+/// When armed, the next exported backup contains an intentionally corrupt
+/// manifest so restore validation can be exercised.
+pub fn take_corrupt_backup_manifest() -> bool {
+    take_if(|kind| kind == FaultKind::CorruptBackupManifest).is_some()
+}
+
+/// Fail or interrupt extraction of a restore into staging.
+pub fn before_restore_extract(staging_dir: &Path) -> Result<(), AppError> {
+    let Some(kind) = take_if(|kind| {
+        matches!(
+            kind,
+            FaultKind::DiskFull | FaultKind::PermissionDenied | FaultKind::WriteInterrupted
+        )
+    }) else {
+        return Ok(());
+    };
+    match kind {
+        FaultKind::DiskFull => Err(AppError::io(
+            "injected fault: disk full while staging backup restore",
+        )
+        .with_retryable(false)
+        .with_action("free disk space and retry")),
+        FaultKind::PermissionDenied => Err(AppError::permission(
+            "injected fault: permission denied while staging backup restore",
+        )
+        .with_retryable(false)
+        .with_action("check folder permissions and retry")),
+        FaultKind::WriteInterrupted => {
+            let _ = std::fs::write(staging_dir.join("partial-restore.tmp"), b"partial");
+            Err(AppError::io(
+                "injected fault: write interrupted while staging backup restore",
+            )
+            .with_retryable(true)
+            .with_action("retry"))
+        }
+        _ => unreachable!("filtered above"),
+    }
+}
+
+/// Corrupt staged restore files before validation when armed.
+pub fn before_restore_validate(staging_dir: &Path) {
+    let Some(kind) = take_if(|kind| {
+        matches!(
+            kind,
+            FaultKind::CorruptDatabase | FaultKind::CorruptBackupManifest
+        )
+    }) else {
+        return;
+    };
+    match kind {
+        FaultKind::CorruptDatabase => {
+            let _ = std::fs::write(
+                staging_dir.join("library.db"),
+                b"corrupted staged database bytes",
+            );
+        }
+        FaultKind::CorruptBackupManifest => {
+            let _ = std::fs::write(staging_dir.join("manifest.json"), b"{corrupted manifest");
+        }
+        _ => unreachable!("filtered above"),
+    }
+}
+
+/// Fail the restore swap after the old Library has been moved aside, forcing
+/// the rollback path to restore it.
+pub fn before_restore_commit() -> Result<(), AppError> {
+    if take_if(|kind| kind == FaultKind::RestoreSwapFailed).is_none() {
+        return Ok(());
+    }
+    Err(AppError::io(
+        "injected fault: restore replacement failed during atomic swap",
+    )
+    .with_retryable(true)
+    .with_action("retry"))
 }

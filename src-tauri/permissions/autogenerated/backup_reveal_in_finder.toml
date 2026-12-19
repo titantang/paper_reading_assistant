@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backup-reveal-in-finder"
+description = "Enables the backup_reveal_in_finder command without any pre-configured scope."
+commands.allow = ["backup_reveal_in_finder"]
+
+[[permission]]
+identifier = "deny-backup-reveal-in-finder"
+description = "Denies the backup_reveal_in_finder command without any pre-configured scope."
+commands.deny = ["backup_reveal_in_finder"]

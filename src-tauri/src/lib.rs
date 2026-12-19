@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod annotations;
+pub mod backup;
 pub mod cache_data;
 pub mod clock;
 pub mod commands;
@@ -85,6 +86,13 @@ pub fn run() {
             commands::cache::cache_clear_extraction,
             commands::cache::cache_clear_translation,
             commands::cache::cache_clear_ai_history,
+            commands::backup::backup_pick_export_path,
+            commands::backup::backup_export,
+            commands::backup::backup_reveal_in_finder,
+            commands::backup::backup_pick_restore_zip,
+            commands::backup::backup_prepare_restore,
+            commands::backup::backup_apply_restore,
+            commands::backup::backup_cancel_restore,
             commands::translation::translation_route,
             commands::translation::translation_cached_page,
             commands::translation::translation_translate_page,
