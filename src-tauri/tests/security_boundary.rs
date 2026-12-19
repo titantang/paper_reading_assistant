@@ -121,6 +121,10 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-settings-privacy-revoke",
             "allow-settings-get-general",
             "allow-settings-update-general",
+            "allow-cache-usage",
+            "allow-cache-clear-extraction",
+            "allow-cache-clear-translation",
+            "allow-cache-clear-ai-history",
             "allow-translation-route",
             "allow-translation-cached-page",
             "allow-translation-translate-page",
@@ -229,6 +233,10 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "reader_text_model_save",
         "reader_thumbnail_save",
         "job_cancel",
+        "cache_usage",
+        "cache_clear_extraction",
+        "cache_clear_translation",
+        "cache_clear_ai_history",
         "translation_route",
         "translation_cached_page",
         "translation_translate_page",
@@ -309,6 +317,10 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::library::library_update_paper_info"));
     assert!(lib_rs.contains("commands::settings::settings_get_general"));
     assert!(lib_rs.contains("commands::settings::settings_update_general"));
+    assert!(lib_rs.contains("commands::cache::cache_usage"));
+    assert!(lib_rs.contains("commands::cache::cache_clear_extraction"));
+    assert!(lib_rs.contains("commands::cache::cache_clear_translation"));
+    assert!(lib_rs.contains("commands::cache::cache_clear_ai_history"));
     assert!(lib_rs.contains("commands::reader::reader_open_paper"));
     assert!(lib_rs.contains("commands::reader::reader_save_progress"));
     assert!(lib_rs.contains("commands::reader::reader_pdf_bytes"));

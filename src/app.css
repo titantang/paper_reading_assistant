@@ -1164,6 +1164,31 @@ button:disabled {
   margin-bottom: 24px;
 }
 
+.cache-usage-list {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.cache-usage-list > div {
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.cache-usage-list dt {
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.cache-usage-list dd {
+  margin: 4px 0 0;
+  color: #334155;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .privacy-meta,
 .privacy-endpoint {
   color: #334155;

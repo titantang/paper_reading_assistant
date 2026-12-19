@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod annotations;
+pub mod cache_data;
 pub mod clock;
 pub mod commands;
 pub mod db;
@@ -78,6 +79,10 @@ pub fn run() {
             commands::providers::settings_privacy_revoke,
             commands::settings::settings_get_general,
             commands::settings::settings_update_general,
+            commands::cache::cache_usage,
+            commands::cache::cache_clear_extraction,
+            commands::cache::cache_clear_translation,
+            commands::cache::cache_clear_ai_history,
             commands::translation::translation_route,
             commands::translation::translation_cached_page,
             commands::translation::translation_translate_page,

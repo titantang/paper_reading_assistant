@@ -60,8 +60,12 @@ import type {
   ObsidianValidation,
 } from "../features/obsidian/types";
 import type {
+  AiHistoryCleanupResult,
+  CacheDataUsage,
   DeleteProviderResult,
+  ExtractionCacheCleanupResult,
   GeneralSettings,
+  TranslationCacheCleanupResult,
   OllamaProbeResult,
   ProviderConfigInput,
   ProviderDeleteInput,
@@ -111,6 +115,10 @@ export interface Backend {
   settingsUpdateGeneral(
     input: UpdateGeneralSettingsInput,
   ): Promise<GeneralSettings>;
+  cacheUsage(): Promise<CacheDataUsage>;
+  cacheClearExtraction(): Promise<ExtractionCacheCleanupResult>;
+  cacheClearTranslation(): Promise<TranslationCacheCleanupResult>;
+  cacheClearAiHistory(): Promise<AiHistoryCleanupResult>;
   translationRoute(paperId: string): Promise<TranslationRouteInfo>;
   translationCachedPage(
     paperId: string,
@@ -248,6 +256,13 @@ export const tauriBackend: Backend = {
   settingsGetGeneral: () => invoke<GeneralSettings>("settings_get_general"),
   settingsUpdateGeneral: (input) =>
     invoke<GeneralSettings>("settings_update_general", { input }),
+  cacheUsage: () => invoke<CacheDataUsage>("cache_usage"),
+  cacheClearExtraction: () =>
+    invoke<ExtractionCacheCleanupResult>("cache_clear_extraction"),
+  cacheClearTranslation: () =>
+    invoke<TranslationCacheCleanupResult>("cache_clear_translation"),
+  cacheClearAiHistory: () =>
+    invoke<AiHistoryCleanupResult>("cache_clear_ai_history"),
   translationRoute: (paperId) =>
     invoke<TranslationRouteInfo>("translation_route", { paperId }),
   translationCachedPage: (paperId, pageIndex) =>

@@ -29,6 +29,14 @@ pub fn emit_progress(channel: &JobProgressChannel, progress: JobProgress) -> Res
         .map_err(|_| AppError::internal("failed to send job progress to webview"))
 }
 
+/// Domain category of a registered job. Used to scope bulk cancellations
+/// (for example clearing AI history must not cancel translation jobs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    Translation,
+    Ai,
+}
+
 /// A registered job and its cancellation token.
 #[derive(Debug, Clone)]
 pub struct JobRegistration {
@@ -42,6 +50,7 @@ pub struct JobRegistration {
 
 #[derive(Debug, Clone)]
 struct ActiveJob {
+    kind: JobKind,
     token: CancellationToken,
     provider_id: Option<String>,
     paused: Arc<AtomicBool>,
@@ -58,18 +67,27 @@ impl JobRegistry {
         Self::default()
     }
 
-    /// Register a new job with a Rust-generated UUIDv7 identifier.
+    /// Register a new translation job with a Rust-generated UUIDv7 identifier.
     pub fn register(&self) -> JobRegistration {
-        self.register_internal(None)
+        self.register_internal(JobKind::Translation, None)
     }
 
-    /// Register a job associated with a Provider so deleting that Provider can
-    /// cancel in-flight work.
+    /// Register a translation job associated with a Provider so deleting that
+    /// Provider can cancel in-flight work.
     pub fn register_for_provider(&self, provider_id: &str) -> JobRegistration {
-        self.register_internal(Some(provider_id.to_string()))
+        self.register_internal(JobKind::Translation, Some(provider_id.to_string()))
     }
 
-    fn register_internal(&self, provider_id: Option<String>) -> JobRegistration {
+    /// Register an AI streaming job associated with a Provider.
+    pub fn register_ai_for_provider(&self, provider_id: &str) -> JobRegistration {
+        self.register_internal(JobKind::Ai, Some(provider_id.to_string()))
+    }
+
+    fn register_internal(
+        &self,
+        kind: JobKind,
+        provider_id: Option<String>,
+    ) -> JobRegistration {
         let job_id = new_uuid_v7();
         let token = CancellationToken::new();
         let paused = Arc::new(AtomicBool::new(false));
@@ -79,6 +97,7 @@ impl JobRegistry {
             .insert(
                 job_id.clone(),
                 ActiveJob {
+                    kind,
                     token: token.clone(),
                     provider_id: provider_id.clone(),
                     paused: Arc::clone(&paused),
@@ -123,6 +142,27 @@ impl JobRegistry {
             }
             None => false,
         }
+    }
+
+    /// Cancel every job of one kind (for example all in-flight AI requests when
+    /// clearing AI history) and return their ids.
+    pub fn cancel_for_kind(&self, kind: JobKind) -> Vec<String> {
+        let guard = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cancelled: Vec<String> = guard
+            .iter()
+            .filter(|(_, job)| job.kind == kind && !job.token.is_cancelled())
+            .map(|(job_id, _)| job_id.clone())
+            .collect();
+        for job_id in &cancelled {
+            if let Some(job) = guard.get(job_id) {
+                job.token.cancel();
+            }
+        }
+        cancelled.sort();
+        cancelled
     }
 
     /// Cancel every job associated with a Provider and return their ids.

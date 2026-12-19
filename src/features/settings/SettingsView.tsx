@@ -6,6 +6,7 @@ import {
   type SettingsSectionDefinition,
 } from "./navigationStore";
 import { ObsidianSection } from "../obsidian/ObsidianSection";
+import { CacheDataSection } from "./CacheDataSection";
 import { GeneralSection } from "./GeneralSection";
 import { PrivacyAboutSection } from "./PrivacyAboutSection";
 import { ProvidersSection } from "./ProvidersSection";
@@ -94,12 +95,16 @@ export function SettingsView({ backend }: SettingsViewProps) {
               {section === "obsidian" ? (
                 <ObsidianSection backend={backend} />
               ) : null}
+              {section === "cache" ? (
+                <CacheDataSection backend={backend} />
+              ) : null}
               {section === "privacy" ? (
                 <PrivacyAboutSection backend={backend} />
               ) : null}
               {section !== "general" &&
               section !== "providers" &&
               section !== "obsidian" &&
+              section !== "cache" &&
               section !== "privacy" ? (
                 <PlaceholderSection section={activeDefinition} />
               ) : null}

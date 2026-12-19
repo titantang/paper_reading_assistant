@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { tauriBackend, type Backend } from "../../lib/backend";
 import { normalizeBackendError, type AppErrorEnvelope } from "../../lib/errors";
+import { formatBytes } from "./cacheFormat";
 import type {
+  CacheDataUsage,
   DeleteProviderResult,
   GeneralSettings,
   OllamaProbeResult,
@@ -37,6 +39,20 @@ export interface GeneralFeedback {
   saveError?: AppErrorEnvelope | null;
 }
 
+export interface CacheFeedback {
+  operation: "recompute" | "extraction" | "translation" | "ai" | null;
+  state: "idle" | "working" | "done" | "error";
+  message: string | null;
+  error: AppErrorEnvelope | null;
+}
+
+const initialCacheFeedback: CacheFeedback = {
+  operation: null,
+  state: "idle",
+  message: null,
+  error: null,
+};
+
 interface SettingsStore {
   status: "idle" | "loading" | "ready" | "error";
   snapshot: ProvidersSnapshot | null;
@@ -47,8 +63,17 @@ interface SettingsStore {
   generalStatus: "idle" | "loading" | "ready" | "error";
   generalError: AppErrorEnvelope | null;
   generalFeedback: GeneralFeedback;
+  cacheUsage: CacheDataUsage | null;
+  cacheStatus: "idle" | "loading" | "ready" | "error";
+  cacheError: AppErrorEnvelope | null;
+  cacheFeedback: CacheFeedback;
   load: (backend?: Backend) => Promise<void>;
   loadGeneral: (backend?: Backend) => Promise<void>;
+  loadCacheUsage: (backend?: Backend) => Promise<void>;
+  recomputeCacheUsage: (backend?: Backend) => Promise<CacheDataUsage | null>;
+  clearExtractionCache: (backend?: Backend) => Promise<boolean>;
+  clearTranslationCache: (backend?: Backend) => Promise<boolean>;
+  clearAiHistory: (backend?: Backend) => Promise<boolean>;
   updateGeneral: (
     backend: Backend | undefined,
     input: UpdateGeneralSettingsInput,
@@ -109,6 +134,10 @@ const initialState = {
   generalStatus: "idle" as const,
   generalError: null as AppErrorEnvelope | null,
   generalFeedback: {} as GeneralFeedback,
+  cacheUsage: null as CacheDataUsage | null,
+  cacheStatus: "idle" as const,
+  cacheError: null as AppErrorEnvelope | null,
+  cacheFeedback: initialCacheFeedback,
 };
 
 let generalRequestSeq = 0;
@@ -151,6 +180,179 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         generalStatus: "error",
         generalError: normalizeBackendError(error),
       });
+    }
+  },
+  loadCacheUsage: async (backend = tauriBackend) => {
+    const current = get();
+    if (current.cacheStatus === "loading") return;
+    if (current.cacheStatus === "ready" && current.cacheUsage) return;
+    set({ cacheStatus: "loading", cacheError: null });
+    try {
+      const cacheUsage = await backend.cacheUsage();
+      set({ cacheStatus: "ready", cacheUsage, cacheError: null });
+    } catch (error) {
+      set({
+        cacheStatus: "error",
+        cacheError: normalizeBackendError(error),
+      });
+    }
+  },
+  recomputeCacheUsage: async (backend = tauriBackend) => {
+    set({
+      cacheFeedback: {
+        operation: "recompute",
+        state: "working",
+        message: "正在重新计算缓存与数据占用…",
+        error: null,
+      },
+    });
+    try {
+      const cacheUsage = await backend.cacheUsage();
+      set({
+        cacheStatus: "ready",
+        cacheUsage,
+        cacheError: null,
+        cacheFeedback: {
+          operation: "recompute",
+          state: "done",
+          message: `已重新计算缓存与数据占用（提取/缩略图缓存 ${formatBytes(
+            cacheUsage.extractionCacheBytes,
+          )}，翻译缓存 ${cacheUsage.translationEntryCount} 条）`,
+          error: null,
+        },
+      });
+      return cacheUsage;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        cacheFeedback: {
+          operation: "recompute",
+          state: "error",
+          message: `重新计算失败：${envelope.message}`,
+          error: envelope,
+        },
+      });
+      return null;
+    }
+  },
+  clearExtractionCache: async (backend = tauriBackend) => {
+    set({
+      cacheFeedback: {
+        operation: "extraction",
+        state: "working",
+        message: "正在清理提取/缩略图缓存…",
+        error: null,
+      },
+    });
+    try {
+      const result = await backend.cacheClearExtraction();
+      let usage = get().cacheUsage;
+      try {
+        usage = await backend.cacheUsage();
+        set({ cacheUsage: usage, cacheStatus: "ready", cacheError: null });
+      } catch {
+        // Cleanup succeeded; keep previous usage if refresh failed.
+      }
+      set({
+        cacheFeedback: {
+          operation: "extraction",
+          state: "done",
+          message: `已清理提取/缩略图缓存：${result.removedFiles} 个文件，释放 ${formatBytes(
+            result.freedBytes,
+          )}`,
+          error: null,
+        },
+      });
+      return true;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        cacheFeedback: {
+          operation: "extraction",
+          state: "error",
+          message: `清理提取/缩略图缓存失败：${envelope.message}`,
+          error: envelope,
+        },
+      });
+      return false;
+    }
+  },
+  clearTranslationCache: async (backend = tauriBackend) => {
+    set({
+      cacheFeedback: {
+        operation: "translation",
+        state: "working",
+        message: "正在清除翻译缓存…",
+        error: null,
+      },
+    });
+    try {
+      const result = await backend.cacheClearTranslation();
+      try {
+        const cacheUsage = await backend.cacheUsage();
+        set({ cacheUsage, cacheStatus: "ready", cacheError: null });
+      } catch {
+        // Cleanup succeeded; keep previous usage if refresh failed.
+      }
+      set({
+        cacheFeedback: {
+          operation: "translation",
+          state: "done",
+          message: `已清除翻译缓存：${result.deletedEntries} 条 Translation Entries；Highlight 译文快照不受影响`,
+          error: null,
+        },
+      });
+      return true;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        cacheFeedback: {
+          operation: "translation",
+          state: "error",
+          message: `清除翻译缓存失败：${envelope.message}`,
+          error: envelope,
+        },
+      });
+      return false;
+    }
+  },
+  clearAiHistory: async (backend = tauriBackend) => {
+    set({
+      cacheFeedback: {
+        operation: "ai",
+        state: "working",
+        message: "正在清除 AI 历史并取消进行中的请求…",
+        error: null,
+      },
+    });
+    try {
+      const result = await backend.cacheClearAiHistory();
+      try {
+        const cacheUsage = await backend.cacheUsage();
+        set({ cacheUsage, cacheStatus: "ready", cacheError: null });
+      } catch {
+        // Cleanup succeeded; keep previous usage if refresh failed.
+      }
+      set({
+        cacheFeedback: {
+          operation: "ai",
+          state: "done",
+          message: `已清除 AI 历史：${result.deletedThreads} 个 AI Threads、${result.deletedMessages} 条 Messages；已取消 ${result.cancelledRequests} 个进行中的 AI 请求；保留 ${result.preservedExcerpts} 条 AI Excerpts`,
+          error: null,
+        },
+      });
+      return true;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        cacheFeedback: {
+          operation: "ai",
+          state: "error",
+          message: `清除 AI 历史失败：${envelope.message}`,
+          error: envelope,
+        },
+      });
+      return false;
     }
   },
   updateGeneral: async (backend = tauriBackend, input) => {

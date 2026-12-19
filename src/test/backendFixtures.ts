@@ -7,6 +7,7 @@ import type {
   UpdatePaperMetadataRequest,
 } from "../features/library/types";
 import type {
+  CacheDataUsage,
   Capabilities,
   DisclosureCopy,
   GeneralSettings,
@@ -236,6 +237,28 @@ export function makeDefaultProviders(): ProviderSummary[] {
       canDelete: false,
     }),
   ];
+}
+
+export function makeCacheUsage(
+  overrides: Partial<CacheDataUsage> = {},
+): CacheDataUsage {
+  return {
+    textCacheBytes: 0,
+    textCacheFiles: 0,
+    thumbnailCacheBytes: 0,
+    thumbnailCacheFiles: 0,
+    extractionCacheBytes: 0,
+    extractionCacheFiles: 0,
+    translationEntryCount: 0,
+    translationEstimatedBytes: 0,
+    aiThreadCount: 0,
+    aiMessageCount: 0,
+    aiHistoryEstimatedBytes: 0,
+    libraryPdfCount: 0,
+    libraryPdfBytes: 0,
+    databaseBytes: 0,
+    ...overrides,
+  };
 }
 
 export function makeGeneralSettings(
@@ -813,6 +836,23 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       general = { ...general, ...input };
       return general;
     },
+    cacheUsage: async () => makeCacheUsage(),
+    cacheClearExtraction: async () => ({
+      removedFiles: 0,
+      freedBytes: 0,
+      message: "已清理提取/缩略图缓存",
+    }),
+    cacheClearTranslation: async () => ({
+      deletedEntries: 0,
+      message: "已清除翻译缓存",
+    }),
+    cacheClearAiHistory: async () => ({
+      deletedThreads: 0,
+      deletedMessages: 0,
+      cancelledRequests: 0,
+      preservedExcerpts: 0,
+      message: "已清除 AI 历史",
+    }),
     translationRoute: async () => makeTranslationRoute(),
     translationCachedPage: async (): Promise<CachedPageTranslations> => ({
       routeConfigured: true,
