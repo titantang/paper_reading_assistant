@@ -73,13 +73,7 @@ pub struct SaveReadingProgressRequest {
     pub zoom: Option<f64>,
 }
 
-/// Validate a paper id argument at the command boundary.
-pub fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !crate::ids::is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
-}
+pub use crate::ids::validate_paper_id;
 
 /// Open a Paper: ensure a `reading_progress` row exists, stamp
 /// `last_opened_at`, and return the restored progress plus refreshed summary.

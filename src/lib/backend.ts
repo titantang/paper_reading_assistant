@@ -60,6 +60,7 @@ import type {
 import type {
   ConflictResolution,
   ObsidianConflictResolutionResult,
+  ObsidianGlobalSyncStatus,
   ObsidianNoteStatus,
   ObsidianOpenResult,
   ObsidianSettingsInput,
@@ -236,6 +237,9 @@ export interface Backend {
     paperId: string,
     confirmCreateFolder?: boolean,
   ): Promise<ObsidianNoteStatus>;
+  obsidianSyncAll(
+    confirmCreateFolder?: boolean,
+  ): Promise<ObsidianGlobalSyncStatus>;
   obsidianRecreateNote(paperId: string): Promise<ObsidianNoteStatus>;
   obsidianTemplatePreview(
     options: ObsidianTemplateOptions,
@@ -250,6 +254,15 @@ export interface Backend {
   obsidianConflictRecheck(paperId: string): Promise<ObsidianNoteStatus>;
   obsidianConflictResume(paperId: string): Promise<ObsidianNoteStatus>;
   obsidianOpenNote(paperId: string): Promise<ObsidianOpenResult>;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return btoa(binary);
 }
 
 export const tauriBackend: Backend = {
@@ -295,7 +308,7 @@ export const tauriBackend: Backend = {
   saveThumbnail: (paperId, pngBytes) =>
     invoke<void>("reader_thumbnail_save", {
       paperId,
-      pngBytes: Array.from(pngBytes),
+      pngBase64: bytesToBase64(pngBytes),
     }),
   providersSnapshot: () => invoke<ProvidersSnapshot>("providers_snapshot"),
   providerSaveConfig: (input) =>
@@ -463,6 +476,10 @@ export const tauriBackend: Backend = {
   obsidianSyncNow: (paperId, confirmCreateFolder = false) =>
     invoke<ObsidianNoteStatus>("obsidian_sync_now", {
       paperId,
+      confirmCreateFolder,
+    }),
+  obsidianSyncAll: (confirmCreateFolder = false) =>
+    invoke<ObsidianGlobalSyncStatus>("obsidian_sync_all", {
       confirmCreateFolder,
     }),
   obsidianRecreateNote: (paperId) =>

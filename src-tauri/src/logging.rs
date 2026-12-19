@@ -44,9 +44,22 @@ pub fn log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
-/// Parse `PRPA_LOG_LEVEL`, defaulting to `info`.
+/// Clamp verbose log levels: release builds never emit debug/trace even when
+/// `PRPA_LOG_LEVEL` requests them; debug builds may opt in.
+pub fn clamp_level_filter(filter: LevelFilter, allow_verbose: bool) -> LevelFilter {
+    if allow_verbose {
+        return filter;
+    }
+    match filter {
+        LevelFilter::Trace | LevelFilter::Debug => LevelFilter::Info,
+        other => other,
+    }
+}
+
+/// Parse `PRPA_LOG_LEVEL`, defaulting to `info`. Debug/trace are only honored
+/// in debug builds; release builds clamp them to `info`.
 pub fn parse_level_filter(raw: Option<&str>) -> LevelFilter {
-    match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+    let parsed = match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
         "trace" => LevelFilter::Trace,
         "debug" => LevelFilter::Debug,
         "warn" | "warning" => LevelFilter::Warn,
@@ -54,7 +67,8 @@ pub fn parse_level_filter(raw: Option<&str>) -> LevelFilter {
         "off" => LevelFilter::Off,
         "info" | "" => LevelFilter::Info,
         _ => LevelFilter::Info,
-    }
+    };
+    clamp_level_filter(parsed, cfg!(debug_assertions))
 }
 
 /// Emit a structured, redacted log line at the requested level.

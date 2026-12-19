@@ -102,10 +102,16 @@ fn quota_code(code: Option<&str>, error_type: Option<&str>, message_lower: &str)
     if QUOTA_CODES.contains(&code.as_str()) || QUOTA_CODES.contains(&error_type.as_str()) {
         return true;
     }
+    if error_type.contains("billing") || error_type.contains("quota") {
+        return true;
+    }
     message_lower.contains("insufficient_quota")
         || message_lower.contains("spend limit")
         || message_lower.contains("billing")
+        || message_lower.contains("credit balance")
+        || message_lower.contains("credit_balance")
         || message_lower.contains("insufficient balance")
+        || message_lower.contains("payment required")
         || message_lower.contains("quota")
         || message_lower.contains("余额不足")
 }
@@ -174,13 +180,34 @@ pub fn classify_status(
             .with_provider(provider_id.to_string())
     };
 
+    let quota_error = || {
+        build(
+            ErrorKind::Quota,
+            "请求被拒绝：配额、余额或花费上限已用尽".to_string(),
+        )
+        .with_retryable(false)
+        .with_action("check provider quota")
+    };
+
     match status {
-        401 | 403 => build(
+        401 => build(
             ErrorKind::Auth,
             "认证失败（请检查 API Key 或权限）".to_string(),
         )
         .with_retryable(false)
         .with_action("open_settings:providers"),
+        403 => {
+            if quota_code(code.as_deref(), error_type.as_deref(), &message_lower) {
+                quota_error()
+            } else {
+                build(
+                    ErrorKind::Auth,
+                    "认证失败（请检查 API Key 或权限）".to_string(),
+                )
+                .with_retryable(false)
+                .with_action("open_settings:providers")
+            }
+        }
         402 => build(
             ErrorKind::Quota,
             "账户余额或配额不足（请检查计费/配额设置）".to_string(),
@@ -206,7 +233,9 @@ pub fn classify_status(
             }
         }
         400 | 413 => {
-            if status == 413 || context_overflow_message(&message_lower) {
+            if quota_code(code.as_deref(), error_type.as_deref(), &message_lower) {
+                quota_error()
+            } else if status == 413 || context_overflow_message(&message_lower) {
                 build(
                     ErrorKind::ContextOverflow,
                     "输入超出上下文窗口限制（请缩小上下文或切换模型）".to_string(),
@@ -229,7 +258,9 @@ pub fn classify_status(
             }
         }
         422 => {
-            if content_refused_message(&message_lower, error_type.as_deref()) {
+            if quota_code(code.as_deref(), error_type.as_deref(), &message_lower) {
+                quota_error()
+            } else if content_refused_message(&message_lower, error_type.as_deref()) {
                 build(
                     ErrorKind::ContentRefused,
                     "请求内容被 Provider 内容策略拒绝".to_string(),
@@ -274,28 +305,78 @@ pub fn classify_status(
     }
 }
 
+fn is_offline_transport_detail(detail: &str) -> bool {
+    let lower = detail.to_ascii_lowercase();
+    [
+        "dns error",
+        "failed to lookup address",
+        "nodename nor servname",
+        "name or service not known",
+        "network is unreachable",
+        "network unreachable",
+        "network is down",
+        "no route to host",
+        "host is unreachable",
+        "internet connection appears to be offline",
+        "offline",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Classify a transport-level failure into `offline` or `network` while
+/// keeping the two kinds distinct. Pure seam used by `classify_reqwest_error`.
+pub fn classify_transport_failure(
+    provider_id: &str,
+    timed_out: bool,
+    connect: bool,
+    detail: &str,
+) -> AppError {
+    let full_message = |message: String| {
+        if detail.is_empty() || detail.contains("[REDACTED]") {
+            message
+        } else {
+            format!("{message}：{detail}")
+        }
+    };
+    if timed_out {
+        return AppError::network(full_message(format!("Provider {provider_id} 请求超时")))
+            .with_provider(provider_id.to_string())
+            .with_retryable(true)
+            .with_action("retry");
+    }
+    if connect && is_offline_transport_detail(detail) {
+        return AppError::offline(full_message(format!(
+            "Provider {provider_id} 当前离线或网络不可达（请检查网络连接后手动重试）"
+        )))
+        .with_provider(provider_id.to_string())
+        .with_retryable(true)
+        .with_action("retry");
+    }
+    let message = if connect {
+        format!("Provider {provider_id} 无法连接（请检查网络与 Base URL）")
+    } else {
+        format!("Provider {provider_id} 网络请求失败")
+    };
+    AppError::network(full_message(message))
+        .with_provider(provider_id.to_string())
+        .with_retryable(true)
+        .with_action("retry")
+}
+
 pub fn classify_reqwest_error(
     err: &reqwest::Error,
     provider_id: &str,
     secret: Option<&SecretString>,
 ) -> AppError {
-    let detail = sanitize_provider_message(&err.to_string(), secret);
-    let message = if err.is_timeout() {
-        format!("Provider {provider_id} 请求超时")
-    } else if err.is_connect() {
-        format!("Provider {provider_id} 无法连接（请检查网络与 Base URL）")
-    } else {
-        format!("Provider {provider_id} 网络请求失败")
-    };
-    let full = if detail.contains("[REDACTED]") || detail.is_empty() {
-        message
-    } else {
-        format!("{message}：{detail}")
-    };
-    AppError::network(full)
-        .with_provider(provider_id.to_string())
-        .with_retryable(true)
-        .with_action("retry")
+    let mut parts = vec![err.to_string()];
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        parts.push(cause.to_string());
+        source = cause.source();
+    }
+    let detail = sanitize_provider_message(&parts.join(": "), secret);
+    classify_transport_failure(provider_id, err.is_timeout(), err.is_connect(), &detail)
 }
 
 /// Extract a message from a mid-stream provider error event (SSE `error`

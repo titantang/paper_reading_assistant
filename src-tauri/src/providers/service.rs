@@ -227,14 +227,10 @@ fn upsert_provider(stored: &mut Vec<ProviderConfig>, config: ProviderConfig) {
     }
 }
 
-struct PreparedConfig {
-    config: ProviderConfig,
-}
-
 fn prepare_config_from_stored(
     stored: &[ProviderConfig],
     input: &ProviderConfigInput,
-) -> Result<PreparedConfig, AppError> {
+) -> Result<ProviderConfig, AppError> {
     let inferred_preset = input
         .preset
         .or_else(|| input.id.as_deref().and_then(ProviderPreset::from_id));
@@ -331,7 +327,7 @@ fn prepare_config_from_stored(
             .unwrap_or_else(|| now.clone()),
         updated_at: now,
     };
-    Ok(PreparedConfig { config })
+    Ok(config)
 }
 
 /// Save non-secret Provider configuration (explicit Save). Never touches the
@@ -340,24 +336,24 @@ pub fn save_config(
     conn: &mut Connection,
     input: ProviderConfigInput,
 ) -> Result<ProviderSummary, AppError> {
-    let prepared = {
+    let id = {
         let tx = conn
             .transaction()
             .map_err(|e| AppError::from_sqlite("failed to start provider save", &e))?;
         let mut stored = load_stored_providers(&tx)?;
-        let prepared = prepare_config_from_stored(&stored, &input)?;
-        let id = prepared.config.id.clone();
+        let config = prepare_config_from_stored(&stored, &input)?;
+        let id = config.id.clone();
         let mut acks = load_privacy_acknowledgements(&tx)?;
-        let new_base = prepared.config.base_url.clone();
+        let new_base = config.base_url.clone();
         acks.retain(|ack| !(ack.provider_id == id && ack.base_url != new_base));
         save_privacy_acknowledgements(&tx, &acks)?;
-        upsert_provider(&mut stored, prepared.config);
+        upsert_provider(&mut stored, config);
         save_stored_providers(&tx, &stored)?;
         tx.commit()
             .map_err(|e| AppError::from_sqlite("failed to commit provider save", &e))?;
         id
     };
-    snapshot_provider(conn, &prepared)
+    snapshot_provider(conn, &id)
 }
 
 fn restore_secret(secrets: &dyn SecretStore, account: &str, previous: Option<&SecretString>) {
@@ -394,20 +390,20 @@ pub fn save_key(
         .transaction()
         .map_err(|e| AppError::from_sqlite("failed to start provider key save", &e))?;
     let mut stored = load_stored_providers(&tx)?;
-    let mut prepared = prepare_config_from_stored(&stored, &input.config)?;
+    let mut config = prepare_config_from_stored(&stored, &input.config)?;
     let secret = SecretString::new(raw_key.to_string());
-    let account = provider_account(&prepared.config.id);
+    let account = provider_account(&config.id);
     let previous_secret = secrets.get_secret(&account)?;
     secrets.set_secret(&account, &secret)?;
-    prepared.config.api_key_hint = Some(secret.masked_hint());
-    prepared.config.updated_at = now_utc_millis();
-    let id = prepared.config.id.clone();
+    config.api_key_hint = Some(secret.masked_hint());
+    config.updated_at = now_utc_millis();
+    let id = config.id.clone();
     let persist_result = (|| -> Result<(), AppError> {
-        let new_base = prepared.config.base_url.clone();
+        let new_base = config.base_url.clone();
         let mut acks = load_privacy_acknowledgements(&tx)?;
         acks.retain(|ack| !(ack.provider_id == id && ack.base_url != new_base));
         save_privacy_acknowledgements(&tx, &acks)?;
-        upsert_provider(&mut stored, prepared.config);
+        upsert_provider(&mut stored, config);
         save_stored_providers(&tx, &stored)?;
         tx.commit()
             .map_err(|e| AppError::from_sqlite("failed to commit provider key save", &e))
@@ -582,6 +578,7 @@ pub fn set_task_default(
                 .with_provider(config.id.clone())
                 .with_action("open_settings:providers"));
             }
+            crate::providers::ollama::ensure_local_ollama_model(&config, model)?;
             let normalized = TaskDefault {
                 provider_id: config.id,
                 model: model.to_string(),
@@ -742,12 +739,13 @@ pub fn prepare_connection_test(
         .clone()
         .or_else(|| preset.map(|p| p.id().to_string()))
         .unwrap_or_else(|| "draft".to_string());
+    let base_url = normalize_base_url(kind, &base_url_raw)?;
     let config = ProviderConfig {
         id: input_id,
         preset,
         kind,
         label,
-        base_url: normalize_base_url(kind, &base_url_raw)?,
+        base_url: base_url.clone(),
         models: Vec::new(),
         enabled: true,
         api_key_hint: None,
@@ -762,7 +760,22 @@ pub fn prepare_connection_test(
     {
         Some(raw) => Some(SecretString::new(raw.to_string())),
         None => match saved.as_ref() {
-            Some(saved_config) if !is_ollama(saved_config) => {
+            Some(saved_config)
+                if !is_ollama(saved_config) && !is_ollama(&config) =>
+            {
+                // Only reuse the stored Keychain secret when this draft targets
+                // the exact saved endpoint, kind, and preset. Otherwise a
+                // webview-supplied Base URL could exfiltrate the saved secret.
+                let same_endpoint = saved_config.base_url == base_url
+                    && saved_config.kind == kind
+                    && saved_config.preset == preset;
+                if !same_endpoint {
+                    return Err(AppError::validation(
+                        "Base URL 或 Provider 配置已更改；请输入新的 API Key 或先保存配置后再测试连接",
+                    )
+                    .with_field("apiKey")
+                    .with_action("save_provider_config"));
+                }
                 secrets.get_secret(&provider_account(&saved_config.id))?
             }
             _ => None,

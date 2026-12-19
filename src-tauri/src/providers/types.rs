@@ -392,6 +392,19 @@ pub struct StreamOutcome {
     pub model: Option<String>,
 }
 
+/// Finish reasons that indicate a fully completed answer. Anything else
+/// (`length`, `max_tokens`, `content_filter`, `refusal`, ...) must be treated
+/// as truncated/incomplete and cannot be saved as an AI Excerpt.
+pub fn finish_reason_is_complete(finish_reason: Option<&str>) -> bool {
+    match finish_reason {
+        None => true,
+        Some(reason) => matches!(
+            reason.trim().to_ascii_lowercase().as_str(),
+            "stop" | "end_turn" | "stop_sequence"
+        ),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranslationBlock {
     pub block_id: String,
@@ -411,13 +424,6 @@ pub struct TranslationRequest {
 pub struct TranslationResult {
     pub translations: std::collections::BTreeMap<String, String>,
     pub usage: TokenUsage,
-}
-
-/// Minimal model metadata (model ids are the only field required for pickers).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelInfo {
-    pub id: String,
 }
 
 /// Result of a minimal, paper-free connection test.

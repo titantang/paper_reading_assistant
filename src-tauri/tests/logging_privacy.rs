@@ -1,7 +1,7 @@
 use log::LevelFilter;
 use paper_reading_assistant_lib::logging::{
-    format_log_event, parse_level_filter, redact_sensitive, LOG_MAX_FILE_SIZE_BYTES,
-    LOG_ROTATION_KEEP_ARCHIVED, LOG_TOTAL_FILES_KEPT,
+    clamp_level_filter, format_log_event, parse_level_filter, redact_sensitive,
+    LOG_MAX_FILE_SIZE_BYTES, LOG_ROTATION_KEEP_ARCHIVED, LOG_TOTAL_FILES_KEPT,
 };
 
 #[test]
@@ -13,13 +13,24 @@ fn log_rotation_baseline_is_5mb_by_5_files() {
 }
 
 #[test]
-fn log_level_defaults_to_info_and_can_opt_into_debug() {
+fn log_level_defaults_to_info_and_clamps_verbose_levels_in_release() {
     assert_eq!(parse_level_filter(None), LevelFilter::Info);
     assert_eq!(parse_level_filter(Some("")), LevelFilter::Info);
-    assert_eq!(parse_level_filter(Some("debug")), LevelFilter::Debug);
-    assert_eq!(parse_level_filter(Some("TRACE")), LevelFilter::Trace);
     assert_eq!(parse_level_filter(Some("warn")), LevelFilter::Warn);
     assert_eq!(parse_level_filter(Some("nonsense")), LevelFilter::Info);
+    if cfg!(debug_assertions) {
+        assert_eq!(parse_level_filter(Some("debug")), LevelFilter::Debug);
+        assert_eq!(parse_level_filter(Some("TRACE")), LevelFilter::Trace);
+    } else {
+        assert_eq!(parse_level_filter(Some("debug")), LevelFilter::Info);
+        assert_eq!(parse_level_filter(Some("TRACE")), LevelFilter::Info);
+    }
+    // Explicit gating seam works in both debug and release test builds.
+    assert_eq!(clamp_level_filter(LevelFilter::Debug, false), LevelFilter::Info);
+    assert_eq!(clamp_level_filter(LevelFilter::Trace, false), LevelFilter::Info);
+    assert_eq!(clamp_level_filter(LevelFilter::Warn, false), LevelFilter::Warn);
+    assert_eq!(clamp_level_filter(LevelFilter::Debug, true), LevelFilter::Debug);
+    assert_eq!(clamp_level_filter(LevelFilter::Trace, true), LevelFilter::Trace);
 }
 
 #[test]

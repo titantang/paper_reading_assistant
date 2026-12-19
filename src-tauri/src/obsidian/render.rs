@@ -196,18 +196,38 @@ fn top_level_key(line: &str) -> Option<String> {
         || line.starts_with('\t')
         || line.trim().is_empty()
         || line.trim_start().starts_with('#')
+        || line.trim_start().starts_with("- ")
     {
         return None;
     }
-    let (key, _) = line.split_once(':')?;
-    if key.is_empty()
-        || !key
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-    {
+    let (key, _) = if line.starts_with('"') || line.starts_with('\'') {
+        let quote = line.chars().next()?;
+        let mut escaped = false;
+        let mut closing = None;
+        for (index, ch) in line.char_indices().skip(1) {
+            if quote == '"' && ch == '\\' && !escaped {
+                escaped = true;
+                continue;
+            }
+            if ch == quote && !escaped {
+                closing = Some(index);
+                break;
+            }
+            escaped = false;
+        }
+        let closing = closing?;
+        let after = line[closing + quote.len_utf8()..].trim_start();
+        after.strip_prefix(':')?;
+        let key_raw = &line[..closing + quote.len_utf8()];
+        (parse_yaml_scalar(key_raw), "")
+    } else {
+        let (key, rest) = line.split_once(':')?;
+        (key.trim().to_string(), rest)
+    };
+    if key.is_empty() {
         return None;
     }
-    Some(key.to_string())
+    Some(key)
 }
 
 fn parse_fm_blocks(lines: &[String]) -> Vec<FmBlock> {
@@ -231,10 +251,15 @@ fn parse_fm_blocks(lines: &[String]) -> Vec<FmBlock> {
 }
 
 fn split_frontmatter(content: &str) -> (Option<Vec<String>>, &str) {
-    if !content.starts_with("---\n") {
-        return (None, content);
-    }
-    let rest = &content[4..];
+    // Accept UTF-8 BOM and either LF or CRLF frontmatter delimiters.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let rest = match content.strip_prefix("---\r\n") {
+        Some(rest) => rest,
+        None => match content.strip_prefix("---\n") {
+            Some(rest) => rest,
+            None => return (None, content),
+        },
+    };
     let mut offset = 0usize;
     for line in rest.split_inclusive('\n') {
         let without_newline = line.strip_suffix('\n').unwrap_or(line);
@@ -242,11 +267,16 @@ fn split_frontmatter(content: &str) -> (Option<Vec<String>>, &str) {
             .strip_suffix('\r')
             .unwrap_or(without_newline);
         if trimmed == "---" || trimmed == "..." {
-            let fm_text = rest[..offset].trim_end_matches('\n');
+            let fm_text = &rest[..offset];
+            let fm_text = fm_text.strip_suffix('\n').unwrap_or(fm_text);
+            let fm_text = fm_text.strip_suffix('\r').unwrap_or(fm_text);
             let lines: Vec<String> = if fm_text.is_empty() {
                 Vec::new()
             } else {
-                fm_text.split('\n').map(String::from).collect()
+                fm_text
+                    .split('\n')
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+                    .collect()
             };
             let body = &rest[offset + line.len()..];
             return (Some(lines), body);
@@ -405,24 +435,7 @@ fn blockquote_line(raw: &str) -> String {
     }
 }
 
-fn highlight_excerpt_callout_lines(excerpt: &RenderExcerpt, offset: UtcOffset) -> Vec<String> {
-    let date = format_local_date_from_utc(&excerpt.created_at, offset);
-    let mut raw_lines: Vec<String> = vec![format!(
-        "> [!note] AI Excerpt — {}, {}",
-        excerpt.model_id, date
-    )];
-    let answer = excerpt.answer_markdown.trim_end_matches(['\r', '\n']);
-    for line in answer.split('\n') {
-        if line.is_empty() {
-            raw_lines.push(">".to_string());
-        } else {
-            raw_lines.push(format!("> {line}"));
-        }
-    }
-    raw_lines
-}
-
-fn standalone_excerpt_callout_lines(excerpt: &RenderExcerpt, offset: UtcOffset) -> Vec<String> {
+fn excerpt_callout_lines(excerpt: &RenderExcerpt, offset: UtcOffset) -> Vec<String> {
     let date = format_local_date_from_utc(&excerpt.created_at, offset);
     let mut lines: Vec<String> = vec![format!(
         "> [!note] AI Excerpt — {}, {}",
@@ -496,7 +509,7 @@ fn render_highlight_entry(
             if index > 0 {
                 raw_outer.push(String::new());
             }
-            raw_outer.extend(highlight_excerpt_callout_lines(excerpt, offset));
+            raw_outer.extend(excerpt_callout_lines(excerpt, offset));
         }
     }
     let mut out_lines: Vec<String> = raw_outer.iter().map(|line| blockquote_line(line)).collect();
@@ -590,7 +603,7 @@ fn render_managed_region(
                 }
             }
             ai_section.push_str("\n\n");
-            ai_section.push_str(&standalone_excerpt_callout_lines(excerpt, offset).join("\n"));
+            ai_section.push_str(&excerpt_callout_lines(excerpt, offset).join("\n"));
         }
         sections.push(ai_section);
     }

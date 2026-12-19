@@ -131,7 +131,8 @@ export function LibraryPage({ backend }: { backend: Backend }) {
       id: "obsidian",
       label: "连接 Obsidian",
       done: Boolean(
-        obsidianValidation?.ok ?? obsidianSettings?.validation.ok,
+        obsidianSettings?.configured &&
+          (obsidianValidation?.ok ?? obsidianSettings.validation.ok),
       ),
       action: () => openSettings("obsidian"),
       disabled: false,
@@ -220,7 +221,7 @@ export function LibraryPage({ backend }: { backend: Backend }) {
         </section>
       ) : null}
 
-      {status === "ready" && !allChecklistDone ? (
+      {status === "ready" && papers.length === 0 && !allChecklistDone ? (
         <section
           className="onboarding-checklist-section"
           aria-label="开始使用引导清单"

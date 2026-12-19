@@ -983,6 +983,98 @@ describe("Reader AI Thread workflow", () => {
     expect(within(drawer).getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
+  it("shows clear offline status and keeps the failed turn for manual retry without a background queue", async () => {
+    const highlight = makeHighlight();
+    const assistantId = "0193b1a0-0000-7000-8000-000000000332";
+    const offlineError = {
+      kind: "offline",
+      message: "Provider openai 当前离线或网络不可达（请检查网络连接后手动重试）",
+      retryable: true,
+      provider: "openai",
+      action: "retry",
+    };
+    const failedThread = makeAiThread({
+      id: THREAD_ID,
+      anchor: makeAiAnchorSnapshot({
+        kind: "highlight",
+        highlightId: HIGHLIGHT_ID,
+        pageIndex: 0,
+      }),
+      messages: [
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000331",
+          threadId: THREAD_ID,
+          sequenceNo: 1,
+          role: "user",
+          contentMarkdown: "请解释",
+        }),
+        makeAiMessage({
+          id: assistantId,
+          threadId: THREAD_ID,
+          sequenceNo: 2,
+          role: "assistant",
+          contentMarkdown: "",
+          status: "failed",
+          inReplyToId: "0193b1a0-0000-7000-8000-000000000331",
+          error: offlineError,
+        }),
+      ],
+    });
+    const aiRegenerate = vi.fn(async () => ({
+      thread: failedThread,
+      assistantMessage: failedThread.messages[1],
+      cancelled: false,
+      error: offlineError,
+      preview: makePreview(
+        { kind: "highlight", highlightId: HIGHLIGHT_ID, pageIndex: 0 },
+        "请解释",
+      ),
+    }));
+    const aiAsk = vi.fn();
+    const backend = baseBackend({
+      aiAnchorThreads: vi.fn(async (paperId: string, anchor: AiAnchorInput) =>
+        makeAnchorThreads(paperId, anchor, {
+          threads: [makeAiThreadSummary({ id: THREAD_ID })],
+          latest: failedThread,
+        }),
+      ),
+      aiRegenerate,
+      aiAsk,
+      annotationsSnapshot: vi.fn(async () => makeSnapshotWith([highlight])),
+    });
+    const user = await openReader(backend);
+    await user.click(
+      await screen.findByRole("button", { name: `高亮-${HIGHLIGHT_ID}` }),
+    );
+    const popover = await screen.findByRole("dialog", { name: "高亮" });
+    await user.click(within(popover).getByRole("button", { name: "问 AI" }));
+    const drawer = await screen.findByRole("complementary", {
+      name: "AI 解释",
+    });
+    const offlineLabels = await within(drawer).findAllByText(/当前离线/);
+    expect(offlineLabels.length).toBeGreaterThanOrEqual(1);
+    expect(within(drawer).getByText("请解释")).toBeInTheDocument();
+    const failedMessage = within(drawer).getByTestId(
+      `ai-message-${assistantId}`,
+    );
+    expect(failedMessage).toHaveAttribute("data-status", "failed");
+    expect(within(failedMessage).getByText("未收到回答。")).toBeInTheDocument();
+    expect(within(failedMessage).getByText(/offline/)).toBeInTheDocument();
+    expect(
+      within(failedMessage).getByText(/失败轮已保留/),
+    ).toBeInTheDocument();
+    // No automatic background retry/queue; the failed turn waits for a manual click.
+    expect(aiAsk).not.toHaveBeenCalled();
+    expect(aiRegenerate).not.toHaveBeenCalled();
+    await user.click(within(failedMessage).getByRole("button", { name: "重试" }));
+    await waitFor(() =>
+      expect(aiRegenerate).toHaveBeenCalledWith(
+        { paperId: PAPER_ID, assistantMessageId: assistantId },
+        expect.any(Function),
+      ),
+    );
+  });
+
   it("prompts to open settings when no explanation model is configured", async () => {
     const aiRouteInfo = vi.fn(async () =>
       makeAiRoute({

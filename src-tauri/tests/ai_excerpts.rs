@@ -194,6 +194,10 @@ enum Script {
     Success {
         deltas: Vec<String>,
     },
+    Truncated {
+        deltas: Vec<String>,
+        finish_reason: String,
+    },
     FailBefore(AppError),
     MidStream {
         deltas: Vec<String>,
@@ -258,6 +262,25 @@ impl AiStreamExecutor for TestExecutor {
                         output_tokens: Some(5),
                     },
                     finish_reason: Some("stop".into()),
+                })
+            }
+            Script::Truncated {
+                deltas,
+                finish_reason,
+            } => {
+                let mut text = String::new();
+                for delta in deltas {
+                    text.push_str(&delta);
+                    on_delta(delta);
+                }
+                Ok(StreamOutcome {
+                    model: Some(request.model.clone()),
+                    text,
+                    usage: TokenUsage {
+                        input_tokens: Some(10),
+                        output_tokens: Some(5),
+                    },
+                    finish_reason: Some(finish_reason),
                 })
             }
             Script::FailBefore(error) => Err(error),
@@ -352,6 +375,57 @@ async fn run_regenerate(
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn truncated_answers_are_incomplete_and_cannot_be_saved_as_excerpts() {
+    let (_dir, state) = temp_state();
+    seed_paper(&state);
+    seed_text_model(&state);
+    configure_local(&state);
+
+    for finish_reason in ["length", "max_tokens"] {
+        let executor = TestExecutor::new(vec![Script::Truncated {
+            deltas: vec!["截断".into(), "回答".into()],
+            finish_reason: finish_reason.to_string(),
+        }]);
+        let result = run_ask(
+            &state,
+            executor,
+            selection_anchor(),
+            &format!("请解释 {finish_reason}"),
+        )
+        .await;
+        assert_eq!(
+            result.assistant_message.status, "incomplete",
+            "finish_reason={finish_reason} must not be marked complete"
+        );
+        assert_eq!(result.assistant_message.content_markdown, "截断回答");
+        let error = result
+            .assistant_message
+            .error
+            .as_ref()
+            .expect("truncation classification");
+        assert_eq!(error.kind, ErrorKind::ProviderRequest);
+        assert_eq!(error.retryable, Some(false));
+        assert!(
+            error.message.contains(finish_reason),
+            "error should explain finish reason: {}",
+            error.message
+        );
+
+        let save_err = excerpts::save_excerpt(
+            &state.db,
+            &SaveAiExcerptRequest {
+                paper_id: PAPER_ID.into(),
+                assistant_message_id: result.assistant_message.id.clone(),
+                page_index: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(save_err.kind, ErrorKind::Validation);
+        assert_eq!(save_err.field.as_deref(), Some("assistantMessageId"));
+    }
 }
 
 #[test]

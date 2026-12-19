@@ -372,6 +372,40 @@ fn preserves_user_frontmatter_extra_properties_and_content_outside_managed_regio
 }
 
 #[test]
+fn parses_crlf_bom_frontmatter_and_preserves_non_ascii_and_special_extra_properties() {
+    let existing = "\u{feff}---\r\npaper_id: \"old\"\r\ntitle: \"Old Title\"\r\n标题: 旧标题\r\nmy custom key: keep me\r\n\"quoted:key\": keep-quoted\r\nnested:\r\n  child_key: child value\r\nvenue: \"Old Venue\"\r\ntags:\r\n  - \"user-tag\"\r\ncreated: 2025-01-02T03:04:05\r\nupdated: 2025-01-02T03:04:05\r\n---\r\n\r\n# Old Title\r\n\r\nMy own preface.\r\n\r\n%% paper-assistant:start %%\r\nold generated content\r\n%% paper-assistant:end %%\r\n\r\nMy trailing thoughts.\r\n";
+    assert_eq!(render::extract_paper_id(existing).as_deref(), Some("old"));
+    assert_eq!(
+        render::existing_updated(existing).as_deref(),
+        Some("2025-01-02T03:04:05")
+    );
+    let note = render::render_note(
+        &sample_input(),
+        Some(existing),
+        "2026-12-19T10:30:00",
+        UtcOffset::UTC,
+        &RenderOptions::default(),
+    )
+    .unwrap();
+    assert!(!note.starts_with('\u{feff}'));
+    assert!(note.contains("标题: 旧标题"));
+    assert!(note.contains("my custom key: keep me"));
+    assert!(note.contains("\"quoted:key\": keep-quoted"));
+    assert!(note.contains("nested:\n  child_key: child value"));
+    assert!(note.contains("venue: \"NeurIPS\""));
+    assert!(!note.contains("Old Venue"));
+    assert!(note.contains("created: 2025-01-02T03:04:05"));
+    assert!(note.contains(&format!("paper_id: \"{PAPER_ID}\"")));
+    assert!(!note.contains("Old Title\n---"));
+    assert!(note.contains("My own preface."));
+    assert!(note.contains("My trailing thoughts."));
+    assert!(!note.contains("old generated content"));
+    // Rendered frontmatter is normalized to LF, not raw CRLF.
+    let fm_end = note.find("\n---\n").unwrap();
+    assert!(!note[..fm_end].contains('\r'));
+}
+
+#[test]
 fn appends_managed_region_to_existing_note_without_markers_preserving_content() {
     let existing = "---\npaper_id: \"x\"\nmy_key: value\n---\n\n# A User Heading\n\nHandwritten text with no managed region.\n";
     let note = render::render_note(
@@ -1242,6 +1276,51 @@ fn different_paper_id_filename_collision_gets_suffix_and_filename_match_without_
     assert!(adopted_content.contains("legacy: true"));
     assert!(adopted_content.contains("Legacy user body."));
     assert!(adopted_content.contains(&format!("paper_id: \"{third_paper}\"")));
+}
+
+#[test]
+fn settings_snapshot_global_sync_status_and_sync_all_respect_protection_rules() {
+    let fixture = make_fixture(Duration::from_millis(10));
+    seed_paper(
+        &fixture.db,
+        PAPER_ID,
+        "Sparse Mixture Routing",
+        &["Wei Chen"],
+        Some(2026),
+    );
+    fs::create_dir_all(fixture.vault.join("3.Resources/Papers")).unwrap();
+    fixture
+        .service
+        .update_settings(ObsidianSettingsInput {
+            vault_root: fixture.vault.to_string_lossy().into_owned(),
+            note_folder: "3.Resources/Papers".to_string(),
+        })
+        .unwrap();
+    let synced = fixture.service.sync_now(PAPER_ID, false).unwrap();
+    assert_eq!(synced.status, NoteSyncState::Synced);
+    let note_path = fixture.vault.join(synced.note_relative_path.unwrap());
+
+    let snapshot = fixture.service.settings_snapshot().unwrap();
+    assert!(snapshot.configured);
+    assert_eq!(snapshot.global_sync.status, "synced");
+    assert_eq!(snapshot.global_sync.linked_note_count, 1);
+    assert_eq!(snapshot.global_sync.synced_count, 1);
+    assert_eq!(
+        snapshot.global_sync.primary_paper_id.as_deref(),
+        Some(PAPER_ID)
+    );
+    assert!(snapshot.global_sync.can_open_in_obsidian);
+
+    // External modification pauses that note; global sync_all re-checks all
+    // linked notes under protection and reports conflict without overwriting.
+    let original = fs::read_to_string(&note_path).unwrap();
+    let modified = format!("{original}\nExternal edit.\n");
+    fs::write(&note_path, &modified).unwrap();
+    let after = fixture.service.sync_all(false).unwrap();
+    assert_eq!(after.status, "conflict");
+    assert_eq!(after.conflict_count, 1);
+    assert_eq!(after.synced_count, 0);
+    assert_eq!(fs::read_to_string(&note_path).unwrap(), modified);
 }
 
 #[cfg(target_os = "macos")]

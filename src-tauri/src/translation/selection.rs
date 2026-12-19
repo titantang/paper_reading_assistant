@@ -148,6 +148,12 @@ pub async fn execute_selection(
     if let Some(reason) = partial.structural_error.as_deref() {
         return Err(selection_response_error(&prepared.provider_id, reason));
     }
+    if let Some(unknown) = partial.unknown_ids.first() {
+        return Err(selection_response_error(
+            &prepared.provider_id,
+            &format!("响应包含未知 blockId：{unknown}"),
+        ));
+    }
     if partial.invalid_ids.iter().any(|id| id == "selection") {
         let reason = partial
             .reasons

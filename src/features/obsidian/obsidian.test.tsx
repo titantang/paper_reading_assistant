@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   makeBackend,
+  makeObsidianGlobalSyncStatus,
   makeObsidianNoteStatus,
   makeObsidianSettingsSnapshot,
   makeObsidianValidation,
@@ -144,6 +145,67 @@ describe("Obsidian settings section", () => {
         noteFolder: "3.Resources/Notes",
       }),
     );
+  });
+
+  it("shows global sync status with text+icon and exposes immediate sync / open in Obsidian actions", async () => {
+    const user = userEvent.setup();
+    const conflictSync = makeObsidianGlobalSyncStatus({
+      status: "conflict",
+      linkedNoteCount: 2,
+      syncedCount: 1,
+      conflictCount: 1,
+      errorMessage: "笔记在 Obsidian 中被外部修改",
+      primaryPaperId: PAPER_ID,
+      primaryNoteRelativePath: "3.Resources/Papers/Note.md",
+      canOpenInObsidian: true,
+      lastSyncedAt: "2026-12-19T10:30:00.000Z",
+    });
+    const syncedAfter = makeObsidianGlobalSyncStatus({
+      status: "synced",
+      linkedNoteCount: 2,
+      syncedCount: 2,
+      primaryPaperId: PAPER_ID,
+      primaryNoteRelativePath: "3.Resources/Papers/Note.md",
+      canOpenInObsidian: true,
+      lastSyncedAt: "2026-12-19T10:35:00.000Z",
+    });
+    const obsidianSyncAll = vi.fn().mockResolvedValue(syncedAfter);
+    const obsidianOpenNote = vi.fn().mockResolvedValue({
+      url: "obsidian://open?vault=titan&file=3.Resources%2FPapers%2FNote.md",
+      opened: true,
+    });
+    const backend = makeBackend({
+      obsidianSettingsGet: vi.fn().mockResolvedValue(
+        makeObsidianSettingsSnapshot({
+          linkedNoteCount: 2,
+          globalSync: conflictSync,
+        }),
+      ),
+      obsidianSyncAll,
+      obsidianOpenNote,
+    });
+    useNavigationStore.getState().openSettings("obsidian");
+    render(<ObsidianSection backend={backend} />);
+    await screen.findByRole("heading", { name: "Obsidian", level: 2 });
+    const globalSync = await screen.findByTestId("obsidian-global-sync");
+    expect(globalSync).toHaveTextContent("全局同步状态：冲突");
+    expect(globalSync).toHaveTextContent("已链接 2 篇");
+    expect(globalSync).toHaveTextContent("笔记在 Obsidian 中被外部修改");
+    const icon = globalSync.querySelector(".sync-pill-icon");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon?.textContent).toBe("⚠");
+
+    await user.click(within(globalSync).getByRole("button", { name: "立即同步" }));
+    await waitFor(() => expect(obsidianSyncAll).toHaveBeenCalledWith(false));
+    await within(globalSync).findByText(/已同步：已同步 2 篇/);
+    await waitFor(() =>
+      expect(globalSync).toHaveTextContent("全局同步状态：已同步"),
+    );
+    await user.click(
+      within(globalSync).getByRole("button", { name: "在 Obsidian 中打开" }),
+    );
+    await waitFor(() => expect(obsidianOpenNote).toHaveBeenCalledWith(PAPER_ID));
+    await within(globalSync).findByText(/已在 Obsidian 中打开/);
   });
 
   it("renders the Obsidian section inside Settings without the placeholder text", async () => {

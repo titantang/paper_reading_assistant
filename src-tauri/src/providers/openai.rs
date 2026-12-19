@@ -92,6 +92,12 @@ impl OpenAiCompatibleProvider {
         if stream && self.config.kind != crate::providers::types::ProviderKind::Ollama {
             body["stream_options"] = json!({ "include_usage": true });
         }
+        if self.config.kind == crate::providers::types::ProviderKind::Ollama {
+            // Ollama's OpenAI-compatible endpoint accepts num_ctx at the top
+            // level (forwarded to options.num_ctx on new servers; ignored by
+            // older ones). Always send an explicit context size.
+            body["num_ctx"] = json!(crate::providers::ollama::DEFAULT_OLLAMA_NUM_CTX);
+        }
         body
     }
 

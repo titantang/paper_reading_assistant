@@ -19,6 +19,7 @@ use super::{find_paper_by_id, find_paper_by_sha256, PaperSummary};
 use crate::annotations::AnnotationHistory;
 use crate::db::Database;
 use crate::error::AppError;
+use crate::ids::validate_paper_id;
 use crate::jobs::JobRegistry;
 use crate::obsidian::sync::ObsidianService;
 use crate::platform::fs::{copy_atomic, write_atomic};
@@ -97,13 +98,6 @@ struct ReplacementStagingMeta {
 struct PaperFileRow {
     sha256: String,
     relative_path: String,
-}
-
-fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !crate::ids::is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
 }
 
 fn validate_token(token: &str) -> Result<(), AppError> {

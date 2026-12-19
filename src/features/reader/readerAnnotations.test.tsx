@@ -350,9 +350,11 @@ describe("Reader annotations: highlights, notes, anchoring, undo", () => {
       within(dialog).getByRole("button", { name: "复制页链接" }),
     );
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    expect(writeText.mock.calls[0][0]).toContain(PAPER_ID);
-    expect(writeText.mock.calls[0][0]).toContain("page=1");
-    expect(within(dialog).getByRole("status")).toHaveTextContent("已复制页链接");
+    expect(writeText.mock.calls[0][0]).toBe(
+      "Attention Is All You Need — p. 1",
+    );
+    expect(writeText.mock.calls[0][0]).not.toContain("paper-assistant://");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("已复制页引用");
 
     await user.click(within(dialog).getByRole("button", { name: "删除" }));
     await waitFor(() =>
@@ -443,6 +445,69 @@ describe("Reader Obsidian sync triggers", () => {
     useNavigationStore.getState().reset();
     useSettingsStore.getState().reset();
     useObsidianStore.getState().reset();
+  });
+
+  it("notifies and flushes Obsidian only after the final debounced note save on reader unmount", async () => {
+    const events: string[] = [];
+    const highlight = makeHighlight();
+    const setHighlightNote = vi.fn(async () => {
+      events.push("set-note");
+      return makeSnapshot([
+        makeHighlight({
+          note: {
+            bodyMarkdown: "未提交的笔记",
+            createdAt: "2026-12-19T00:00:01.000Z",
+            updatedAt: "2026-12-19T00:00:03.000Z",
+          },
+        }),
+      ]);
+    });
+    const notify = vi.fn(async (paperId: string) => {
+      events.push(`notify:${paperId}`);
+      return makeObsidianNoteStatus({ paperId });
+    });
+    const flush = vi.fn(async (paperId: string) => {
+      events.push(`flush:${paperId}`);
+      return makeObsidianNoteStatus({ paperId });
+    });
+    const backend = baseBackend({
+      annotationsSnapshot: vi.fn(async () => makeSnapshot([highlight])),
+      setHighlightNote,
+      obsidianNotifyChange: notify,
+      obsidianFlush: flush,
+    });
+    const user = userEvent.setup();
+    const view = render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+    await user.click(
+      screen.getByRole("button", { name: "打开《Attention Is All You Need》" }),
+    );
+    await screen.findByTestId("pdf-viewer");
+    await user.click(screen.getByRole("button", { name: "模拟点击首个高亮" }));
+    const dialog = await screen.findByRole("dialog", { name: "高亮" });
+    const textarea = within(dialog).getByRole("textbox", {
+      name: "Highlight Note",
+    });
+    await user.clear(textarea);
+    await user.type(textarea, "未提交的笔记");
+    // Unmount before the 400ms note debounce fires; the popover cleanup must
+    // flush the note, notify Obsidian, and only then flush the pending sync.
+    view.unmount();
+    await waitFor(() =>
+      expect(setHighlightNote).toHaveBeenCalledWith({
+        paperId: PAPER_ID,
+        highlightId: HIGHLIGHT_ID,
+        bodyMarkdown: "未提交的笔记",
+      }),
+    );
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(PAPER_ID));
+    await waitFor(() => expect(flush).toHaveBeenCalledWith(PAPER_ID, false));
+    const setIndex = events.indexOf("set-note");
+    const notifyIndex = events.indexOf(`notify:${PAPER_ID}`);
+    const flushIndex = events.indexOf(`flush:${PAPER_ID}`);
+    expect(setIndex).toBeGreaterThanOrEqual(0);
+    expect(notifyIndex).toBeGreaterThan(setIndex);
+    expect(flushIndex).toBeGreaterThan(notifyIndex);
   });
 
   it("notifies Rust after annotation changes and flushes on blur/leaving without sending Markdown", async () => {

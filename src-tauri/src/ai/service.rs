@@ -8,7 +8,7 @@ use crate::ai::context::{
 };
 use crate::db::Database;
 use crate::error::{AppError, ErrorKind};
-use crate::ids::is_uuid_v7;
+use crate::ids::{is_uuid_v7, validate_paper_id};
 use crate::jobs::JobRegistry;
 use crate::platform::paths::AppPaths;
 use crate::platform::secrets::SecretStore;
@@ -17,7 +17,8 @@ use crate::providers::privacy::is_ollama;
 use crate::providers::registry::ProviderRegistry;
 use crate::providers::service::{self, ProviderSummary};
 use crate::providers::types::{
-    ChatRequest, ProviderConfig, ProviderRuntime, StreamOutcome, TokenUsage,
+    finish_reason_is_complete, ChatRequest, ProviderConfig, ProviderRuntime, StreamOutcome,
+    TokenUsage,
 };
 use crate::settings::general;
 use crate::translation::batch::estimate_tokens;
@@ -318,13 +319,9 @@ pub struct PreparedAiRun {
     pub runtime: ProviderRuntime,
     pub chat_request: ChatRequest,
     pub preview: AiPayloadPreview,
-}
-
-fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
+    /// Database storage generation captured before preparing the run; stale
+    /// runs from before a backup restore must not finalize into the new DB.
+    pub db_generation: u64,
 }
 
 fn validate_thread_id(thread_id: &str) -> Result<(), AppError> {
@@ -647,6 +644,7 @@ fn validate_provider_for_choice(
                 .with_action("open_settings:providers"),
         );
     }
+    crate::providers::ollama::ensure_local_ollama_model(&config, model)?;
     Ok((config, model.to_string()))
 }
 
@@ -1431,6 +1429,7 @@ pub fn prepare_ask_with_options(
         );
     }
     let pages = load_cached_pages(db, paths, &request.paper_id)?;
+    let db_generation = db.generation();
     db.with_conn(|conn| {
         ensure_paper_exists(conn, &request.paper_id)?;
         let paper = load_paper_metadata(conn, &request.paper_id)?;
@@ -1592,6 +1591,7 @@ pub fn prepare_ask_with_options(
             runtime,
             chat_request: assembled.chat_request,
             preview: assembled.preview,
+            db_generation,
         })
     })
 }
@@ -1611,6 +1611,7 @@ pub fn prepare_regenerate(
     validate_paper_id(&request.paper_id)?;
     validate_message_id(&request.assistant_message_id)?;
     let pages = load_cached_pages(db, paths, &request.paper_id)?;
+    let db_generation = db.generation();
     db.with_conn(|conn| {
         ensure_paper_exists(conn, &request.paper_id)?;
         let paper = load_paper_metadata(conn, &request.paper_id)?;
@@ -1755,6 +1756,7 @@ pub fn prepare_regenerate(
             runtime,
             chat_request: assembled.chat_request,
             preview: assembled.preview,
+            db_generation,
         })
     })
 }
@@ -1794,7 +1796,7 @@ fn finalize_assistant_message(
         ),
         None => None,
     };
-    db.with_conn(|conn| {
+    db.with_conn_if_generation(prepared.db_generation, |conn| {
         let tx = conn
             .transaction()
             .map_err(|e| AppError::from_sqlite("failed to start AI finalize transaction", &e))?;
@@ -1833,6 +1835,9 @@ pub async fn execute_ai_run(
     executor: Arc<dyn AiStreamExecutor>,
     sink: AiEventSink,
 ) -> Result<AiRunResult, AppError> {
+    if db.generation() != prepared.db_generation {
+        return Err(AppError::cancelled("AI 请求因备份恢复已失效").with_retryable(false));
+    }
     let registration =
         jobs.register_ai_for_provider_and_paper(&prepared.provider_id, &prepared.paper_id);
     let job_id = registration.job_id.clone();
@@ -1840,7 +1845,7 @@ pub async fn execute_ai_run(
 
     let started_thread = {
         let thread_id = prepared.thread_id.clone();
-        db.with_conn(move |conn| {
+        db.with_conn_if_generation(prepared.db_generation, move |conn| {
             let thread = load_thread_row(conn, &thread_id)?;
             thread_detail_in_conn(conn, &thread)
         })?
@@ -1888,7 +1893,23 @@ pub async fn execute_ai_run(
                 outcome.text
             };
             let usage = success_usage(&outcome.usage, prepared.estimated_input_tokens, &text);
-            (text, "complete".to_string(), usage, None, false)
+            if finish_reason_is_complete(outcome.finish_reason.as_deref()) {
+                (text, "complete".to_string(), usage, None, false)
+            } else {
+                let reason = outcome
+                    .finish_reason
+                    .as_deref()
+                    .unwrap_or("unknown")
+                    .to_string();
+                let err = AppError::provider_request(format!(
+                    "Provider {} 回答因输出限制未完整完成（finish_reason: {reason}），已保留部分内容为不完整",
+                    prepared.provider_id
+                ))
+                .with_provider(prepared.provider_id.clone())
+                .with_retryable(false)
+                .with_action("retry");
+                (text, "incomplete".to_string(), usage, Some(err), false)
+            }
         }
         Err(err) if err.kind == ErrorKind::Cancelled => {
             let usage = estimated_usage(prepared.estimated_input_tokens, &partial);
@@ -1905,12 +1926,16 @@ pub async fn execute_ai_run(
         }
     };
 
+    if db.generation() != prepared.db_generation {
+        jobs.finish(&job_id);
+        return Err(AppError::cancelled("AI 请求因备份恢复已失效").with_retryable(false));
+    }
     let finalize_result =
         finalize_assistant_message(&db, &prepared, &final_text, &status, &usage, error.as_ref());
     let thread = match finalize_result {
         Ok(()) => {
             let thread_id = prepared.thread_id.clone();
-            db.with_conn(move |conn| {
+            db.with_conn_if_generation(prepared.db_generation, move |conn| {
                 let thread = load_thread_row(conn, &thread_id)?;
                 thread_detail_in_conn(conn, &thread)
             })?

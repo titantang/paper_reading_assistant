@@ -432,6 +432,154 @@ fn deleting_highlight_cascades_ai_dependencies_and_undo_restores_ids_and_timesta
 }
 
 #[test]
+fn undoing_highlight_creation_captures_and_redoes_ai_dependency_closure() {
+    let (_dir, db) = open_db();
+    let history = AnnotationHistory::new();
+    let created = annotations::create_highlight(&db, &history, &create_request(0, 10)).unwrap();
+    let highlight_id = created.highlights[0].id.clone();
+
+    let thread_id = "0193b1a0-0000-7000-8000-00000000c001";
+    let user_msg_id = "0193b1a0-0000-7000-8000-00000000c002";
+    let assistant_msg_id = "0193b1a0-0000-7000-8000-00000000c003";
+    let excerpt_id = "0193b1a0-0000-7000-8000-00000000c004";
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO highlight_notes (highlight_id, body_markdown, created_at, updated_at)
+             VALUES (?1, '高亮笔记', ?2, ?3)",
+            params![
+                highlight_id,
+                "2026-12-19T00:00:01.000Z",
+                "2026-12-19T00:00:02.000Z"
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO ai_threads (id, paper_id, anchor_kind, highlight_id, page_index, provider_id, model_id, created_at, updated_at)
+             VALUES (?1, ?2, 'highlight', ?3, 0, 'openai', 'gpt', ?4, ?5)",
+            params![
+                thread_id,
+                PAPER_ID,
+                highlight_id,
+                TS,
+                "2026-12-19T00:00:03.000Z"
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO ai_messages (id, thread_id, sequence_no, role, content_markdown, status, provider_id, model_id, prompt_version, created_at, updated_at)
+             VALUES (?1, ?2, 1, 'user', '解释这段', 'complete', 'openai', 'gpt', 'v1', ?3, ?4)",
+            params![user_msg_id, thread_id, TS, "2026-12-19T00:00:04.000Z"],
+        )?;
+        conn.execute(
+            "INSERT INTO ai_messages (id, thread_id, sequence_no, role, content_markdown, status, in_reply_to_id, provider_id, model_id, prompt_version, created_at, updated_at)
+             VALUES (?1, ?2, 2, 'assistant', '解释答案', 'complete', ?3, 'openai', 'gpt', 'v1', ?4, ?5)",
+            params![
+                assistant_msg_id,
+                thread_id,
+                user_msg_id,
+                "2026-12-19T00:00:05.000Z",
+                "2026-12-19T00:00:06.000Z"
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO ai_excerpts (id, paper_id, highlight_id, anchor_kind, page_index, anchor_json, question_markdown, answer_markdown, provider_id, model_id, prompt_version, source_thread_id, source_message_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'highlight', 0, '{}', '解释这段', '解释答案', 'openai', 'gpt', 'v1', ?4, ?5, ?6, ?7)",
+            params![
+                excerpt_id,
+                PAPER_ID,
+                highlight_id,
+                thread_id,
+                assistant_msg_id,
+                TS,
+                "2026-12-19T00:00:06.000Z"
+            ],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let undone = annotations::undo(&db, &history, PAPER_ID).unwrap();
+    assert!(undone.highlights.is_empty());
+    assert!(undone.can_redo);
+    let remaining: (i64, i64, i64, i64, i64) = db
+        .with_conn(|conn| {
+            Ok((
+                conn.query_row("SELECT COUNT(*) FROM highlights", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM highlight_notes", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM ai_threads", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM ai_messages", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM ai_excerpts", [], |r| r.get(0))?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(remaining, (0, 0, 0, 0, 0));
+
+    let redone = annotations::redo(&db, &history, PAPER_ID).unwrap();
+    assert_eq!(redone.highlights.len(), 1);
+    assert_eq!(redone.highlights[0].id, highlight_id);
+    assert_eq!(
+        redone.highlights[0].note.as_ref().unwrap().body_markdown,
+        "高亮笔记"
+    );
+    let restored: (String, String, String, String, Option<String>, String) = db
+        .with_conn(|conn| {
+            let thread_updated_at: String = conn.query_row(
+                "SELECT updated_at FROM ai_threads WHERE id = ?1",
+                params![thread_id],
+                |row| row.get(0),
+            )?;
+            let (user_content, user_created): (String, String) = conn.query_row(
+                "SELECT content_markdown, created_at FROM ai_messages WHERE id = ?1",
+                params![user_msg_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let (assistant_content, in_reply_to): (String, Option<String>) = conn.query_row(
+                "SELECT content_markdown, in_reply_to_id FROM ai_messages WHERE id = ?1",
+                params![assistant_msg_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let (excerpt_created, _source_message): (String, Option<String>) = conn.query_row(
+                "SELECT created_at, source_message_id FROM ai_excerpts WHERE id = ?1",
+                params![excerpt_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            Ok((
+                thread_updated_at,
+                user_content,
+                user_created,
+                assistant_content,
+                in_reply_to,
+                excerpt_created,
+            ))
+        })
+        .unwrap();
+    assert_eq!(restored.0, "2026-12-19T00:00:03.000Z");
+    assert_eq!(restored.1, "解释这段");
+    assert_eq!(restored.2, TS);
+    assert_eq!(restored.3, "解释答案");
+    assert_eq!(restored.4.as_deref(), Some(user_msg_id));
+    assert_eq!(restored.5, TS);
+    let source_message: Option<String> = db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT source_message_id FROM ai_excerpts WHERE id = ?1",
+                params![excerpt_id],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(source_message.as_deref(), Some(assistant_msg_id));
+
+    // A second undo/redo cycle keeps the same closure safe.
+    assert!(annotations::undo(&db, &history, PAPER_ID).unwrap().highlights.is_empty());
+    assert_eq!(
+        annotations::redo(&db, &history, PAPER_ID)
+            .unwrap()
+            .highlights
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn undo_stack_keeps_at_least_fifty_steps_per_paper_and_redo_clears_on_new_edit() {
     let (_dir, db) = open_db();
     let history = AnnotationHistory::new();

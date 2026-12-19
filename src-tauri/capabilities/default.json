@@ -91,6 +91,7 @@
     "allow-obsidian-notify-change",
     "allow-obsidian-flush",
     "allow-obsidian-sync-now",
+    "allow-obsidian-sync-all",
     "allow-obsidian-recreate-note",
     "allow-obsidian-template-preview",
     "allow-obsidian-template-options-update",

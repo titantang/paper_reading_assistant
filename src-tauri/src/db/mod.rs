@@ -8,6 +8,7 @@ use crate::error::{AppError, ErrorKind};
 use rusqlite::Connection;
 use rusqlite_migration::{Migrations, M};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 pub const CURRENT_SCHEMA_VERSION: usize = 1;
@@ -36,6 +37,11 @@ pub struct MigrationReport {
 /// closed it to replace the underlying database files.
 pub struct Database {
     conn: Mutex<Option<Connection>>,
+    /// Monotonic storage generation, bumped whenever `replace_storage` swaps
+    /// the database files. In-flight jobs capture it and their writes are
+    /// rejected after a backup restore so stale rows can never land in the
+    /// restored Library.
+    generation: AtomicU64,
 }
 
 impl Database {
@@ -43,7 +49,36 @@ impl Database {
     pub fn open_at(db_path: &Path, backups_dir: &Path) -> Result<Self, AppError> {
         Ok(Self {
             conn: Mutex::new(Some(open_and_migrate(db_path, backups_dir)?)),
+            generation: AtomicU64::new(0),
         })
+    }
+
+    /// Current storage generation.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// Like [`Database::with_conn`], but rejects the write when the database
+    /// storage was replaced since `generation` was captured. The generation is
+    /// re-checked while holding the connection lock so a swap cannot interleave.
+    pub fn with_conn_if_generation<T>(
+        &self,
+        generation: u64,
+        f: impl FnOnce(&mut Connection) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let mut guard: MutexGuard<'_, Option<Connection>> = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("database lock poisoned"))?;
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return Err(AppError::cancelled("操作因备份恢复已失效")
+                .with_retryable(false)
+                .with_action("retry"));
+        }
+        let conn = guard
+            .as_mut()
+            .ok_or_else(|| AppError::internal("database is temporarily closed for restore"))?;
+        f(conn)
     }
 
     /// Run `f` with exclusive access to the connection.
@@ -79,6 +114,7 @@ impl Database {
             .conn
             .lock()
             .map_err(|_| AppError::internal("database lock poisoned"))?;
+        self.generation.fetch_add(1, Ordering::SeqCst);
         let old = guard
             .take()
             .ok_or_else(|| AppError::internal("database is already closed for restore"))?;

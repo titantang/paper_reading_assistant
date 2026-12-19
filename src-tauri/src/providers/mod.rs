@@ -31,7 +31,7 @@ pub use translation::{
     TRANSLATION_PROMPT_VERSION,
 };
 pub use types::{
-    Capabilities, ChatMessage, ChatRequest, ChatResponse, ChatRole, ModelInfo, OllamaProbeResult,
+    Capabilities, ChatMessage, ChatRequest, ChatResponse, ChatRole, OllamaProbeResult,
     OllamaStatus, ProviderConfig, ProviderConfigInput, ProviderDeleteInput, ProviderKind,
     ProviderPreset, ProviderRuntime, ProviderSaveKeyInput, ProviderTestInput, ResponseFormat,
     SetTaskDefaultInput, StreamOutcome, TaskDefault, TaskDefaults, TaskSlot, TestConnectionResult,

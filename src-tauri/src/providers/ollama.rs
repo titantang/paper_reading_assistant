@@ -3,6 +3,7 @@
 
 use crate::error::{AppError, ErrorKind};
 use crate::providers::http::ollama_tags_endpoint;
+use crate::providers::privacy::is_ollama;
 use crate::providers::openai::OpenAiCompatibleProvider;
 use crate::providers::retry::RetryPolicy;
 use crate::providers::traits::{ChatProvider, TranslationProvider};
@@ -14,6 +15,35 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+
+/// Explicit context window requested for local Ollama requests (spec §6.5).
+pub const DEFAULT_OLLAMA_NUM_CTX: u32 = 8192;
+
+/// Detect Ollama cloud model tags/names (e.g. `gpt-oss:120b-cloud`,
+/// `model:cloud`). Local-only MVP requests reject these before any network call.
+pub fn is_ollama_cloud_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    let tag = lower.rsplit(':').next().unwrap_or(&lower);
+    tag == "cloud" || tag.ends_with("-cloud") || lower.ends_with("-cloud")
+}
+
+/// Guard the local-only boundary at request/default selection time. The app
+/// cannot read or force the Ollama server's `OLLAMA_NO_CLOUD` environment, so
+/// it additionally refuses cloud-backed model names client-side.
+pub fn ensure_local_ollama_model(config: &ProviderConfig, model: &str) -> Result<(), AppError> {
+    if is_ollama(config) && is_ollama_cloud_model(model) {
+        return Err(AppError::validation(
+            "本地 Ollama 仅允许本地模型；检测到云端模型名。请使用本地已 pull 的模型，并在启动 Ollama 前设置 OLLAMA_NO_CLOUD=1 禁用云端功能",
+        )
+        .with_provider(config.id.clone())
+        .with_field("model")
+        .with_action("open_settings:providers"));
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct OllamaProvider {
@@ -150,6 +180,7 @@ impl ChatProvider for OllamaProvider {
     }
 
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, AppError> {
+        ensure_local_ollama_model(&self.config, &request.model)?;
         self.inner.chat(request).await
     }
 
@@ -159,6 +190,7 @@ impl ChatProvider for OllamaProvider {
         on_delta: &mut (dyn FnMut(String) + Send),
         cancel: CancellationToken,
     ) -> Result<StreamOutcome, AppError> {
+        ensure_local_ollama_model(&self.config, &request.model)?;
         self.inner.stream_chat(request, on_delta, cancel).await
     }
 }
@@ -173,6 +205,7 @@ impl TranslationProvider for OllamaProvider {
         &self,
         request: TranslationRequest,
     ) -> Result<TranslationResult, AppError> {
+        ensure_local_ollama_model(&self.config, &request.model)?;
         self.inner.translate_blocks(request).await
     }
 }

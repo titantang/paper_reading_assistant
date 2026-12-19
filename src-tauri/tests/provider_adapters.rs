@@ -691,6 +691,36 @@ async fn non_transient_errors_are_classified_and_never_retried() {
             None,
         ),
         (
+            403,
+            json!({"error": {"type": "enforced_spend_limit_reached", "message": "spend limit reached"}}),
+            ErrorKind::Quota,
+            None,
+        ),
+        (
+            403,
+            json!({"error": {"type": "billing_error", "message": "billing account disabled"}}),
+            ErrorKind::Quota,
+            None,
+        ),
+        (
+            400,
+            json!({"error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API."}}),
+            ErrorKind::Quota,
+            None,
+        ),
+        (
+            400,
+            json!({"error": {"code": "insufficient_quota", "message": "quota exceeded"}}),
+            ErrorKind::Quota,
+            None,
+        ),
+        (
+            403,
+            json!({"error": {"type": "permission_error", "message": "forbidden"}}),
+            ErrorKind::Auth,
+            None,
+        ),
+        (
             429,
             json!({"error": {"code": "credit_balance_exhausted", "message": "no credit"}}),
             ErrorKind::Quota,
@@ -908,6 +938,65 @@ async fn openai_streaming_emits_deltas_and_usage() {
 }
 
 #[tokio::test]
+async fn streaming_adapters_preserve_truncation_finish_reasons() {
+    let openai_sse = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"cut\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let openai_server = MockHttpServer::start(move |_req, _idx| {
+        MockResponse::text(200, "text/event-stream", openai_sse)
+    });
+    let (registry, _) = registry_with_recording_sleeper();
+    let runtime = make_runtime(
+        openai_config(&format!("{}/v1", openai_server.base_url())),
+        Some("sk-openai-12345678"),
+        true,
+    );
+    let mut deltas = Vec::new();
+    let mut on_delta = |piece: String| deltas.push(piece);
+    let outcome = registry
+        .stream_chat(
+            &runtime,
+            simple_chat_request("gpt-6-luna", "hi"),
+            &mut on_delta,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.finish_reason.as_deref(), Some("length"));
+    assert_eq!(outcome.text, "cut");
+
+    let anthropic_sse = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-5\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"cut\"}}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    );
+    let anthropic_server = MockHttpServer::start(move |_req, _idx| {
+        MockResponse::text(200, "text/event-stream", anthropic_sse)
+    });
+    let runtime = make_runtime(
+        anthropic_config(&anthropic_server.base_url()),
+        Some("sk-ant-12345678"),
+        true,
+    );
+    let mut deltas = Vec::new();
+    let mut on_delta = |piece: String| deltas.push(piece);
+    let outcome = registry
+        .stream_chat(
+            &runtime,
+            simple_chat_request("claude-sonnet-5-5", "hi"),
+            &mut on_delta,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.finish_reason.as_deref(), Some("max_tokens"));
+    assert_eq!(outcome.text, "cut");
+}
+
+#[tokio::test]
 async fn anthropic_streaming_emits_deltas_usage_and_handles_mid_stream_error() {
     let sse = concat!(
         "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n",
@@ -1019,6 +1108,37 @@ async fn network_connection_failure_is_classified_as_retryable_network() {
     assert_eq!(sleeper.delays().len(), 2);
 }
 
+#[test]
+fn offline_and_network_transport_failures_stay_distinct() {
+    use paper_reading_assistant_lib::providers::error::classify_transport_failure;
+
+    let offline = classify_transport_failure(
+        "openai",
+        false,
+        true,
+        "error sending request: client error (Connect): dns error: failed to lookup address information: nodename nor servname provided",
+    );
+    assert_eq!(offline.kind, ErrorKind::Offline);
+    assert_eq!(offline.retryable, Some(true));
+    assert_eq!(offline.action.as_deref(), Some("retry"));
+    assert_eq!(offline.provider.as_deref(), Some("openai"));
+    assert!(offline.message.contains("离线"), "{}", offline.message);
+
+    let refused = classify_transport_failure(
+        "openai",
+        false,
+        true,
+        "error sending request: client error (Connect): tcp connect error: Connection refused",
+    );
+    assert_eq!(refused.kind, ErrorKind::Network);
+    assert_ne!(refused.kind, offline.kind);
+    assert_eq!(refused.retryable, Some(true));
+
+    let timeout = classify_transport_failure("openai", true, false, "operation timed out");
+    assert_eq!(timeout.kind, ErrorKind::Network);
+    assert_eq!(timeout.retryable, Some(true));
+}
+
 #[tokio::test]
 async fn adapters_implement_traits_directly_without_registry_gate() {
     let server = MockHttpServer::start(|_req, _idx| {
@@ -1080,4 +1200,43 @@ async fn ollama_translation_uses_v1_chat_completions_without_auth_or_disclosure(
     let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
     assert_eq!(body["temperature"], 0.0);
     assert_eq!(body["response_format"]["type"], "json_schema");
+    assert_eq!(body["num_ctx"], 8192);
+}
+
+#[tokio::test]
+async fn ollama_cloud_model_names_are_rejected_before_any_request() {
+    let server = MockHttpServer::start(|_req, _idx| {
+        MockResponse::json(
+            200,
+            json!({"choices": [{"message": {"content": "should not run"}, "finish_reason": "stop"}]}),
+        )
+    });
+    let (registry, _) = registry_with_recording_sleeper();
+    let runtime = make_runtime(ollama_config(&server.base_url(), true), None, false);
+    for model in ["gpt-oss:120b-cloud", "llama3:cloud"] {
+        let err = registry
+            .chat(&runtime, simple_chat_request(model, "hi"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Validation, "model {model}");
+        assert_eq!(err.field.as_deref(), Some("model"));
+        assert_eq!(err.action.as_deref(), Some("open_settings:providers"));
+        let translation = TranslationRequest {
+            model: model.to_string(),
+            target_language: "zh-CN".into(),
+            source_language: Some("en".into()),
+            context_prefix: None,
+            blocks: vec![TranslationBlock {
+                block_id: "b0".into(),
+                text: "Hello".into(),
+            }],
+        };
+        let err = registry.translate(&runtime, translation).await.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Validation, "model {model}");
+    }
+    assert_eq!(
+        server.request_count(),
+        0,
+        "cloud-tagged Ollama models must not send any request"
+    );
 }

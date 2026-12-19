@@ -5,26 +5,21 @@ use crate::platform::secrets::SecretString;
 use crate::providers::error::{classify_reqwest_error, classify_status};
 use crate::providers::types::ProviderConfig;
 
-pub fn openai_endpoint(base_url: &str, resource: &str) -> String {
+fn versioned_api_endpoint(base_url: &str, resource: &str) -> String {
     let base = base_url.trim().trim_end_matches('/');
     if base.ends_with("/v1") {
         format!("{base}/{resource}")
     } else {
         format!("{base}/v1/{resource}")
     }
+}
+
+pub fn openai_endpoint(base_url: &str, resource: &str) -> String {
+    versioned_api_endpoint(base_url, resource)
 }
 
 pub fn anthropic_endpoint(base_url: &str, resource: &str) -> String {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.ends_with("/v1") {
-        format!("{base}/{resource}")
-    } else {
-        format!("{base}/v1/{resource}")
-    }
-}
-
-pub fn ollama_chat_endpoint(base_url: &str) -> String {
-    openai_endpoint(base_url, "chat/completions")
+    versioned_api_endpoint(base_url, resource)
 }
 
 pub fn ollama_tags_endpoint(base_url: &str) -> String {

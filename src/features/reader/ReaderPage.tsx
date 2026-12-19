@@ -879,7 +879,14 @@ export function ReaderPage({
 
   useEffect(
     () => () => {
-      void useObsidianStore.getState().flush(backend, paper.id);
+      const paperId = paper.id;
+      void (async () => {
+        // Let child popover unmount cleanup enqueue its final note save, then
+        // wait for the annotation chain before flushing Obsidian.
+        await Promise.resolve();
+        await annotationChainRef.current.catch(() => {});
+        await useObsidianStore.getState().flush(backend, paperId);
+      })();
     },
     [backend, paper.id],
   );
@@ -2089,14 +2096,16 @@ export function ReaderPage({
       const run = annotationChainRef.current.then(async () => {
         try {
           const snapshot = await task();
-          if (!mountedRef.current) return null;
+          // Even if the reader just unmounted, the final persisted mutation
+          // (e.g. last debounced Highlight Note save) must notify Obsidian.
+          notifyObsidianChange();
+          if (!mountedRef.current) return snapshot;
           if (seq >= annotationAppliedSeqRef.current) {
             annotationAppliedSeqRef.current = seq;
             annotationsRef.current = snapshot;
             setAnnotations(snapshot);
             setAnnotationError(null);
           }
-          notifyObsidianChange();
           return snapshot;
         } catch (error: unknown) {
           if (mountedRef.current) {
@@ -2297,22 +2306,23 @@ export function ReaderPage({
 
   const handleCopyPageLink = useCallback(
     async (highlight: Highlight) => {
-      const link = `paper-assistant://paper/${paper.id}?page=${highlight.pageIndex + 1}&highlight=${highlight.id}`;
+      // MVP uses a plain, usable page reference (no custom URL scheme/deep link).
+      const reference = `${paper.title} — p. ${highlight.pageIndex + 1}`;
       try {
         if (!navigator.clipboard?.writeText) {
           throw new Error("clipboard unavailable");
         }
-        await navigator.clipboard.writeText(link);
+        await navigator.clipboard.writeText(reference);
         if (mountedRef.current) {
-          setAnnotationNotice("已复制页链接");
+          setAnnotationNotice("已复制页引用");
         }
       } catch {
         if (mountedRef.current) {
-          setAnnotationNotice(`复制失败，请手动复制：${link}`);
+          setAnnotationNotice(`复制失败，请手动复制：${reference}`);
         }
       }
     },
-    [paper.id],
+    [paper.title],
   );
 
   const runAnnotationHistory = useCallback(

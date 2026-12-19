@@ -59,6 +59,7 @@ struct Fixture {
     _root: TempDir,
     state: AppState,
     service: Arc<ObsidianService>,
+    home: PathBuf,
     vault: PathBuf,
 }
 
@@ -93,7 +94,7 @@ fn make_fixture() -> Fixture {
     .unwrap();
     let service = Arc::new(ObsidianService::new(
         Arc::clone(&state.db),
-        home,
+        home.clone(),
         Arc::new(NoopPlatform),
         Duration::from_millis(50),
     ));
@@ -140,6 +141,7 @@ fn make_fixture() -> Fixture {
         _root: root,
         state,
         service,
+        home,
         vault,
     }
 }
@@ -244,6 +246,72 @@ fn restore_preserves_deleted_note_protection_and_never_recreates_automatically()
     let recreated = fixture.service.recreate_note(PAPER_ID).unwrap();
     assert_eq!(recreated.status, NoteSyncState::Synced);
     assert!(note_path.is_file());
+}
+
+#[test]
+fn restart_after_restore_keeps_persisted_rematch_deleted_protection_and_mismatched_vault() {
+    // Same-vault restart: rematch state is persisted, so a missing linked
+    // note still enters paused_deleted after the process restarts.
+    let fixture = make_fixture();
+    let first = fixture.service.sync_now(PAPER_ID, false).unwrap();
+    assert_eq!(first.status, NoteSyncState::Synced);
+    let note_path = fixture.vault.join(first.note_relative_path.unwrap());
+    let backup_zip = export_backup(&fixture, "restart-deleted.zip");
+    fs::remove_file(&note_path).unwrap();
+    restore_backup(&fixture, &backup_zip);
+
+    let restarted = Arc::new(ObsidianService::new(
+        Arc::clone(&fixture.state.db),
+        fixture.home.clone(),
+        Arc::new(NoopPlatform),
+        Duration::from_millis(50),
+    ));
+    let status = restarted.sync_now(PAPER_ID, false).unwrap();
+    assert_eq!(status.status, NoteSyncState::PausedDeleted);
+    assert!(!note_path.exists(), "deleted note must not auto-revive after restart");
+    let recreated = restarted.recreate_note(PAPER_ID).unwrap();
+    assert_eq!(recreated.status, NoteSyncState::Synced);
+    assert!(note_path.is_file());
+
+    // Mismatched vault after restart: the restored note must not be treated as
+    // an unrelated new note and silently recreated in the new vault.
+    let fixture2 = make_fixture();
+    let first2 = fixture2.service.sync_now(PAPER_ID, false).unwrap();
+    assert_eq!(first2.status, NoteSyncState::Synced);
+    let old_note_path = fixture2.vault.join(first2.note_relative_path.unwrap());
+    let backup_zip2 = export_backup(&fixture2, "restart-mismatch.zip");
+    fs::remove_file(&old_note_path).unwrap();
+    restore_backup(&fixture2, &backup_zip2);
+
+    let other_vault = fs::canonicalize(fixture2._root.path())
+        .unwrap()
+        .join("other-vault");
+    fs::create_dir_all(other_vault.join(".obsidian")).unwrap();
+    fs::create_dir_all(other_vault.join("3.Resources/Papers")).unwrap();
+    fixture2
+        .service
+        .update_settings(ObsidianSettingsInput {
+            vault_root: other_vault.to_string_lossy().into_owned(),
+            note_folder: "3.Resources/Papers".to_string(),
+        })
+        .unwrap();
+
+    let restarted2 = Arc::new(ObsidianService::new(
+        Arc::clone(&fixture2.state.db),
+        fixture2.home.clone(),
+        Arc::new(NoopPlatform),
+        Duration::from_millis(50),
+    ));
+    let status2 = restarted2.sync_now(PAPER_ID, false).unwrap();
+    assert_eq!(status2.status, NoteSyncState::PausedDeleted);
+    let created_in_other: Vec<String> = fs::read_dir(other_vault.join("3.Resources/Papers"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        created_in_other.is_empty(),
+        "mismatched-vault sync must not auto-create note: {created_in_other:?}"
+    );
 }
 
 #[test]

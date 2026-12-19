@@ -1,10 +1,6 @@
 import { useEffect } from "react";
 import type { Backend } from "../../lib/backend";
-import {
-  SETTINGS_SECTIONS,
-  useNavigationStore,
-  type SettingsSectionDefinition,
-} from "./navigationStore";
+import { SETTINGS_SECTIONS, useNavigationStore } from "./navigationStore";
 import { useOnboardingStore } from "../onboarding/onboardingStore";
 import { ObsidianSection } from "../obsidian/ObsidianSection";
 import { BackupSection } from "./BackupSection";
@@ -16,15 +12,6 @@ import { useSettingsStore } from "./settingsStore";
 
 interface SettingsViewProps {
   backend: Backend;
-}
-
-function PlaceholderSection({ section }: { section: SettingsSectionDefinition }) {
-  return (
-    <section aria-labelledby={`settings-${section.id}-heading`}>
-      <h2 id={`settings-${section.id}-heading`}>{section.label}</h2>
-      <p className="section-intro">{section.label}分区将在后续票中完成。</p>
-    </section>
-  );
 }
 
 export function SettingsView({ backend }: SettingsViewProps) {
@@ -42,9 +29,6 @@ export function SettingsView({ backend }: SettingsViewProps) {
     void load(backend);
     void loadGeneral(backend);
   }, [backend, load, loadGeneral]);
-
-  const activeDefinition =
-    SETTINGS_SECTIONS.find((item) => item.id === section) ?? SETTINGS_SECTIONS[0];
 
   return (
     <div className="settings-view">
@@ -111,14 +95,6 @@ export function SettingsView({ backend }: SettingsViewProps) {
               ) : null}
               {section === "privacy" ? (
                 <PrivacyAboutSection backend={backend} />
-              ) : null}
-              {section !== "general" &&
-              section !== "providers" &&
-              section !== "obsidian" &&
-              section !== "cache" &&
-              section !== "backup" &&
-              section !== "privacy" ? (
-                <PlaceholderSection section={activeDefinition} />
               ) : null}
             </>
           ) : null}

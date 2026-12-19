@@ -1,26 +1,26 @@
 # Paper Reading Assistant — MVP 验收运行记录
 
-- 日期：2026-12-19
-- 分支：`ticket/18-release-acceptance`（基于 `integration/mvp` `430af1c`）
+- 日期：2026-12-19（代码审查修复复验）
+- 分支：`ticket/19-code-review-fixes`（基于 `integration/mvp` `19a1eda`；原始 release 验收在 `ticket/18-release-acceptance`）
 - 构建版本：`0.1.0`（Tauri `com.paperreading.assistant`，`CFBundleShortVersionString=0.1.0`）
-- 构建产物：`src-tauri/target/release/bundle/macos/Paper Reading Assistant.app`（28.21 MiB，arm64 Mach-O）
+- 构建产物：`src-tauri/target/release/bundle/macos/Paper Reading Assistant.app`（28.41 MiB，arm64 Mach-O）
 - 本机环境：Apple M5 Max / 36 GB / macOS 27.0.1 (26A434) / Node v26.15.1 / pnpm 11.25.0 / Rust & cargo 1.100.1
 - 记录口径：本记录严格区分「本机实际执行并观察到的证据」与「需要人工 GUI / 真实凭据 / 真实 iCloud 库才能完成的验证」。未执行的人工或真实环境项明确标为 **待人工验证**，不计为已通过，也未编写任何伪造结果。
 
 ## 1. 总结论
 
-- **自动化门槛：全部通过**。前端 Vitest 28 个文件 / 187 个用例全绿；Rust debug 242 passed / 0 failed / 3 ignored，release 233 passed / 0 failed / 3 ignored（3 个 ignored 为需显式环境变量的真实 Provider 冒烟；release 编译剔除 mock/fault 注入测试与钩子）；`cargo clippy --all-targets -- -D warnings` 通过；`pnpm check:licenses` 通过（531 Rust + 108 npm 包）；release `.app` 打包与 `pnpm verify:release` 通过；性能后端/临时 vault/开发 mock 硬预算全部达标。
+- **自动化门槛：全部通过**。前端 Vitest 28 个文件 / 192 个用例全绿；Rust debug 260 passed / 0 failed / 3 ignored，release 251 passed / 0 failed / 3 ignored（3 个 ignored 为需显式环境变量的真实 Provider 冒烟；release 编译剔除 mock/fault 注入测试与钩子）；`cargo clippy --all-targets -- -D warnings` 通过；`pnpm check:licenses` 通过（531 Rust + 108 npm 包）；release `.app` 打包与 `pnpm verify:release` 通过；性能后端/临时 vault/开发 mock 硬预算全部达标。
 - **最终放行状态：尚未签署放行**。以下 Must 项仍依赖人工实机/真实环境验证，本记录不能代替人工结论：
   1. 打包版 `.app` 的 GUI 金线主线与支线人工剧本（§4 M-1）；
   2. 打包版 WKWebView 的 GUI 性能实测：冷启动至文库可交互、开卷首页 PDF.js 渲染、60 s 滚动与高亮重投影帧时序、完整 release 首屏/搜索（§4 M-2）；
   3. 真实云端 Provider（OpenAI / Anthropic / 用户配置的 DeepSeek）轻烟与界面徽章/无静默回退检查（§4 M-3）；
   4. 真实 iCloud `titan` vault 临时测试文件夹的 `NSFileCoordinator` / `NSFileVersion` 实机冒烟（§4 M-4，按要求未触碰用户真实 vault）；
   5. 人工抓包与 release 日志抽查、真实 Keychain 写入/删除、原生对话框/在 Obsidian 中打开、人工键盘与无障碍审计、打包版自然故障演练（§4 M-5..M-10）。
-- 本 ticket 中发现并修复的缺陷见 §5；无已知未闭阻断/严重/一般代码缺陷（人工项本身属于未验 Must，需在人工清单关闭后才能宣布放行）。
+- 本 ticket 中发现并修复的缺陷见 §5；代码审查（Standards + Spec 两轴）发现的 20 项缺陷及合理代码质量项已在本分支修复并补充回归测试（见 §8）。**本记录不声称「无已知缺陷」或最终放行**：人工项本身仍属于未验 Must，需在人工清单关闭后才能宣布放行；此前验收记录中的 AC-PERF-02 后端合成测量、AC-TXT-02 JSON 捕获评分与 AC-AI-08 离线能力已按实际证据收紧（见对应条目与 §8）。
 
 ## 2. 实际执行的命令与结果
 
-所有命令均在 `ticket/18-release-acceptance` worktree 使用如下环境执行：
+原始验收命令在 `ticket/18-release-acceptance` worktree 执行；代码审查修复后的复验命令在 `ticket/19-code-review-fixes` worktree 使用如下环境重新执行（最终计数见 §8）：
 
 ```sh
 export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$HOME/.cargo/bin:$PATH"
@@ -28,29 +28,30 @@ export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$HOME/.cargo/bin:$PATH"
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 前端单测 | `pnpm test` | **通过**：28 test files / 187 tests |
+| 前端单测 | `pnpm test --run` | **通过**：28 test files / 192 tests |
 | 前端构建/类型 | `pnpm build` | **通过**：`tsc --noEmit` + Vite 8 构建，208 个 dist 资源 |
 | 许可检查 | `pnpm check:licenses` | **通过**：531 Rust + 108 npm packages |
-| Rust debug 测试 | `cargo test --manifest-path src-tauri/Cargo.toml` | **通过**：242 passed / 0 failed / 3 ignored（ignored 为真实 Provider 冒烟） |
-| Rust release 测试 | `cargo test --manifest-path src-tauri/Cargo.toml --release` | **通过**：233 passed / 0 failed / 3 ignored；mock/fault 注入测试按 `#[cfg(debug_assertions)]` 剔除 |
+| Rust debug 测试 | `cargo test --manifest-path src-tauri/Cargo.toml` | **通过**：260 passed / 0 failed / 3 ignored（ignored 为真实 Provider 冒烟） |
+| Rust release 测试 | `cargo test --manifest-path src-tauri/Cargo.toml --release` | **通过**：251 passed / 0 failed / 3 ignored；mock/fault 注入测试按 `#[cfg(debug_assertions)]` 剔除 |
 | Clippy | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | **通过** |
-| Release 构建 | `pnpm tauri build --bundles app` | **通过**：生成 `Paper Reading Assistant.app`（28.21 MiB） |
+| Release 构建 | `pnpm tauri build --bundles app` | **通过**：生成 `Paper Reading Assistant.app`（28.41 MiB） |
 | Release 打包校验 | `pnpm verify:release`（`node scripts/verify-release-bundle.mjs`） | **通过**（详见 §3.1） |
 | Release gating | `cargo test --release --test fault_injection_gating --test mock_provider_gating` | **通过**：release 二进制无 dev marker |
 | 规模夹具确定性 | `cargo test --release --test acceptance_fixtures` | **通过**：100 Papers / 1000 Highlights / 500 notes；两次生成逐行一致 |
 | Release 性能后端 | `cargo test --release --test acceptance_performance -- --nocapture` | **通过**（详见 §3.4） |
-| 开发 mock 性能 | `cargo test --test acceptance_performance -- --nocapture` | **通过**：mock 翻译首批 0.78 ms、AI 首字 0.56 ms |
+| 开发 mock 性能 | `cargo test --test acceptance_performance -- --nocapture` | **通过**：mock 翻译首批 1.10 ms、AI 首字 0.72 ms |
 | 失败场景补充 | `cargo test --release --test failure_scenarios` | **通过**：磁盘写失败导入、Obsidian vault/文件夹消失 |
 | 本地 Ollama 真实冒烟 | `PRPA_OLLAMA_SMOKE_MODEL=qwen3.8:27b-mlx cargo test --release --test real_provider_smoke real_ollama -- --ignored --nocapture` | **通过**：`elapsed_ms=943.4`，返回 `"OK"`，无论文文本 |
 | 语料自动评分 | `pnpm vitest run src/features/reader/text/corpus.test.ts` | **通过**：正文边界 41/41 = **100%**（门槛 ≥90%）；硬跳过类别零可翻译 |
 | Release `.app` 启动冒烟 | 以临时 `HOME` 启动 `Paper Reading Assistant.app/Contents/MacOS/paper-reading-assistant`，轮询其日志 | **通过**：0.439 s 写入 `event=app_started schema_version=1`，临时 HOME 下创建规定 data/cache/log 目录；未触碰真实 HOME 目录 |
-| 格式检查 | `cargo fmt --check` | **基线漂移**：仓库既有文件存在大量 rustfmt 差异（非本 ticket 引入）；本 ticket 新增/修改的 Rust 文件已 `rustfmt --check` 通过。未对全仓库做无关格式化 |
+| 格式检查 | `cargo fmt --check` | **基线漂移**：仓库既有文件存在大量 rustfmt 差异（非本 ticket 引入；`rustfmt --check` 在本次修改的既有文件上也会报告基线部分）。未对全仓库做无关格式化，Rust 改动通过 `cargo clippy --all-targets -- -D warnings` 与编译器检查 |
 
 ### 2.1 冻结验收语料（AC-TXT-02 / AC-TRN-12）
 
 - 文件：`src/features/reader/text/fixtures/acceptance-corpus.json`（`frozenOn: 2026-12-19`）与 `acceptance-corpus-expectations.json`。
+- 证据边界：该语料是 **JSON 文本捕获**（每页 positioned text fragments 的冻结快照）加 1 个**合成**纯扫描页反例，不是真实 PDF 文件经 PDF.js 的端到端提取证明；真实 PDF 的端到端导入/渲染/提取需由 M-1 人工验收确认。
 - 4 篇开放获取论文（`Attention Is All You Need`、`Squeeze-and-Excitation Networks`、`BERT`、`Deep Residual Learning`），加 1 篇纯扫描反例（`items: []`）：覆盖 **single-column、two-column、formulas、figures-tables、footnotes**，每篇标注 source URL、open-access license、PDF SHA-256 与覆盖标签；测试强制检查覆盖齐全与扫描反例无文本层。
-- 人工标注期望：41 个正文段落边界，精确 `startsWith` + `endsWith` 匹配 **41/41 通过（100% ≥ 90%）**；标题/摘要/章节标题/caption/脚注定性检查通过；公式、图/表内部、参考文献条目全部 `translatable=false` 且带 `skipReason`，不会进入翻译 Provider 请求。
+- 人工标注期望：41 个正文段落边界，精确 `startsWith` + `endsWith` 匹配 **41/41 通过（100% ≥ 90%）**；标题/摘要/章节标题/caption/脚注定性检查通过；公式、图/表内部、参考文献条目全部 `translatable=false` 且带 `skipReason`，不会进入翻译 Provider 请求。以上仅代表冻结捕获语料上的流水线评分，不替代真实 PDF 端到端验收。
 
 ### 2.2 确定性 100 Paper / 1000 Highlight 夹具
 
@@ -73,7 +74,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 - `Info.plist`：`CFBundleIdentifier=com.paperreading.assistant`、`CFBundleShortVersionString=0.1.0`、`CFBundleExecutable=paper-reading-assistant`；arm64 Mach-O。
 - 开发 mock/故障注入剔除：release 二进制与整个 `.app` 中均不存在 `PRPA_FAULT_INJECTION_DEV_ONLY_MARKER`、`PRPA_MOCK_PROVIDER_DEV_ONLY_MARKER`、`injected fault:`、`Deterministic Mock`；`fault_injection_gating` 与 `mock_provider_gating` release 测试通过。
 - CSP：二进制内嵌配置的严格 CSP（`default-src 'self'`、`script-src 'self' 'wasm-unsafe-eval'`、`worker-src 'self' blob:`、`connect-src 'self' ipc: http://ipc.localhost`、`img-src 'self' data: blob:`、`font-src 'self' data:`；无 `unsafe-eval` 通配、无 asset protocol）。
-- 自定义命令 allowlist：`build.rs` 的 **89 个** 自定义命令均在 `src-tauri/permissions/autogenerated/*.toml` 有对应 `allow-*` 权限，capability `default.json` 仅含 `core:default` + `dialog:allow-open` + `dialog:allow-save` + 89 个命令权限，且命令名与权限标识均嵌入 release 二进制；无 `fs/http/sql/store/stronghold/updater/opener/shell/asset` 等权限。
+- 自定义命令 allowlist：代码审查修复后 `build.rs` 的 **90 个** 自定义命令（含新增 `obsidian_sync_all`）均在 `src-tauri/permissions/autogenerated/*.toml` 有对应 `allow-*` 权限，capability `default.json` 仅含 `core:default` + `dialog:allow-open` + `dialog:allow-save` + 90 个命令权限，且命令名与权限标识均嵌入 release 二进制；无 `fs/http/sql/store/stronghold/updater/opener/shell/asset` 等权限。
 - PDF.js 静态资源：`dist/pdfjs` 的 **201** 个文件（168 cmaps、14 fonts、4 wasm、LICENSE）全部嵌入二进制（Tauri asset map 键存在）；`dist` 共 208 个资源全部嵌入。
 - Worker：`assets/pdf.worker.min-GIVIPbg2.js` 为 classic IIFE wrapper，引用并嵌入 1.23 MB 的 `pdf.worker.min-Dv0bg9q9.js` 实现（非 module worker）。
 - `index.html` 仅引用构建后的本地资源；PDF.js Apache LICENSE 保留并嵌入。
@@ -105,13 +106,13 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 
 | 指标 | 预算 | 实测评测 | 结果 | 备注 |
 | --- | --- | --- | --- | --- |
-| 冷启动至文库可交互（AC-PERF-01） | ≤2 s | release backend `AppState::initialize`：median 8.79 ms / p95 18.68 ms；release `.app` 进程启动到日志 `app_started`：0.439 s（单次，临时 HOME） | **后端/进程通过；GUI 可交互待人工 M-2** | 未用 WebView 信号测量完整首屏可交互，不冒充通过 |
-| 导入 20 页 / 10 MB PDF（AC-PERF-02） | ≤2 s | release `prepare_import` + `import_paper`：median **39.26 ms** / p95 51.94 ms / max 51.94 ms（实测文件 ≈10 MB，20 页） | **通过（release 后端）** | `acceptance_performance.rs::import_20_page_10mb_pdf_meets_budget` |
-| 开卷首页渲染（AC-PERF-03） | ≤1.5 s | release 后端 `reader_open_paper` + `reader_pdf_bytes`(10 MB) + `reader_text_model_load`：median **0.70 ms** / p95 1.25 ms / max 1.25 ms | **后端通过；PDF.js 首屏渲染待人工 M-2** | `acceptance_performance.rs::open_paper_backend_and_pdf_read_meets_budget` |
+| 冷启动至文库可交互（AC-PERF-01） | ≤2 s | release backend `AppState::initialize`：median 2.40 ms / p95 11.75 ms；release `.app` 进程启动到日志 `app_started`：0.439 s（单次，临时 HOME，ticket 18 基线构建） | **后端/进程通过；GUI 可交互待人工 M-2** | 未用 WebView 信号测量完整首屏可交互，不冒充通过 |
+| 导入 20 页 / 10 MB PDF（AC-PERF-02） | ≤2 s | release `prepare_import` + `import_paper` 合成夹具：median **19.75 ms** / p95 25.91 ms / max 25.91 ms（测试生成的 ≈10 MB，20 页） | **后端合成夹具通过；打包版人工实测待 M-2** | `acceptance_performance.rs::import_20_page_10mb_pdf_meets_budget` 仅测后端合成 PDF，未在打包 `.app` 中从 GUI 导入真实 PDF，不冒充最终通过 |
+| 开卷首页渲染（AC-PERF-03） | ≤1.5 s | release 后端 `reader_open_paper` + `reader_pdf_bytes`(10 MB) + `reader_text_model_load`：median **0.59 ms** / p95 0.83 ms / max 0.83 ms | **后端通过；PDF.js 首屏渲染待人工 M-2** | `acceptance_performance.rs::open_paper_backend_and_pdf_read_meets_budget` |
 | 滚动与高亮重投影（AC-PERF-04） | 60 s p95 ≤16.7 ms，最长停顿 ≤100 ms，≥60 fps | 未在自动化中测量 WKWebView rAF 帧时序 | **待人工验证（M-2）** | 需在打包 `.app` 用真实 PDF + 高亮做 60 s 连续滚动采样 |
-| 100 篇 / 1000 高亮首屏与搜索（AC-PERF-05） | 首屏 ≤2 s；搜索 ≤100 ms | release 库加载 `list_papers` + JSON 序列化 100 Papers：median **0.21 ms** / p95 0.26 ms；100 篇前端搜索逻辑 20 次：median **0.136 ms**（Vitest） | **后端/搜索逻辑通过；release WKWebView 首屏待人工 M-2** | `acceptance_fixtures.rs` + `acceptance_performance.rs` + `libraryQuery.test.ts` |
-| Obsidian 防抖写入 / 强制冲刷（AC-PERF-06） | ≤2 s / ≤1 s | release 真实临时 vault + macOS `NSFileCoordinator`：防抖 median **1237.28 ms** / p95 1428.38 ms；flush median **9.91 ms** / p95 23.65 ms | **通过（release 后端 + 临时 vault）** | `acceptance_performance.rs::obsidian_debounce_and_flush_with_native_temp_vault_meet_budget`（默认防抖 1200 ms，1–2 s 内） |
-| 确定性 mock：翻译首批上屏 / AI 首字（AC-PERF-07） | ≤1 s / ≤300 ms | dev/test mock：翻译首批 median **0.78 ms** / p95 1.12 ms；AI 首字 median **0.56 ms** / p95 1.03 ms（各 5 次） | **通过（dev mock；release 按规格剔除 mock）** | `cargo test --test acceptance_performance -- --nocapture`；修复了 `chat_provider` 未路由 mock 的缺陷后测得 |
+| 100 篇 / 1000 高亮首屏与搜索（AC-PERF-05） | 首屏 ≤2 s；搜索 ≤100 ms | release 库加载 `list_papers` + JSON 序列化 100 Papers：median **0.13 ms** / p95 0.20 ms；100 篇前端搜索逻辑 20 次：median **0.136 ms**（Vitest） | **后端/搜索逻辑通过；release WKWebView 首屏待人工 M-2** | `acceptance_fixtures.rs` + `acceptance_performance.rs` + `libraryQuery.test.ts` |
+| Obsidian 防抖写入 / 强制冲刷（AC-PERF-06） | ≤2 s / ≤1 s | release 真实临时 vault + macOS `NSFileCoordinator`：防抖 median **1221.66 ms** / p95 1225.81 ms；flush median **6.63 ms** / p95 7.70 ms | **通过（release 后端 + 临时 vault）** | `acceptance_performance.rs::obsidian_debounce_and_flush_with_native_temp_vault_meet_budget`（默认防抖 1200 ms，1–2 s 内） |
+| 确定性 mock：翻译首批上屏 / AI 首字（AC-PERF-07） | ≤1 s / ≤300 ms | dev/test mock：翻译首批 median **1.10 ms** / p95 1.71 ms；AI 首字 median **0.72 ms** / p95 1.02 ms（各 5 次） | **通过（dev mock；release 按规格剔除 mock）** | `cargo test --test acceptance_performance -- --nocapture`；修复了 `chat_provider` 未路由 mock 的缺陷后测得 |
 | 真实云端 / Ollama 软指标（AC-PERF-08 Should） | 云端首个译文 ≤5 s / AI 首字 ≤2 s（记录不阻断） | 本地 Ollama 真实 chat 943.4 ms；云端未测 | **部分记录** | 云端需真实密钥人工 M-3 |
 
 ## 4. 待人工验证清单（逐项执行步骤与原因）
@@ -181,7 +182,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | AC-READ-03 | Must | 自动化通过；性能帧时序待验（M-2） | `readerArchitecture.test.ts`/`pageLifecycle.test.ts`/`pageRenderer.test.ts` 虚拟化/取消/cleanup/destroy；60 s 帧时序属于 M-2。 |
 | AC-READ-04 | Must | 自动化通过；人工待验（M-1） | `reader.test.tsx`/`readerTranslation.test.tsx` 模式切换仅呈现且默认双语不触发翻译请求。 |
 | AC-TXT-01 | Must | 自动化通过；人工待验（M-1） | `textBlocks.test.ts`/`corpus.test.ts` 几何流水线、kind/confidence、struct hint 仅提示。 |
-| AC-TXT-02 | Must | 通过（自动化夹具评分） | `corpus.test.ts`：正文边界 41/41=100% ≥90%；覆盖 single/two-column/formula/figure-table/footnote；硬跳过项全部 `translatable=false`+`skipReason`；扫描反例无块。 |
+| AC-TXT-02 | Must | 夹具评分通过；真实 PDF 端到端待人工（M-1） | `corpus.test.ts`：JSON 捕获语料上正文边界 41/41=100% ≥90%；覆盖 single/two-column/formula/figure-table/footnote；硬跳过项全部 `translatable=false`+`skipReason`；合成扫描反例无块。证据是捕获片段 + 合成扫描页，不是真实 PDF 经 PDF.js 的端到端证明，真实 PDF 验证仍待 M-1。 |
 | AC-TXT-03 | Must | 通过（自动化） | `textBlocks.test.ts` 稳定 `p{page}-b{index}-{hash}` ID；`translation_pipeline.rs` 按 blockId 校验/映射与重试。 |
 | AC-TXT-04 | Must | 通过（自动化） | `translation::policy` 单测与 `translation_pipeline.rs` 占位符保护/恢复/计数不匹配拒绝；`TranslationOverlay.test.tsx` 跳过原因/RTL 展示。 |
 | AC-TXT-05 | Must | 通过（自动化） | `text_cache.rs` 写入 `text/<sha256>.json` 与 `thumbs/<sha256>.png`、原子替换/损坏拒绝；`text_cache` 路径断言。 |
@@ -228,7 +229,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | AC-AI-05 | Must | 自动化通过；人工待验（M-1） | `ai_threads.rs` 流式 Markdown/停止保留 incomplete/重新生成不重复 user 并 superseded/流中断不重放/token usage；`readerAi.test.tsx` 流式 UI。 |
 | AC-AI-06 | Must | 自动化通过；人工待验（M-1） | `ai_excerpts.rs` 仅 complete 可保存/幂等/重新生成需显式更新不覆盖/绝不生成 Highlight；`readerAi.test.tsx` 按钮状态。 |
 | AC-AI-07 | Must | 自动化通过；人工待验（M-1/M-3） | `provider_service.rs` 解释默认独立；`ai_threads.rs` 线程模型切换记录/只作用下轮；`readerAi.test.tsx` `Provider · model` + local/cloud 徽章、未配置提示跳设置；无静默切换测试。 |
-| AC-AI-08 | Must | 自动化通过；人工待验（M-1/M-3） | `provider_adapters.rs` 流前瞬态重试/非瞬态不重试/错误分类/脱敏；`ai_threads.rs` `rate_limit_retry_after_*`/流中失败保留 incomplete/离线；`readerAi.test.tsx` Retry-After 与手动重试；真实在线断网体验 M-3/M-9。 |
+| AC-AI-08 | Must | 自动化通过（含离线实现与测试）；人工待验（M-1/M-3/M-9） | `provider_adapters.rs` 流前瞬态重试/非瞬态不重试/400·402·403 配额与计费分类/`offline_and_network_transport_failures_stay_distinct`（`offline` 独立 kind）；`ai_threads.rs` `rate_limit_retry_after_*`/流中失败保留 incomplete/`offline_failure_keeps_failed_turn_for_manual_retry_without_background_queue`；`readerAi.test.tsx` 离线状态文字+图标、保留失败轮与手动重试；`readerAi.test.tsx` Retry-After；真实在线断网体验 M-3/M-9。 |
 | AC-AI-09 | Must | 自动化通过；人工待验（M-1） | `general_settings.rs` 固定基础 prompt + 自定义追加/恢复默认；`ai_threads.rs` 记录 prompt_version/重新生成使用当前指令；prompt 内容测试。 |
 | AC-AI-10 | Must | 通过（自动化） | `cache_data.rs::clear_ai_history_deletes_threads_and_messages_cancels_ai_jobs_and_keeps_excerpts`；`annotations.rs` 高亮删除级联线程/消息/摘录。 |
 
@@ -243,13 +244,13 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | AC-OBS-05 | Must | 通过（自动化） | `obsidian_sync.rs` frontmatter 固定 schema/保留额外属性/YAML 特殊值引用/时间格式。 |
 | AC-OBS-06 | Must | 通过（自动化） | `obsidian_sync.rs::renders_default_paper_note_template_deterministically` 与模板选项测试（标题/高亮/页组/quote/译文/笔记/嵌套 excerpt/`p. N · added`/`^hl-`/AI 解释分组）。 |
 | AC-OBS-07 | Must | 自动化通过；人工待验（M-1） | `obsidian_sync.rs` managed region 仅更新标记内并保留外部用户内容；真实 Obsidian 编辑保留待 M-1。 |
-| AC-OBS-08 | Must | 自动化通过；人工待验（M-1）+ 性能通过 | `obsidian_sync.rs` 防抖/同字节跳过/强制冲刷/`obsidian://open` URL 编码；`obsidian.test.tsx` 胶囊六状态文字+图标/详情/操作；`acceptance_performance.rs` release 临时 vault 1237 ms / 9.9 ms 达标。 |
+| AC-OBS-08 | Must | 自动化通过；人工待验（M-1）+ 性能通过 | `obsidian_sync.rs` 防抖/同字节跳过/强制冲刷/`obsidian://open` URL 编码/`settings_snapshot_global_sync_status_and_sync_all_respect_protection_rules`；`obsidian.test.tsx` 胶囊六状态文字+图标/详情/操作、Settings 全局状态+`立即同步`/`在 Obsidian 中打开`；`acceptance_performance.rs` release 临时 vault 1221.66 ms / 6.63 ms 达标。 |
 | AC-OBS-09 | Must | 自动化通过；人工待验（M-1） | `obsidian_templates_conflicts.rs` 模板选项校验/默认/预览/保存批量重渲染保护；`ObsidianSection.tsx` 测试选项/预览/恢复默认/确认。 |
 | AC-OBS-10 | Must | 自动化通过；人工待验（M-1/M-4） | `obsidian_sync.rs` 按 `paper_id` 优先/文件名匹配/碰撞 ` (2)`/已删暂停不复活/显式 recreate；`obsidian_templates_conflicts.rs` 重查/恢复。 |
 | AC-OBS-11 | Must | 自动化通过；人工待验（M-1/M-4） | `obsidian_sync.rs` 外部修改与 `NSFileVersion` 暂停冲突；`obsidian_templates_conflicts.rs` 三选一/冲突副本命名与不纳同步/手动合并重新检查恢复；前端冲突选项测试。 |
 | AC-OBS-12 | Must | 自动化通过；iCloud 实机待验（M-4） | `obsidian_sync.rs::macos_native_coordinator_adapter_writes_reads_and_reports_no_conflicts_in_temp_directory`；`acceptance_performance.rs` 真实临时 vault + macOS `NSFileCoordinator` 写入；隐藏非 `.md` 临时文件+rename 断言；真实 iCloud `titan` 待 M-4。 |
 | AC-OBS-13 | Must | 自动化通过；人工待验（M-1） | `obsidian_sync.rs::changing_note_folder_rematches_by_paper_id_and_leaves_old_vault_note_untouched`；`obsidian_templates_conflicts.rs` switching vault/folder。 |
-| AC-OBS-14 | Must | 通过（自动化） | `backup_obsidian_rematch.rs` 恢复后按 `paper_id` 重匹配、不触碰 vault、保留外部修改冲突/已删保护。 |
+| AC-OBS-14 | Must | 通过（自动化） | `backup_obsidian_rematch.rs` 恢复后按 `paper_id` 重匹配、不触碰 vault、保留外部修改冲突/已删保护；`restart_after_restore_keeps_persisted_rematch_deleted_protection_and_mismatched_vault` 验证重启后与切换 vault 后仍进入 `paused_deleted` 不自动重建。 |
 
 ### 设置与引导（SET）
 
@@ -293,13 +294,13 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | AC-PRIV-04 | Must | 自动化测试通过；真实 Keychain 待验（M-7） | `provider_service.rs`/`platform_privacy.rs`/`security_boundary.rs` 密钥仅经 SecretStore、仅掩码提示、错误信封与设置无明文；真实 Keychain 写入/删除待 M-7。 |
 | AC-PRIV-05 | Must | 十条失败场景自动化通过；打包版自然演练待验（M-9） | 自动化证据：①损坏/伪造 PDF（`library_import.rs`）、②重复导入（`library_import.rs`）、③加密 PDF（`library_import.rs`）、④磁盘写失败（`failure_scenarios.rs` + `platform_privacy.rs` + `backup_restore.rs` 注入）、⑤断网/流中断（`provider_adapters.rs`/`ai_threads.rs`）、⑥401/429/额度（`provider_adapters.rs`/`ai_threads.rs`/`provider_privacy_models.rs`）、⑦vault/文件夹消失（`failure_scenarios.rs`）、⑧笔记外部修改/删除（`obsidian_sync.rs`/`obsidian_templates_conflicts.rs`）、⑨损坏/不兼容备份（`backup_restore.rs`）、⑩迁移失败（`db_migrations.rs`/`fault_injection.rs`）。打包版端到端演练按 M-9 确认。 |
 | AC-PRIV-06 | Must | 自动化通过；人工待验（M-3/M-5） | `provider_adapters.rs` 披露门禁/DeepSeek 警示夹具；`provider_service.rs` 确认版本化/撤销；`readerTranslation.test.tsx`/`readerAi.test.tsx` 未确认云发送先弹披露、上下文预览展示发送范围；真实界面/抓包待 M-3/M-5。 |
-| AC-PERF-01 | Must | 后端/进程通过；GUI 待验（M-2） | release backend init 8.79 ms；release `.app` 到 `app_started` 0.439 s；未测 WebView 可交互，完整 5 次冷启动见 M-2。 |
-| AC-PERF-02 | Must | 通过（release 后端实测） | 20 页 / ≈10 MB PDF 导入 median 39.26 ms / p95 51.94 ms ≤2 s（5 次）。 |
-| AC-PERF-03 | Must | 后端通过；GUI 渲染待验（M-2） | 开卷后端（DB+10 MB PDF 读取+文本模型缓存）median 0.70 ms；PDF.js 首屏渲染 5 次待 M-2。 |
+| AC-PERF-01 | Must | 后端/进程通过；GUI 待验（M-2） | release backend init 2.40 ms；release `.app` 到 `app_started` 0.439 s（ticket 18 基线构建）；未测 WebView 可交互，完整 5 次冷启动见 M-2。 |
+| AC-PERF-02 | Must | 后端合成夹具通过；打包版人工实测待验（M-2） | `acceptance_performance.rs` release 对测试生成的 20 页/≈10 MB 合成 PDF 做后端 `prepare_import`+`import_paper`：median 19.75 ms / p95 25.91 ms（5 次）；该结果不等同于 release 打包 `.app` 中从 GUI 导入真实 PDF 的硬门槛实测，完整 5 次打包版实测见 M-2。 |
+| AC-PERF-03 | Must | 后端通过；GUI 渲染待验（M-2） | 开卷后端（DB+10 MB PDF 读取+文本模型缓存）median 0.59 ms；PDF.js 首屏渲染 5 次待 M-2。 |
 | AC-PERF-04 | Must | 待人工验证（M-2） | 未在自动化中伪造 rAF 帧时序；需打包 `.app` 真实 60 s 滚动采样 p95 ≤16.7 ms/最长停顿 ≤100 ms。 |
-| AC-PERF-05 | Must | 后端/搜索逻辑通过；release 首屏待验（M-2） | 100 Papers release `list_papers`+序列化 median 0.21 ms；100 篇搜索逻辑 median 0.136 ms；完整打包版首屏 5 次与搜索交互待 M-2。 |
-| AC-PERF-06 | Must | 通过（release 临时 vault 实测） | 真实临时 vault + macOS `NSFileCoordinator`：防抖 median 1237.28 ms / p95 1428.38 ms ≤2 s；强制冲刷 median 9.91 ms / p95 23.65 ms ≤1 s。 |
-| AC-PERF-07 | Must | 通过（dev mock 实测；release 剔除 mock） | dev mock：翻译首批 median 0.78 ms ≤1 s；AI 首字 median 0.56 ms ≤300 ms；release gating 确认 mock 编译剔除（符合规格 mock 仅开发构建）。 |
+| AC-PERF-05 | Must | 后端/搜索逻辑通过；release 首屏待验（M-2） | 100 Papers release `list_papers`+序列化 median 0.13 ms；100 篇搜索逻辑 median 0.136 ms；完整打包版首屏 5 次与搜索交互待 M-2。 |
+| AC-PERF-06 | Must | 通过（release 临时 vault 实测） | 真实临时 vault + macOS `NSFileCoordinator`：防抖 median 1221.66 ms / p95 1225.81 ms ≤2 s；强制冲刷 median 6.63 ms / p95 7.70 ms ≤1 s。 |
+| AC-PERF-07 | Must | 通过（dev mock 实测；release 剔除 mock） | dev mock：翻译首批 median 1.10 ms ≤1 s；AI 首字 median 0.72 ms ≤300 ms；release gating 确认 mock 编译剔除（符合规格 mock 仅开发构建）。 |
 | AC-PERF-08 | Should | 部分记录；云端待人工（M-3） | 本地 Ollama 真实模型（qwen3.8:27b-mlx）chat 943.4 ms 成功；真实云端首个译文/AI 首字及本地流式取消 UI 待 M-3/M-10（不阻断）。 |
 
 ### 无障碍与架构（A11Y/ARCH）
@@ -311,7 +312,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | AC-A11Y-03 | Must | 自动化通过；人工待验（M-6） | `onboarding.test.tsx`/`settings.test.tsx`/`library.test.tsx`/`readerAnnotations.test.tsx`/`readerAi.test.tsx` 覆盖 Esc 关闭、焦点恢复、输入框原生撤销不拦截、`⌘Z`/`⇧⌘Z`/`⌘,`；原生控件/文件选择器 Esc 待 M-6/M-8。 |
 | AC-A11Y-04 | Must | 自动化通过；人工待验（M-6） | `useFocusTrap`/`FocusTrap` 测试：向导/元数据/提供删除/缓存清理/备份恢复/整篇确认/删除 Paper（新增）焦点陷阱与恢复；`aria-live="polite"` 保存/结果播报测试；真实 VoiceOver 不作门槛，人工焦点审计 M-6。 |
 | AC-ARCH-01 | Must | 通过（自动化 + 许可检查） | `pnpm check:licenses` 通过；`toolchain.test.ts` 双许可；`THIRD_PARTY_NOTICES.md` + PDF.js LICENSE 嵌入（verify:release）；Cargo/npm SPDX 核对。 |
-| AC-ARCH-02 | Must | 通过（自动化静态 + 打包校验） | `security_boundary.rs` 能力仅 `core:default`+dialog open/save+89 命令 allowlist；`pnpm verify:release` 校验自定义命令/权限/严格 CSP 均嵌入 release 且无宽权限；WebView 无 fs/http/sql；运行时抓包 V 待 M-5。 |
+| AC-ARCH-02 | Must | 通过（自动化静态 + 打包校验） | `security_boundary.rs` 能力仅 `core:default`+dialog open/save+90 命令 allowlist；`pnpm verify:release` 校验自定义命令/权限/严格 CSP 均嵌入 release 且无宽权限；WebView 无 fs/http/sql；运行时抓包 V 待 M-5。 |
 | AC-ARCH-03 | Must | 通过（自动化） | `error_envelope.rs` 封闭 kind 与 tagged camelCase 信封；`library_architecture.rs` 类型化 DTO/`Channel`/`job_id` 取消注册表/`spawn_blocking` 命令边界；`commands/*` 模块审查。 |
 | AC-ARCH-04 | Must | 通过（自动化） | `security_boundary.rs` + `readerArchitecture.test.ts` + 各 Rust 模块集成测试：SQLite/文件/HTTP/Keychain/Obsidian/备份/撤销栈均 Rust；WebView 仅渲染/PDF.js 提取经命令持久化。 |
 | AC-ARCH-05 | Must | 通过（自动化 + 夹具） | `provider_adapters.rs` `ProviderRegistry`/`ChatProvider`/`TranslationProvider`/OpenAI-compatible/Anthropic/Ollama 能力描述符/无静默回退；`provider_service.rs` 配置与密钥边界。 |
@@ -321,7 +322,38 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 
 ## 7. 已知问题 / 限制
 
-- 无未闭阻断/严重/一般自动化缺陷；上述人工验证项（§4）在完成前构成放行阻塞。
+- 代码审查发现的 20 项缺陷及合理代码质量项已在本分支修复并补齐回归测试（见 §8）；未声称「无已知缺陷」。上述人工验证项（§4）在完成前构成放行阻塞。
 - `cargo fmt --check` 在基线代码存在既有格式差异；本 ticket 未做全仓格式化以避免无关 diff。新增/修改的 Rust 测试与示例文件已 `rustfmt --check` 通过。
 - 真实 iCloud vault、真实 Keychain、真实云端 Provider 密钥按任务约束未由自动化触碰；对应结果不由代理代填。
-- 性能实测中 GUI 帧时序与 WKWebView 首屏渲染只由人工 M-2 完成；本记录仅将已实测的 release 后端、release 临时 vault 与 dev mock 数据判为通过/部分通过。
+- 性能实测中 GUI 帧时序与 WKWebView 首屏渲染只由人工 M-2 完成；本记录仅将已实测的 release 后端、release 临时 vault 与 dev mock 数据判为通过/部分通过。AC-PERF-02 与 AC-TXT-02 的前述收紧口径仍然有效。
+- `OLLAMA_NO_CLOUD=1` 是 Ollama 服务端环境变量，应用无法读取/强制设置或验证；应用侧仅限制 Ollama endpoint 为本机并拒绝 `:cloud`/`-cloud` 模型名，界面明确说明该外部限制。
+- 备份命令路径已增加绝对路径、`.zip`、无 `..` 与文件类型约束；尚未实现 Rust 签发的一次性路径能力令牌（WebView 仍受窄 capability allowlist 约束）。
+
+## 8. 代码审查修复复验（ticket 19）
+
+本分支修复了 Standards + Spec 两轴审查发现的全部 20 项 finding 与合理代码质量项，逐项均有回归测试：
+
+1. Provider 测试连接保存在 Keychain 的密钥仅当提交的 Base URL/kind/preset 与已保存配置一致时才复用，否则要求显式新密钥或先保存配置：`provider_privacy_models.rs::saved_key_is_never_sent_to_a_different_unsaved_base_url`。
+2. 撤销创建 Highlight 前捕获完整依赖闭包（Note/AI Excerpts/AI Threads/Messages）并在 redo 原子恢复：`annotations.rs::undoing_highlight_creation_captures_and_redoes_ai_dependency_closure`。
+3. 非正常 finish reason（`length`/`max_tokens` 等）标记 `incomplete` 且不可保存 Excerpt：`ai_excerpts.rs::truncated_answers_are_incomplete_and_cannot_be_saved_as_excerpts`、`provider_adapters.rs::streaming_adapters_preserve_truncation_finish_reasons`。
+4. 翻译响应额外未知 blockId 视为校验失败，按页重试/选区报错：`translation_pipeline.rs::real_parser_treats_extra_unknown_block_id_as_validation_failure_and_retries`、`translation_scope.rs::selection_translation_rejects_extra_unknown_block_id_from_real_parser`。
+5. Obsidian frontmatter 支持 BOM/CRLF、非 ASCII/带空格/引号键并保留额外属性：`obsidian_sync.rs::parses_crlf_bom_frontmatter_and_preserves_non_ascii_and_special_extra_properties`；同时去重 excerpt callout renderer。
+6. 恢复后的重匹配/已删保护持久化到 SQLite，重启或切换 vault 后仍 `paused_deleted` 不自动重建：`backup_obsidian_rematch.rs::restart_after_restore_keeps_persisted_rematch_deleted_protection_and_mismatched_vault`。
+7. 导入复制后重新校验目标 PDF SHA-256，备份恢复交叉校验 `paper_files.sha256`：`library::import::tests::verify_copied_pdf_rejects_tampered_copy_and_size_mismatch`、`backup_restore.rs::prepare_rejects_corrupt_manifest_pdf_db_counts_schema_and_zip_slip_without_touching_library`（新增 DB/PDF SHA 不一致场景）。
+8. 备份恢复 generation 屏障阻止 cancelled/in-flight 翻译或 AI 任务写入恢复后的 DB：`ai_threads.rs::cancelled_inflight_ai_run_cannot_write_stale_rows_after_backup_restore`、`backup_restore.rs::stale_generation_translation_writes_are_rejected_after_restore`。
+9. 恢复后前端在返回文库前重新加载 general/onboarding/providers/Obsidian 设置：`backupRestoreSettings.test.tsx::reloads restored general, onboarding, provider, and Obsidian state before returning to Library`。
+10. 文库元数据编辑/替换 PDF 触发 Obsidian 同步，阅读器卸载等待最终笔记保存后通知/冲刷：`paperInfo.test.tsx`、`library.test.tsx`（替换）、`readerAnnotations.test.tsx::notifies and flushes Obsidian only after the final debounced note save on reader unmount`；Rust 命令 `library_update_metadata`/`library_update_paper_info`/`library_commit_pdf_replacement` 也调用 `notify_change`。
+11. HTTP 400/402/403 配额/计费错误优先按 Quota 分类：`provider_adapters.rs::non_transient_errors_are_classified_and_never_retried`（新增 Anthropic `enforced_spend_limit_reached`/credit balance/billing 场景）。
+12. 实现 `offline` 错误 kind 与 network 区分、AI 抽屉清晰离线状态/保留失败轮手动重试（无后台队列）：`provider_adapters.rs::offline_and_network_transport_failures_stay_distinct`、`ai_threads.rs::offline_failure_keeps_failed_turn_for_manual_retry_without_background_queue`、`readerAi.test.tsx::shows clear offline status and keeps the failed turn for manual retry without a background queue`。
+13. Ollama 请求体显式 `num_ctx=8192`、拒绝云端模型名并界面说明 `OLLAMA_NO_CLOUD=1` 外部限制：`provider_adapters.rs::ollama_translation_uses_v1_chat_completions_without_auth_or_disclosure`、`provider_adapters.rs::ollama_cloud_model_names_are_rejected_before_any_request`、`provider_service.rs::missing_default_is_actionable_and_ollama_requires_opt_in`、`settings.test.tsx`。
+14. Settings Obsidian 显示全局同步状态（文字+图标）与 `立即同步`/`在 Obsidian 中打开`：`obsidian_sync.rs::settings_snapshot_global_sync_status_and_sync_all_respect_protection_rules`、`obsidian.test.tsx::shows global sync status with text+icon and exposes immediate sync / open in Obsidian actions`。
+15. 首次成功提取后回填 `paper_files.page_count`：`text_cache.rs::save_and_load_text_model_uses_sha256_text_cache_path`。
+16. 仅空文库显示引导清单；Obsidian 清单项需显式保存配置：`library.test.tsx::shows the onboarding checklist only for an empty Library and requires explicit Obsidian configuration`、`onboarding.test.tsx`。
+17. 翻译并发优先级：可见页优先并可抢占本地低优先级预取：`translation_pipeline.rs::visible_page_translation_preempts_low_priority_local_prefetch`。
+18. `复制页链接` 改为可用的纯文本页引用（无自定义 URL scheme）：`readerAnnotations.test.tsx`。
+19. release 构建将 `PRPA_LOG_LEVEL` 强制钳制到 info：`logging_privacy.rs::log_level_defaults_to_info_and_clamps_verbose_levels_in_release`，release 测试使用 `cfg!(not(debug_assertions))` 分支验证。
+20. 验收记录证据口径修正：AC-AI-08 补充离线实现/测试；AC-PERF-02 改为后端合成夹具通过、打包版人工待 M-2；AC-TXT-02 标明 JSON 捕获+合成扫描页、真实 PDF 待 M-1。
+
+其他质量项：共享 `ids::validate_paper_id`；去重 OpenAI/Anthropic endpoint helper 与 Obsidian excerpt callout renderer；`libraryStore` 复用 `normalizeBackendError`；移除冗余 `PreparedConfig`/`ModelInfo`/不可达 `PlaceholderSection`；备份命令增加路径约束；缩略图 IPC 改为 base64 字符串（`commands::reader::tests::thumbnail_base64_decoder_rejects_invalid_payloads`、`backend.test.ts`）。
+
+复验结果（`ticket/19-code-review-fixes` worktree，最新代码）：`pnpm test --run` 28 test files / 192 passed；`pnpm build` 通过（208 个 dist 资源）；`cargo clippy --all-targets -- -D warnings` 通过；`cargo test` 260 passed / 0 failed / 3 ignored；`cargo test --release` 251 passed / 0 failed / 3 ignored；`cargo test --release --test fault_injection_gating --test mock_provider_gating` 1+1 passed；`cargo test --release --test acceptance_performance -- --nocapture` 5 passed、`cargo test --test acceptance_performance -- --nocapture` 7 passed；`pnpm check:licenses` 通过（531 Rust + 108 npm 包）；`pnpm tauri build --bundles app` 生成 28.41 MiB `.app`，`pnpm verify:release` 通过（90 个 allowlisted 命令与匹配权限、208 个前端/静态资源、201 个 PDF.js 资源）。

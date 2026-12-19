@@ -8,7 +8,7 @@
 use crate::ai::context::{AiAnchorKind, AiAnchorSnapshot};
 use crate::db::Database;
 use crate::error::AppError;
-use crate::ids::is_uuid_v7;
+use crate::ids::{is_uuid_v7, validate_paper_id};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -76,13 +76,6 @@ pub struct EditAiExcerptRequest {
 pub struct DeleteAiExcerptRequest {
     pub paper_id: String,
     pub excerpt_id: String,
-}
-
-fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
 }
 
 fn validate_excerpt_id(excerpt_id: &str) -> Result<(), AppError> {

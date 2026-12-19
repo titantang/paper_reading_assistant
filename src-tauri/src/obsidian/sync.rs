@@ -7,7 +7,7 @@
 use crate::clock;
 use crate::db::Database;
 use crate::error::{AppError, ErrorKind};
-use crate::ids::is_uuid_v7;
+use crate::ids::validate_paper_id;
 use crate::obsidian::filename;
 use crate::obsidian::render::{
     self, RenderExcerpt, RenderHighlight, RenderInput, RenderOptions, RenderPaper, TemplateOptions,
@@ -152,13 +152,6 @@ struct PaperNoteRow {
     last_synced_at: Option<String>,
     sync_status: String,
     last_error: Option<String>,
-}
-
-fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -554,7 +547,6 @@ pub struct ObsidianService {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     restoring: AtomicBool,
     restore_gate: RwLock<()>,
-    restored_rematch: Mutex<HashSet<String>>,
 }
 
 impl ObsidianService {
@@ -575,7 +567,6 @@ impl ObsidianService {
             locks: Mutex::new(HashMap::new()),
             restoring: AtomicBool::new(false),
             restore_gate: RwLock::new(()),
-            restored_rematch: Mutex::new(HashSet::new()),
         }
     }
 
@@ -610,9 +601,11 @@ impl ObsidianService {
     }
 
     /// Mark every restored Paper Note row for paper_id rematching on its next
-    /// sync. This only updates in-memory state; the vault is never touched.
+    /// sync. The pending set is persisted in SQLite `settings` so a restart
+    /// before the first sync cannot bypass deleted-note/rematch protection.
+    /// The vault is never touched.
     pub fn rematch_after_restore(&self) -> Result<(), AppError> {
-        let ids: Vec<String> = self.db.with_conn(|conn| {
+        self.db.with_conn(|conn| {
             let mut stmt = conn
                 .prepare("SELECT paper_id FROM paper_notes ORDER BY paper_id ASC")
                 .map_err(|e| AppError::from_sqlite("failed to list restored notes", &e))?;
@@ -623,20 +616,41 @@ impl ObsidianService {
             for row in rows {
                 ids.push(row.map_err(|e| AppError::from_sqlite("failed to read restored note", &e))?);
             }
-            Ok(ids)
-        })?;
-        self.restored_rematch
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .extend(ids);
-        Ok(())
+            if ids.is_empty() {
+                crate::settings::delete_key(conn, crate::settings::KEY_OBSIDIAN_RESTORED_REMATCH)?;
+            } else {
+                crate::settings::set_json(
+                    conn,
+                    crate::settings::KEY_OBSIDIAN_RESTORED_REMATCH,
+                    &ids,
+                )?;
+            }
+            Ok(())
+        })
     }
 
-    fn take_restored_rematch(&self, paper_id: &str) -> bool {
-        self.restored_rematch
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(paper_id)
+    fn take_restored_rematch(&self, paper_id: &str) -> Result<bool, AppError> {
+        self.db.with_conn(|conn| {
+            let mut ids: Vec<String> = crate::settings::get_json(
+                conn,
+                crate::settings::KEY_OBSIDIAN_RESTORED_REMATCH,
+            )?
+            .unwrap_or_default();
+            let Some(position) = ids.iter().position(|id| id == paper_id) else {
+                return Ok(false);
+            };
+            ids.remove(position);
+            if ids.is_empty() {
+                crate::settings::delete_key(conn, crate::settings::KEY_OBSIDIAN_RESTORED_REMATCH)?;
+            } else {
+                crate::settings::set_json(
+                    conn,
+                    crate::settings::KEY_OBSIDIAN_RESTORED_REMATCH,
+                    &ids,
+                )?;
+            }
+            Ok(true)
+        })
     }
 
     fn lock_for(&self, key: String) -> Arc<Mutex<()>> {
@@ -687,6 +701,42 @@ impl ObsidianService {
     pub fn settings_snapshot(&self) -> Result<ObsidianSettingsSnapshot, AppError> {
         self.db
             .with_conn(|conn| settings::snapshot_with_home(conn, &self.home))
+    }
+
+    /// Aggregate global sync status across all linked Paper Notes.
+    pub fn global_status(&self) -> Result<settings::ObsidianGlobalSyncStatus, AppError> {
+        let effective = self.effective_settings()?;
+        let validation_result =
+            validation::evaluate_config(&effective.vault_root, &effective.note_folder, None);
+        self.db.with_conn(|conn| {
+            settings::build_global_sync_status(conn, &effective, &validation_result)
+        })
+    }
+
+    /// Manual Settings `立即同步`: sync every linked Paper Note in order under
+    /// normal conflict/deleted/folder-creation protection, then return the
+    /// refreshed aggregate status.
+    pub fn sync_all(
+        &self,
+        confirm_create_folder: bool,
+    ) -> Result<settings::ObsidianGlobalSyncStatus, AppError> {
+        let ids: Vec<String> = self.db.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT paper_id FROM paper_notes ORDER BY paper_id ASC")
+                .map_err(|e| AppError::from_sqlite("failed to list linked notes", &e))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| AppError::from_sqlite("failed to query linked notes", &e))?;
+            let mut ids = Vec::new();
+            for row in rows {
+                ids.push(row.map_err(|e| AppError::from_sqlite("failed to read linked note", &e))?);
+            }
+            Ok(ids)
+        })?;
+        for id in ids {
+            self.sync_now(&id, confirm_create_folder)?;
+        }
+        self.global_status()
     }
 
     pub fn validate_settings(
@@ -1288,7 +1338,7 @@ impl ObsidianService {
     ) -> Result<(), AppError> {
         let vault_root_str = vault_root.to_string_lossy().into_owned();
         let existing_row = self.db.with_conn(|conn| load_row(conn, paper_id))?;
-        if self.take_restored_rematch(paper_id) {
+        if self.take_restored_rematch(paper_id)? {
             if let Some(row) = existing_row.as_ref() {
                 if self.apply_restored_rematch(
                     paper_id,

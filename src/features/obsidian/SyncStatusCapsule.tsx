@@ -3,16 +3,13 @@ import type { Backend } from "../../lib/backend";
 import { FocusTrap } from "../../lib/FocusTrap";
 import { normalizeBackendError } from "../../lib/errors";
 import { useObsidianStore } from "./obsidianStore";
-import type { ConflictResolution, NoteSyncStatus } from "./types";
+import {
+  OBSIDIAN_STATUS_META,
+  type ConflictResolution,
+  type NoteSyncStatus,
+} from "./types";
 
-const STATUS_META: Record<NoteSyncStatus, { label: string; icon: string }> = {
-  pending: { label: "保存中", icon: "◔" },
-  saving: { label: "保存中", icon: "◔" },
-  synced: { label: "已同步", icon: "✓" },
-  error: { label: "失败", icon: "!" },
-  conflict: { label: "冲突", icon: "⚠" },
-  paused_deleted: { label: "暂停-笔记已删除", icon: "⌫" },
-};
+const STATUS_META = OBSIDIAN_STATUS_META;
 
 export const OBSIDIAN_STATUS_POLL_MS = 400;
 

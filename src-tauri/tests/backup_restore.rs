@@ -463,6 +463,52 @@ fn apply_restore_requires_confirmation_replaces_library_and_settings_atomically(
 }
 
 #[test]
+fn stale_generation_translation_writes_are_rejected_after_restore() {
+    use paper_reading_assistant_lib::error::ErrorKind;
+    use paper_reading_assistant_lib::translation::{store_translation, TranslationCacheKey};
+    let _guard = lock_tests();
+    let (dir, state) = temp_state();
+    seed_library(&state);
+    let export_path = dir.path().join("backup.zip");
+    backup::export_backup(&state.db, &state.paths, &export_path).unwrap();
+    let preview = backup::prepare_restore(&state.paths, &export_path).unwrap();
+    let old_generation = state.db.generation();
+
+    backup::apply_restore(&state.db, &state.paths, &preview.staging_id, true).unwrap();
+    assert!(state.db.generation() > old_generation);
+
+    let stale_key = TranslationCacheKey {
+        file_sha256: sha256_hex(PDF_BYTES),
+        block_id: "stale-block".into(),
+        source_text_hash: "stale-source".into(),
+        source_language: "en".into(),
+        target_language: "zh-CN".into(),
+        provider_id: "openai".into(),
+        model_id: "gpt-test".into(),
+        prompt_version: "translation-v1".into(),
+        glossary_version: String::new(),
+    };
+    let err = state
+        .db
+        .with_conn_if_generation(old_generation, |conn| {
+            store_translation(conn, PAPER_ID, 0, &stale_key, "过期的译文")
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled);
+    let count: i64 = state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM translation_entries",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(count, 1, "stale translation row must not be persisted");
+}
+
+#[test]
 fn prepare_rejects_corrupt_manifest_pdf_db_counts_schema_and_zip_slip_without_touching_library() {
     let _guard = lock_tests();
     let (dir, state) = temp_state();
@@ -505,6 +551,36 @@ fn prepare_rejects_corrupt_manifest_pdf_db_counts_schema_and_zip_slip_without_to
     let err = backup::prepare_restore(&state.paths, &corrupt_pdf).unwrap_err();
     assert_eq!(err.kind, paper_reading_assistant_lib::error::ErrorKind::BackupInvalid);
     assert!(err.message.contains("PDF SHA-256"), "{}", err.message);
+    assert_unchanged();
+
+    // 2b) Manifest and staged PDF agree with each other but disagree with the
+    // DB paper_files.sha256 row.
+    let db_mismatch = dir.path().join("db-pdf-sha-mismatch.zip");
+    let staged_manifest: serde_json::Value =
+        serde_json::from_slice(read_zip_entries(&good_zip).get("manifest.json").unwrap()).unwrap();
+    rewrite_zip(&good_zip, &db_mismatch, |mut entries| {
+        let replacement = b"%PDF-1.7 different backup bytes".to_vec();
+        let replacement_sha = sha256_hex(&replacement);
+        entries.insert(
+            format!("library/pdfs/{PAPER_ID}.pdf"),
+            replacement.clone(),
+        );
+        let mut manifest = staged_manifest.clone();
+        manifest["pdfs"][0]["sha256"] = serde_json::Value::String(replacement_sha);
+        manifest["pdfs"][0]["byteSize"] = serde_json::Value::from(replacement.len() as u64);
+        entries.insert(
+            "manifest.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        entries
+    });
+    let err = backup::prepare_restore(&state.paths, &db_mismatch).unwrap_err();
+    assert_eq!(err.kind, paper_reading_assistant_lib::error::ErrorKind::BackupInvalid);
+    assert!(
+        err.message.contains("paper_files") || err.message.contains("数据库"),
+        "{}",
+        err.message
+    );
     assert_unchanged();
 
     // 3) Corrupt DB even when manifest checksum/size are updated to match so

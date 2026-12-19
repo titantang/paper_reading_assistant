@@ -16,6 +16,7 @@ use serde::Serialize;
 pub const KEY_PROVIDERS: &str = "providers";
 pub const KEY_TASK_DEFAULTS: &str = "taskDefaults";
 pub const KEY_PRIVACY_ACKNOWLEDGEMENTS: &str = "privacyAcknowledgements";
+pub const KEY_OBSIDIAN_RESTORED_REMATCH: &str = "obsidianRestoredRematch";
 
 /// Read and parse a settings value. Malformed stored JSON is classified as a
 /// database error without echoing the stored content.

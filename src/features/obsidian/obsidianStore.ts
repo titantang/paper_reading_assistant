@@ -7,6 +7,7 @@ import {
 import type {
   ConflictResolution,
   ObsidianConflictResolutionResult,
+  ObsidianGlobalSyncStatus,
   ObsidianNoteStatus,
   ObsidianOpenResult,
   ObsidianSettingsInput,
@@ -59,6 +60,10 @@ interface ObsidianStore {
     paperId: string,
     confirmCreateFolder?: boolean,
   ) => Promise<ObsidianNoteStatus | null>;
+  syncAll: (
+    backend: Backend | undefined,
+    confirmCreateFolder?: boolean,
+  ) => Promise<ObsidianGlobalSyncStatus | null>;
   recreateNote: (
     backend: Backend | undefined,
     paperId: string,
@@ -280,6 +285,33 @@ export const useObsidianStore = create<ObsidianStore>((set, get) => ({
         statuses: { ...state.statuses, [paperId]: failed },
       }));
       return failed;
+    }
+  },
+  syncAll: async (backend = tauriBackend, confirmCreateFolder = false) => {
+    try {
+      const globalSync = await backend.obsidianSyncAll(confirmCreateFolder);
+      set((state) => ({
+        settings: state.settings
+          ? {
+              ...state.settings,
+              linkedNoteCount: globalSync.linkedNoteCount,
+              globalSync,
+            }
+          : state.settings,
+        settingsStatus: "ready",
+        settingsError: null,
+      }));
+      return globalSync;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      set({
+        feedback: {
+          state: "error",
+          message: envelope.message,
+          error: envelope,
+        },
+      });
+      return null;
     }
   },
   recreateNote: async (backend = tauriBackend, paperId) => {

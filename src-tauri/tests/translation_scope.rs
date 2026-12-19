@@ -695,6 +695,86 @@ async fn selection_translation_is_transient_and_never_writes_cache_or_page_text(
 }
 
 #[tokio::test]
+async fn selection_translation_rejects_extra_unknown_block_id_from_real_parser() {
+    let (_dir, state) = temp_state();
+    seed_paper(&state);
+    let server = MockHttpServer::start(|req, _index| {
+        assert_eq!(req.path, "/v1/chat/completions");
+        let content = json!({
+            "translations": [
+                { "id": "selection", "text": "选区译文" },
+                { "id": "extra-unknown", "text": "多余项" }
+            ]
+        })
+        .to_string();
+        MockResponse::json(
+            200,
+            json!({
+                "choices": [{
+                    "message": { "content": content },
+                    "finish_reason": "stop"
+                }],
+                "usage": { "prompt_tokens": 12, "completion_tokens": 6 }
+            }),
+        )
+    });
+    state
+        .db
+        .with_conn(|conn| {
+            service::save_key(
+                conn,
+                state.secrets.as_ref(),
+                ProviderSaveKeyInput {
+                    config: ProviderConfigInput {
+                        id: Some("openai".into()),
+                        preset: Some(ProviderPreset::OpenAi),
+                        kind: ProviderKind::OpenAiCompatible,
+                        label: "OpenAI".into(),
+                        base_url: server.base_url(),
+                        enabled: None,
+                    },
+                    api_key: "sk-test-cloud-1234".into(),
+                },
+            )?;
+            service::acknowledge_disclosure(conn, "openai")?;
+            service::set_task_default(
+                conn,
+                SetTaskDefaultInput {
+                    task: TaskSlot::Translation,
+                    default: Some(TaskDefault {
+                        provider_id: "openai".into(),
+                        model: "gpt-6-luna".into(),
+                    }),
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let err = selection::translate_selection(
+        &state.db,
+        state.secrets.as_ref(),
+        state.providers.as_ref(),
+        TranslateSelectionRequest {
+            paper_id: PAPER_ID.into(),
+            text: "Attention is all you need.".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::ProviderRequest);
+    assert_eq!(err.retryable, Some(false));
+    assert_eq!(err.action.as_deref(), Some("retry"));
+    assert!(
+        err.message.contains("未知") || err.message.contains("extra-unknown"),
+        "unexpected selection error: {}",
+        err.message
+    );
+    assert_eq!(server.request_count(), 1);
+    assert_eq!(translation_entry_count(&state), 0);
+}
+
+#[tokio::test]
 async fn selection_translation_respects_privacy_gate_and_never_auto_switches_on_cloud_failure() {
     let (_dir, state) = temp_state();
     seed_paper(&state);

@@ -47,6 +47,22 @@ export interface ObsidianTemplateOptionsUpdateResult {
   message: string;
 }
 
+export interface ObsidianGlobalSyncStatus {
+  status: NoteSyncStatus;
+  linkedNoteCount: number;
+  syncedCount: number;
+  pendingCount: number;
+  errorCount: number;
+  conflictCount: number;
+  pausedDeletedCount: number;
+  lastSyncedAt: string | null;
+  errorMessage: string | null;
+  primaryPaperId: string | null;
+  primaryNoteRelativePath: string | null;
+  canOpenInObsidian: boolean;
+  needsFolderCreation: boolean;
+}
+
 export interface ObsidianSettingsSnapshot {
   vaultRoot: string;
   vaultName: string;
@@ -55,6 +71,8 @@ export interface ObsidianSettingsSnapshot {
   validation: ObsidianValidation;
   templateOptions: ObsidianTemplateOptions;
   linkedNoteCount: number;
+  globalSync: ObsidianGlobalSyncStatus;
+  configured: boolean;
 }
 
 export interface ObsidianSettingsInput {
@@ -69,6 +87,18 @@ export type NoteSyncStatus =
   | "error"
   | "conflict"
   | "paused_deleted";
+
+export const OBSIDIAN_STATUS_META: Record<
+  NoteSyncStatus,
+  { label: string; icon: string }
+> = {
+  pending: { label: "保存中", icon: "◔" },
+  saving: { label: "保存中", icon: "◔" },
+  synced: { label: "已同步", icon: "✓" },
+  error: { label: "失败", icon: "!" },
+  conflict: { label: "冲突", icon: "⚠" },
+  paused_deleted: { label: "暂停-笔记已删除", icon: "⌫" },
+};
 
 export interface ObsidianNoteStatus {
   paperId: string;

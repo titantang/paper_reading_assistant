@@ -97,6 +97,7 @@ fn main() {
             "obsidian_notify_change",
             "obsidian_flush",
             "obsidian_sync_now",
+            "obsidian_sync_all",
             "obsidian_recreate_note",
             "obsidian_template_preview",
             "obsidian_template_options_update",

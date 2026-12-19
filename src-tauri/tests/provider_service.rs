@@ -366,6 +366,38 @@ fn missing_default_is_actionable_and_ollama_requires_opt_in() {
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Validation);
     assert_eq!(err.action.as_deref(), Some("open_settings:providers"));
+
+    // Local Ollama defaults reject cloud-tagged model names outright.
+    db.with_conn(|conn| {
+        service::save_config(
+            conn,
+            ProviderConfigInput {
+                id: Some("ollama".into()),
+                preset: Some(ProviderPreset::Ollama),
+                kind: ProviderKind::Ollama,
+                label: "Ollama（本地）".into(),
+                base_url: "http://127.0.0.1:11434".into(),
+                enabled: Some(true),
+            },
+        )
+    })
+    .unwrap();
+    let err = db
+        .with_conn(|conn| {
+            service::set_task_default(
+                conn,
+                SetTaskDefaultInput {
+                    task: TaskSlot::Translation,
+                    default: Some(paper_reading_assistant_lib::providers::types::TaskDefault {
+                        provider_id: "ollama".into(),
+                        model: "gpt-oss:120b-cloud".into(),
+                    }),
+                },
+            )
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Validation);
+    assert_eq!(err.field.as_deref(), Some("model"));
 }
 
 #[test]

@@ -157,6 +157,12 @@ pub fn import_paper(
                 .with_field("sourcePath"),
         );
     }
+    // Re-hash the copied file itself: protects against a source file swapped
+    // between inspection and copy (TOCTOU) before any DB row is written.
+    if let Err(err) = verify_copied_pdf(&target_path, &inspected.sha256, inspected.byte_size) {
+        let _ = std::fs::remove_file(&target_path);
+        return Err(err);
+    }
 
     let paper = PaperSummary {
         id: paper_id.clone(),
@@ -200,6 +206,30 @@ pub fn import_paper(
             Err(err)
         }
     }
+}
+
+/// Re-verify the atomically copied PDF before it is linked from SQLite.
+pub(crate) fn verify_copied_pdf(
+    path: &Path,
+    expected_sha256: &str,
+    expected_byte_size: u64,
+) -> Result<(), AppError> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|err| AppError::from_io("无法读取已复制的 PDF 文件", &err))?;
+    if !metadata.is_file() || metadata.len() != expected_byte_size {
+        return Err(
+            AppError::validation("PDF 文件在导入过程中发生了变化，请重新选择文件")
+                .with_field("sourcePath"),
+        );
+    }
+    let actual_sha = sha256_file(path)?;
+    if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
+        return Err(
+            AppError::validation("PDF 文件在导入过程中发生了变化，请重新选择文件")
+                .with_field("sourcePath"),
+        );
+    }
+    Ok(())
 }
 
 fn insert_imported_paper(
@@ -508,4 +538,34 @@ pub(crate) fn sha256_file(source_path: &Path) -> Result<String, AppError> {
         let _ = write!(&mut hex, "{byte:02x}");
     }
     Ok(hex)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_copied_pdf_rejects_tampered_copy_and_size_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("copied.pdf");
+        let bytes = b"%PDF-1.7 original bytes";
+        std::fs::write(&target, bytes).unwrap();
+        let expected_sha = sha256_file(&target).unwrap();
+
+        verify_copied_pdf(&target, &expected_sha, bytes.len() as u64).unwrap();
+
+        // Same size, different content (the realistic TOCTOU swap).
+        let mut tampered = bytes.to_vec();
+        tampered[0] = b'X';
+        std::fs::write(&target, &tampered).unwrap();
+        let err = verify_copied_pdf(&target, &expected_sha, bytes.len() as u64).unwrap_err();
+        assert_eq!(err.kind, crate::error::ErrorKind::Validation);
+        assert_eq!(err.field.as_deref(), Some("sourcePath"));
+
+        // Different size is also rejected.
+        std::fs::write(&target, b"%PDF-1.7 short").unwrap();
+        let err = verify_copied_pdf(&target, &expected_sha, bytes.len() as u64).unwrap_err();
+        assert_eq!(err.kind, crate::error::ErrorKind::Validation);
+        assert_eq!(err.field.as_deref(), Some("sourcePath"));
+    }
 }

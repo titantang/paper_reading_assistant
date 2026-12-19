@@ -1,9 +1,15 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { makeBackend } from "../../test/backendFixtures";
+import {
+  makeBackend,
+  makeGeneralSettings,
+  makeOnboardingState,
+  makeSnapshot,
+} from "../../test/backendFixtures";
 import { useLibraryStore } from "../library/libraryStore";
 import { useObsidianStore } from "../obsidian/obsidianStore";
+import { useOnboardingStore } from "../onboarding/onboardingStore";
 import { useNavigationStore } from "./navigationStore";
 import { SettingsView } from "./SettingsView";
 import { useSettingsStore } from "./settingsStore";
@@ -19,6 +25,7 @@ function resetStores() {
   useNavigationStore.getState().reset();
   useSettingsStore.getState().reset();
   useObsidianStore.getState().reset();
+  useOnboardingStore.getState().reset();
 }
 
 const counts: BackupSummaryCounts = {
@@ -249,6 +256,105 @@ describe("Backup & restore settings", () => {
     expect(useLibraryStore.getState().notice).toContain("已从备份恢复");
     expect(useLibraryStore.getState().notice).toContain("3 篇论文");
     await waitFor(() => expect(listLibrary).toHaveBeenCalled());
+  });
+
+  it("reloads restored general, onboarding, provider, and Obsidian state before returning to Library", async () => {
+    const user = userEvent.setup();
+    const restoredGeneral = makeGeneralSettings({
+      targetLanguage: "ja",
+      explanationLanguage: "en",
+      customInstructions: "恢复后的指令",
+      autoTranslateCurrentPage: true,
+    });
+    const restoredSnapshot = makeSnapshot();
+    restoredSnapshot.providers[0] = {
+      ...restoredSnapshot.providers[0],
+      label: "Restored OpenAI",
+    };
+    const settingsGetGeneral = vi.fn().mockResolvedValue(restoredGeneral);
+    const settingsGetOnboarding = vi
+      .fn()
+      .mockResolvedValue(makeOnboardingState({ wizardCompleted: true }));
+    const providersSnapshot = vi.fn().mockResolvedValue(restoredSnapshot);
+    const obsidianSettingsGet = vi.fn().mockResolvedValue({
+      vaultRoot: "/tmp/restored-vault",
+      vaultName: "restored-vault",
+      noteFolder: "Papers",
+      registeredVaults: [],
+      validation: {
+        status: "valid",
+        ok: true,
+        message: "Vault 与目标文件夹有效",
+        icon: "check",
+        canonicalVaultRoot: "/tmp/restored-vault",
+        vaultName: "restored-vault",
+        folderExists: true,
+        sampleNotePath: "Papers/sample.md",
+      },
+      templateOptions: {
+        titleLanguage: "zh",
+        includeTranslationSnapshot: true,
+        extraTags: ["paper-reading"],
+      },
+      linkedNoteCount: 0,
+      globalSync: {
+        status: "pending",
+        linkedNoteCount: 0,
+        syncedCount: 0,
+        pendingCount: 0,
+        errorCount: 0,
+        conflictCount: 0,
+        pausedDeletedCount: 0,
+        lastSyncedAt: null,
+        errorMessage: null,
+        primaryPaperId: null,
+        primaryNoteRelativePath: null,
+        canOpenInObsidian: false,
+        needsFolderCreation: false,
+      },
+      configured: true,
+    });
+    const backend = makeBackend({
+      backupPickRestoreZip: vi.fn().mockResolvedValue("/Users/test/backup.zip"),
+      backupPrepareRestore: vi.fn().mockResolvedValue(makePreview()),
+      backupApplyRestore: vi.fn().mockResolvedValue(makeRestoreResult()),
+      listLibrary: vi.fn().mockResolvedValue({ papers: [] }),
+      settingsGetGeneral,
+      settingsGetOnboarding,
+      providersSnapshot,
+      obsidianSettingsGet,
+    });
+    await openBackupSection(backend);
+
+    await user.click(screen.getByRole("button", { name: "从备份恢复" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "确认从备份恢复",
+    });
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: "我了解将替换当前本地文库与设置",
+      }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "替换当前文库" }),
+    );
+    await waitFor(() => {
+      expect(useNavigationStore.getState().view).toBe("library");
+    });
+    expect(settingsGetGeneral.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(settingsGetOnboarding.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(providersSnapshot.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(obsidianSettingsGet).toHaveBeenCalledWith();
+    const settings = useSettingsStore.getState();
+    expect(settings.general?.targetLanguage).toBe("ja");
+    expect(settings.general?.explanationLanguage).toBe("en");
+    expect(settings.general?.customInstructions).toBe("恢复后的指令");
+    expect(settings.general?.autoTranslateCurrentPage).toBe(true);
+    expect(settings.snapshot?.providers[0].label).toBe("Restored OpenAI");
+    expect(useOnboardingStore.getState().wizardCompleted).toBe(true);
+    expect(useObsidianStore.getState().settings?.vaultName).toBe(
+      "restored-vault",
+    );
   });
 
   it("rejects an invalid backup with a classified reason, leaves dialog closed, and allows retry", async () => {

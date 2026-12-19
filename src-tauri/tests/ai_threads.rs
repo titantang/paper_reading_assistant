@@ -1,5 +1,8 @@
 use async_trait::async_trait;
 use paper_reading_assistant_lib::ai::context::AiAnchorInput;
+use paper_reading_assistant_lib::backup;
+use sha2::{Digest, Sha256};
+use std::fs;
 use paper_reading_assistant_lib::ai::service::{
     self as ai_service, AiAskRequest, AiCreateThreadRequest, AiEvent, AiRegenerateRequest, AiSetThreadModelRequest,
     AiStreamExecutor,
@@ -751,6 +754,205 @@ async fn cloud_disclosure_and_missing_model_are_gated_before_rows_or_provider_ca
     .unwrap();
     assert_eq!(prepared.provider_id, "openai");
     assert_eq!(prepared.model, "gpt-explain");
+}
+
+#[tokio::test]
+async fn offline_failure_keeps_failed_turn_for_manual_retry_without_background_queue() {
+    let (_dir, state) = temp_state();
+    seed_paper(&state, PAPER_ID, "Attention Is All You Need");
+    seed_text_model(&state);
+    configure_local(&state);
+    let executor = TestExecutor::new(vec![
+        Script::FailBefore(
+            AppError::offline("Provider ollama 当前离线或网络不可达（请检查网络连接后手动重试）")
+                .with_provider("ollama")
+                .with_retryable(true)
+                .with_action("retry"),
+        ),
+        Script::Success {
+            deltas: vec!["手动重试成功".into()],
+            usage: TokenUsage {
+                input_tokens: Some(4),
+                output_tokens: Some(3),
+            },
+        },
+    ]);
+    let (failed, _events) = run_ask(
+        &state,
+        Arc::clone(&executor),
+        AiAskRequest {
+            paper_id: PAPER_ID.into(),
+            thread_id: None,
+            anchor: Some(selection_anchor()),
+            question: "请解释".into(),
+            provider_id: None,
+            model: None,
+        },
+    )
+    .await;
+    assert_eq!(failed.assistant_message.status, "failed");
+    assert_eq!(failed.assistant_message.content_markdown, "");
+    let error = failed.assistant_message.error.as_ref().unwrap();
+    assert_eq!(error.kind, ErrorKind::Offline);
+    assert_eq!(error.action.as_deref(), Some("retry"));
+    assert_eq!(executor.call_count(), 1, "no automatic background retry/queue");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(executor.call_count(), 1);
+    // The failed user+assistant turn remains in persisted chat history.
+    let detail =
+        ai_service::thread_detail(&state.db, &failed.thread.id).unwrap();
+    assert_eq!(detail.messages.len(), 2);
+    assert_eq!(detail.messages[1].status, "failed");
+    assert_eq!(
+        detail.messages[1].error.as_ref().unwrap().kind,
+        ErrorKind::Offline
+    );
+
+    // Explicit manual regenerate is the only way to retry.
+    let (retried, _events) = run_regenerate(
+        &state,
+        Arc::clone(&executor),
+        AiRegenerateRequest {
+            paper_id: PAPER_ID.into(),
+            assistant_message_id: failed.assistant_message.id.clone(),
+        },
+    )
+    .await;
+    assert_eq!(retried.assistant_message.status, "complete");
+    assert_eq!(retried.assistant_message.content_markdown, "手动重试成功");
+    assert_eq!(executor.call_count(), 2);
+}
+
+struct BlockingExecutor {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl AiStreamExecutor for BlockingExecutor {
+    async fn stream_chat(
+        &self,
+        request: ChatRequest,
+        on_delta: &mut (dyn FnMut(String) + Send),
+        _cancel: CancellationToken,
+    ) -> Result<StreamOutcome, AppError> {
+        self.started.notify_one();
+        self.release.notified().await;
+        on_delta("STALE ANSWER".into());
+        Ok(StreamOutcome {
+            model: Some(request.model.clone()),
+            text: "STALE ANSWER".into(),
+            usage: TokenUsage {
+                input_tokens: Some(10),
+                output_tokens: Some(4),
+            },
+            finish_reason: Some("stop".into()),
+        })
+    }
+}
+
+#[tokio::test]
+async fn cancelled_inflight_ai_run_cannot_write_stale_rows_after_backup_restore() {
+    let (dir, state) = temp_state();
+    seed_paper(&state, PAPER_ID, "Attention Is All You Need");
+    seed_text_model(&state);
+    configure_local(&state);
+    let prepared = ai_service::prepare_ask(
+        &state.db,
+        &state.paths,
+        state.secrets.as_ref(),
+        state.providers.as_ref(),
+        &AiAskRequest {
+            paper_id: PAPER_ID.into(),
+            thread_id: None,
+            anchor: Some(selection_anchor()),
+            question: "请解释".into(),
+            provider_id: None,
+            model: None,
+        },
+    )
+    .unwrap();
+    let assistant_id = prepared.assistant_message_id.clone();
+    let thread_id = prepared.thread_id.clone();
+
+    // Make the Library PDF match its paper_files sha so backup export/restore
+    // validation accepts it (the in-flight run no longer needs the text cache).
+    let pdf_bytes = b"%PDF-1.7 restore barrier test bytes";
+    let digest = Sha256::digest(pdf_bytes);
+    let mut pdf_sha = String::new();
+    for byte in digest {
+        use std::fmt::Write as _;
+        write!(&mut pdf_sha, "{byte:02x}").unwrap();
+    }
+    fs::create_dir_all(state.paths.pdfs_dir()).unwrap();
+    fs::write(
+        state.paths.pdfs_dir().join(format!("{PAPER_ID}.pdf")),
+        pdf_bytes,
+    )
+    .unwrap();
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE paper_files SET sha256 = ?1 WHERE paper_id = ?2",
+                params![pdf_sha, PAPER_ID],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let backup_zip = dir.path().join("pre-run-backup.zip");
+    backup::export_backup(&state.db, &state.paths, &backup_zip).unwrap();
+    let preview = backup::prepare_restore(&state.paths, &backup_zip).unwrap();
+
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let executor = Arc::new(BlockingExecutor {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+    });
+    let sink: ai_service::AiEventSink = Arc::new(|_| {});
+    let db = Arc::clone(&state.db);
+    let jobs = Arc::clone(&state.jobs);
+    let run = tokio::spawn(async move {
+        ai_service::execute_ai_run(prepared, jobs, db, executor, sink).await
+    });
+    started.notified().await;
+
+    // Restore swaps the DB while the run is in flight; the generation barrier
+    // must reject the stale finalize write after the executor returns.
+    state
+        .apply_backup_restore(&preview.staging_id, true)
+        .unwrap();
+    release.notify_one();
+    let result = run.await.unwrap();
+    let err = result.expect_err("stale AI run must be rejected after restore");
+    assert_eq!(err.kind, ErrorKind::Cancelled);
+
+    let (content, status): (String, String) = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT content_markdown, status FROM ai_messages WHERE id = ?1",
+                params![assistant_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(AppError::from)
+        })
+        .unwrap();
+    assert_eq!(content, "", "stale answer must not land in restored DB");
+    assert_eq!(status, "incomplete");
+    let thread_exists: i64 = state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM ai_threads WHERE id = ?1",
+                params![thread_id],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(thread_exists, 1);
 }
 
 #[tokio::test]

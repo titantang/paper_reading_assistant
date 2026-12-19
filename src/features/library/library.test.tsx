@@ -5,7 +5,15 @@ import { App } from "../../App";
 import type { ImportDraft, PaperSummary, ReplacementDraft } from "./types";
 import type { DocumentTextModel } from "../reader/text/types";
 import { useLibraryStore } from "./libraryStore";
-import { makeBackend } from "../../test/backendFixtures";
+import {
+  makeBackend,
+  makeObsidianSettingsSnapshot,
+  makeObsidianValidation,
+} from "../../test/backendFixtures";
+import { useNavigationStore } from "../settings/navigationStore";
+import { useSettingsStore } from "../settings/settingsStore";
+import { useObsidianStore } from "../obsidian/obsidianStore";
+import { useOnboardingStore } from "../onboarding/onboardingStore";
 
 const { extractReplacementArtifacts } = vi.hoisted(() => ({
   extractReplacementArtifacts: vi.fn(),
@@ -93,6 +101,82 @@ describe("Library startup and list", () => {
     expect(screen.getByText("配置翻译")).toBeInTheDocument();
     expect(screen.getByText("配置 AI 解释")).toBeInTheDocument();
     expect(screen.getByText("连接 Obsidian")).toBeInTheDocument();
+  });
+
+  it("shows the onboarding checklist only for an empty Library and requires explicit Obsidian configuration", async () => {
+    const resetAll = () => {
+      useLibraryStore.getState().reset();
+      useNavigationStore.getState().reset();
+      useSettingsStore.getState().reset();
+      useObsidianStore.getState().reset();
+      useOnboardingStore.getState().reset();
+    };
+    resetAll();
+    const nonEmpty = render(
+      <App
+        backend={makeBackend({
+          listLibrary: vi.fn().mockResolvedValue({ papers: [makePaper()] }),
+          obsidianSettingsGet: vi.fn().mockResolvedValue(
+            makeObsidianSettingsSnapshot({ configured: false }),
+          ),
+        })}
+      />,
+    );
+    await screen.findByText("1 篇论文");
+    expect(
+      screen.queryByRole("region", { name: "开始使用引导清单" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("开始使用")).not.toBeInTheDocument();
+    nonEmpty.unmount();
+
+    resetAll();
+    const unconfigured = render(
+      <App
+        backend={makeBackend({
+          listLibrary: vi.fn().mockResolvedValue({ papers: [] }),
+          obsidianSettingsGet: vi.fn().mockResolvedValue(
+            makeObsidianSettingsSnapshot({
+              configured: false,
+              validation: makeObsidianValidation({ ok: true, status: "valid" }),
+            }),
+          ),
+        })}
+      />,
+    );
+    const checklist = await screen.findByRole("region", {
+      name: "开始使用引导清单",
+    });
+    await waitFor(() =>
+      expect(
+        within(checklist).getByRole("button", { name: "连接 Obsidian" }),
+      ).toHaveAttribute("data-complete", "false"),
+    );
+    unconfigured.unmount();
+
+    resetAll();
+    render(
+      <App
+        backend={makeBackend({
+          listLibrary: vi.fn().mockResolvedValue({ papers: [] }),
+          obsidianSettingsGet: vi.fn().mockResolvedValue(
+            makeObsidianSettingsSnapshot({
+              configured: true,
+              validation: makeObsidianValidation({ ok: true, status: "valid" }),
+            }),
+          ),
+        })}
+      />,
+    );
+    const checklistConfigured = await screen.findByRole("region", {
+      name: "开始使用引导清单",
+    });
+    await waitFor(() =>
+      expect(
+        within(checklistConfigured).getByRole("button", {
+          name: "连接 Obsidian",
+        }),
+      ).toHaveAttribute("data-complete", "true"),
+    );
   });
 
   it("renders Paper summaries returned over IPC", async () => {
@@ -340,6 +424,19 @@ describe("Library replace PDF and delete Paper", () => {
         "已替换 PDF；1 条高亮无法重锚，已标记为 Orphaned Highlight（孤立高亮），可在阅读器中检查或手动删除",
     });
     const saveThumbnail = vi.fn().mockResolvedValue(undefined);
+    const obsidianNotifyChange = vi.fn().mockResolvedValue({
+      paperId: original.id,
+      status: "saving",
+      vaultName: "titan",
+      vaultRoot: "/tmp/vault",
+      noteFolder: "3.Resources/Papers",
+      noteRelativePath: null,
+      lastSyncedAt: null,
+      errorMessage: null,
+      needsFolderCreation: false,
+      canOpenInObsidian: false,
+      manualMergePaused: false,
+    });
     extractReplacementArtifacts.mockResolvedValue({
       model: replacementModel,
       thumbnail: new Uint8Array([9, 9]),
@@ -351,6 +448,7 @@ describe("Library replace PDF and delete Paper", () => {
       loadStagedPdfBytes,
       commitPdfReplacement,
       saveThumbnail,
+      obsidianNotifyChange,
     });
     render(<App backend={backend} />);
     await screen.findByText("1 篇论文");
@@ -376,6 +474,9 @@ describe("Library replace PDF and delete Paper", () => {
     expect(saveThumbnail).toHaveBeenCalledWith(original.id, new Uint8Array([9, 9]));
     expect(await screen.findByText(/Orphaned Highlight/)).toBeInTheDocument();
     expect(screen.queryByText("正在替换…")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(obsidianNotifyChange).toHaveBeenCalledWith(original.id),
+    );
   });
 
   it("cancels a staged replacement and preserves the Paper when extraction fails", async () => {

@@ -152,6 +152,20 @@ fn save_and_load_text_model_uses_sha256_text_cache_path() {
         .expect("cached model");
     assert_eq!(loaded, model);
 
+    // First successful extraction backfills paper_files.page_count.
+    let page_count: Option<i64> = state
+        .db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT page_count FROM paper_files WHERE paper_id = ?1",
+                [&paper.id],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .unwrap();
+    assert_eq!(page_count, Some(2));
+
     // Atomic write leaves no hidden temp files next to the cache entry.
     let leftovers: Vec<_> = fs::read_dir(state.paths.text_cache_dir())
         .unwrap()

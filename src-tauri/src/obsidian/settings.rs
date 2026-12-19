@@ -4,7 +4,7 @@
 
 use crate::error::AppError;
 use crate::obsidian::render::TemplateOptions;
-use crate::obsidian::validation::{self, ObsidianValidation, ValidationStatus};
+use crate::obsidian::validation::{self, ObsidianValidation};
 use crate::settings;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,26 @@ pub struct RegisteredVault {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ObsidianGlobalSyncStatus {
+    /// Same status vocabulary as the reader sync capsule:
+    /// `pending|synced|error|conflict|paused_deleted`.
+    pub status: String,
+    pub linked_note_count: u32,
+    pub synced_count: u32,
+    pub pending_count: u32,
+    pub error_count: u32,
+    pub conflict_count: u32,
+    pub paused_deleted_count: u32,
+    pub last_synced_at: Option<String>,
+    pub error_message: Option<String>,
+    pub primary_paper_id: Option<String>,
+    pub primary_note_relative_path: Option<String>,
+    pub can_open_in_obsidian: bool,
+    pub needs_folder_creation: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ObsidianSettingsSnapshot {
     pub vault_root: String,
     pub vault_name: String,
@@ -51,6 +71,10 @@ pub struct ObsidianSettingsSnapshot {
     pub validation: ObsidianValidation,
     pub template_options: TemplateOptions,
     pub linked_note_count: u32,
+    pub global_sync: ObsidianGlobalSyncStatus,
+    /// True only when the user explicitly saved Obsidian vault/folder
+    /// settings; the valid default titan path alone does not count.
+    pub configured: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -222,10 +246,173 @@ fn same_vault_path(a: &str, b: &str) -> bool {
     normalize(a) == normalize(b)
 }
 
+fn stored_note_in_folder(relative: &str, folder_relative: &str) -> bool {
+    if relative.starts_with('/') || relative.contains('\u{0}') || relative.contains('\\') {
+        return false;
+    }
+    let segments: Vec<&str> = relative.split('/').collect();
+    if segments
+        .iter()
+        .any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
+    {
+        return false;
+    }
+    Path::new(relative)
+        .parent()
+        .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+        .trim_matches('/')
+        == folder_relative
+}
+
+/// Aggregate sync status across all linked Paper Notes for Settings. Uses the
+/// same status vocabulary as the reader sync capsule.
+pub fn build_global_sync_status(
+    conn: &Connection,
+    effective: &EffectiveObsidianSettings,
+    validation_result: &ObsidianValidation,
+) -> Result<ObsidianGlobalSyncStatus, AppError> {
+    struct Row {
+        paper_id: String,
+        note_relative_path: String,
+        last_synced_at: Option<String>,
+        sync_status: String,
+        last_error: Option<String>,
+        vault_root: String,
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT paper_id, note_relative_path, last_synced_at, sync_status, last_error, vault_root
+             FROM paper_notes
+             ORDER BY COALESCE(last_synced_at, '') DESC, paper_id ASC",
+        )
+        .map_err(|e| AppError::from_sqlite("failed to prepare global sync status query", &e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(Row {
+                paper_id: row.get(0)?,
+                note_relative_path: row.get(1)?,
+                last_synced_at: row.get(2)?,
+                sync_status: row.get(3)?,
+                last_error: row.get(4)?,
+                vault_root: row.get(5)?,
+            })
+        })
+        .map_err(|e| AppError::from_sqlite("failed to query global sync status", &e))?;
+    let mut rows_vec = Vec::new();
+    for row in rows {
+        rows_vec.push(row.map_err(|e| AppError::from_sqlite("failed to read global sync row", &e))?);
+    }
+
+    let mut synced_count = 0u32;
+    let mut pending_count = 0u32;
+    let mut error_count = 0u32;
+    let mut conflict_count = 0u32;
+    let mut paused_deleted_count = 0u32;
+    let mut last_synced_at: Option<String> = None;
+    let mut conflict_error: Option<String> = None;
+    let mut deleted_error: Option<String> = None;
+    let mut row_error: Option<String> = None;
+    let folder_relative = validation::normalize_relative_folder(&effective.note_folder).ok();
+    let canonical_vault = validation_result.canonical_vault_root.as_deref();
+    let mut primary: Option<(String, String)> = None;
+
+    for row in &rows_vec {
+        match row.sync_status.as_str() {
+            "synced" => synced_count += 1,
+            "error" => {
+                error_count += 1;
+                if row_error.is_none() {
+                    row_error = row.last_error.clone();
+                }
+            }
+            "conflict" => {
+                conflict_count += 1;
+                if conflict_error.is_none() {
+                    conflict_error = row.last_error.clone();
+                }
+            }
+            "paused_deleted" => {
+                paused_deleted_count += 1;
+                if deleted_error.is_none() {
+                    deleted_error = row.last_error.clone();
+                }
+            }
+            _ => pending_count += 1,
+        }
+        if let Some(ts) = row.last_synced_at.as_deref() {
+            if last_synced_at
+                .as_deref()
+                .is_none_or(|current| ts > current)
+            {
+                last_synced_at = Some(ts.to_string());
+            }
+        }
+        if primary.is_none()
+            && validation_result.ok
+            && canonical_vault == Some(row.vault_root.as_str())
+            && folder_relative.as_deref().is_some_and(|folder| {
+                stored_note_in_folder(&row.note_relative_path, folder)
+            })
+            && Path::new(&row.vault_root)
+                .join(&row.note_relative_path)
+                .is_file()
+        {
+            primary = Some((row.paper_id.clone(), row.note_relative_path.clone()));
+        }
+    }
+
+    let linked_note_count = rows_vec.len() as u32;
+    let needs_folder_creation =
+        validation_result.status == validation::ValidationStatus::NeedsFolderCreation;
+    let (status, error_message) = if matches!(
+        validation_result.status,
+        validation::ValidationStatus::Invalid | validation::ValidationStatus::NeedsFolderCreation
+    ) {
+        ("error".to_string(), Some(validation_result.message.clone()))
+    } else if conflict_count > 0 {
+        (
+            "conflict".to_string(),
+            conflict_error.or_else(|| Some("存在与 Obsidian 冲突的笔记".to_string())),
+        )
+    } else if paused_deleted_count > 0 {
+        (
+            "paused_deleted".to_string(),
+            deleted_error.or_else(|| Some("存在已暂停同步的已删除笔记".to_string())),
+        )
+    } else if error_count > 0 {
+        (
+            "error".to_string(),
+            row_error.or_else(|| Some("部分笔记同步失败".to_string())),
+        )
+    } else if linked_note_count == 0 || pending_count > 0 {
+        ("pending".to_string(), None)
+    } else {
+        ("synced".to_string(), None)
+    };
+    Ok(ObsidianGlobalSyncStatus {
+        status,
+        linked_note_count,
+        synced_count,
+        pending_count,
+        error_count,
+        conflict_count,
+        paused_deleted_count,
+        last_synced_at,
+        error_message,
+        can_open_in_obsidian: primary.is_some() && validation_result.ok,
+        primary_paper_id: primary.as_ref().map(|(paper_id, _)| paper_id.clone()),
+        primary_note_relative_path: primary.map(|(_, path)| path),
+        needs_folder_creation,
+    })
+}
+
 pub fn snapshot_with_home(
     conn: &Connection,
     home: &Path,
 ) -> Result<ObsidianSettingsSnapshot, AppError> {
+    let stored = load_stored(conn)?;
+    let configured = stored.vault_root.is_some() && stored.note_folder.is_some();
     let effective = load_effective(conn, home)?;
     let validation_result =
         validation::evaluate_config(&effective.vault_root, &effective.note_folder, None);
@@ -251,6 +438,7 @@ pub fn snapshot_with_home(
     let linked_note_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM paper_notes", [], |row| row.get(0))
         .map_err(|e| AppError::from_sqlite("failed to count linked notes", &e))?;
+    let global_sync = build_global_sync_status(conn, &effective, &validation_result)?;
     Ok(ObsidianSettingsSnapshot {
         vault_root: effective.vault_root,
         vault_name,
@@ -259,6 +447,8 @@ pub fn snapshot_with_home(
         validation: validation_result,
         template_options: effective.template_options,
         linked_note_count: linked_note_count.max(0) as u32,
+        global_sync,
+        configured,
     })
 }
 
@@ -297,8 +487,4 @@ pub fn update_template_options_with_home(
     stored.template_options = normalized;
     settings::set_json(conn, KEY_OBSIDIAN, &stored)?;
     snapshot_with_home(conn, home)
-}
-
-pub fn is_needs_folder_creation(validation: &ObsidianValidation) -> bool {
-    validation.status == ValidationStatus::NeedsFolderCreation
 }

@@ -177,6 +177,7 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-obsidian-notify-change",
             "allow-obsidian-flush",
             "allow-obsidian-sync-now",
+            "allow-obsidian-sync-all",
             "allow-obsidian-recreate-note",
             "allow-obsidian-template-preview",
             "allow-obsidian-template-options-update",
@@ -299,6 +300,7 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "obsidian_notify_change",
         "obsidian_flush",
         "obsidian_sync_now",
+        "obsidian_sync_all",
         "obsidian_recreate_note",
         "obsidian_template_preview",
         "obsidian_template_options_update",
@@ -397,6 +399,7 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::obsidian::obsidian_settings_get"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_settings_update"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_sync_now"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_sync_all"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_template_preview"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_template_options_update"));
     assert!(lib_rs.contains("commands::obsidian::obsidian_conflict_resolve"));

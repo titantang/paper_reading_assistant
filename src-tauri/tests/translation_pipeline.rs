@@ -8,7 +8,9 @@ use paper_reading_assistant_lib::providers::types::{
     ProviderConfigInput, ProviderKind, ProviderPreset, ProviderSaveKeyInput, SetTaskDefaultInput,
     TaskDefault, TaskSlot, TokenUsage, TranslationRequest,
 };
-use paper_reading_assistant_lib::providers::{PartialTranslationResult, TRANSLATION_PROMPT_VERSION};
+use paper_reading_assistant_lib::providers::{
+    parse_translation_response_partial, PartialTranslationResult, TRANSLATION_PROMPT_VERSION,
+};
 use paper_reading_assistant_lib::state::AppState;
 use paper_reading_assistant_lib::text_cache;
 use paper_reading_assistant_lib::translation::pipeline::{
@@ -296,6 +298,58 @@ impl BatchTranslationExecutor for TestExecutor {
         let result = (self.handler)(&request, call);
         self.active.fetch_sub(1, Ordering::SeqCst);
         result
+    }
+}
+
+struct PriorityTestExecutor {
+    prefetch_started: tokio::sync::Notify,
+    active: AtomicUsize,
+    peak: AtomicUsize,
+    visible_calls: AtomicUsize,
+}
+
+struct ActiveCallGuard<'a>(&'a AtomicUsize);
+impl Drop for ActiveCallGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl BatchTranslationExecutor for PriorityTestExecutor {
+    fn is_local(&self) -> bool {
+        true
+    }
+
+    async fn translate_partial(
+        &self,
+        request: TranslationRequest,
+    ) -> Result<PartialTranslationResult, AppError> {
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut peak = self.peak.load(Ordering::SeqCst);
+        while active > peak {
+            match self.peak.compare_exchange(
+                peak,
+                active,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(current) => peak = current,
+            }
+        }
+        let _guard = ActiveCallGuard(&self.active);
+        let is_prefetch = request
+            .blocks
+            .iter()
+            .any(|block| block.block_id.starts_with("p1-"));
+        if is_prefetch {
+            self.prefetch_started.notify_one();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        } else {
+            self.visible_calls.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(echo_outcome(&request))
     }
 }
 
@@ -777,6 +831,66 @@ async fn partial_id_validation_retries_only_missing_blank_duplicate_or_unknown_i
 }
 
 #[tokio::test]
+async fn real_parser_treats_extra_unknown_block_id_as_validation_failure_and_retries() {
+    let (_dir, state) = temp_state();
+    seed_paper(&state, PAPER_ID, FILE_SHA);
+    let ids = seed_plain_body_page(&state, 2);
+    configure_openai(&state, true);
+    let executor = TestExecutor::new(false, |request, call| {
+        let expected: Vec<String> = request
+            .blocks
+            .iter()
+            .map(|block| block.block_id.clone())
+            .collect();
+        let mut items: Vec<Value> = request
+            .blocks
+            .iter()
+            .map(|block| {
+                json!({
+                    "id": block.block_id,
+                    "text": format!("译文 {}", block.text)
+                })
+            })
+            .collect();
+        if call == 0 {
+            // All expected IDs are present, plus an extra unknown ID.
+            assert_eq!(expected.len(), 2);
+            items.push(json!({ "id": "p9-b9-unknown", "text": "未知额外项" }));
+        } else {
+            assert_eq!(expected.len(), 2);
+        }
+        let raw = json!({ "translations": items }).to_string();
+        Ok(parse_translation_response_partial(
+            &raw,
+            &expected,
+            TokenUsage::default(),
+        ))
+    });
+    let (summary, events) = execute_with(
+        &state,
+        &page_request(0),
+        executor.clone(),
+        Arc::new(TranslationConcurrency::default()),
+    )
+    .await;
+    assert_eq!(
+        executor.call_count(),
+        2,
+        "unknown ID must trigger a validation retry even when all expected IDs are present"
+    );
+    for id in &ids {
+        assert_eq!(
+            block_status(&events, id),
+            Some(TranslationBlockStatus::Translated)
+        );
+        assert!(block_text(&events, id).unwrap().starts_with("译文 "));
+    }
+    assert_eq!(summary.translated_count, 2);
+    assert_eq!(summary.failed_count, 0);
+    assert_eq!(translation_entry_count(&state), 2);
+}
+
+#[tokio::test]
 async fn invalid_or_blank_output_retries_affected_blocks_a_bounded_number_of_times() {
     let (_dir, state) = temp_state();
     seed_paper(&state, PAPER_ID, FILE_SHA);
@@ -1192,6 +1306,122 @@ async fn provider_failure_in_one_batch_does_not_block_other_batches() {
     assert_eq!(summary.failed_count as usize, second_batch_ids.len());
     assert_eq!(translation_entry_count(&state) as usize, first_batch_ids.len());
     let _ = ids;
+}
+
+#[tokio::test]
+async fn visible_page_translation_preempts_low_priority_local_prefetch() {
+    let (_dir, state) = temp_state();
+    seed_paper(&state, PAPER_ID, FILE_SHA);
+    configure_ollama(&state, true);
+    save_page_model(
+        &state,
+        PAPER_ID,
+        vec![
+            json!({
+                "pageIndex": 0,
+                "isScanned": false,
+                "width": 612.0,
+                "height": 792.0,
+                "blocks": [block_json(0, 0, "body", "Visible page paragraph.")]
+            }),
+            json!({
+                "pageIndex": 1,
+                "isScanned": false,
+                "width": 612.0,
+                "height": 792.0,
+                "blocks": [block_json(1, 0, "body", "Prefetched next page paragraph.")]
+            }),
+        ],
+    );
+    let executor = Arc::new(PriorityTestExecutor {
+        prefetch_started: tokio::sync::Notify::new(),
+        active: AtomicUsize::new(0),
+        peak: AtomicUsize::new(0),
+        visible_calls: AtomicUsize::new(0),
+    });
+    let concurrency = Arc::new(TranslationConcurrency::new(2, 1));
+    let prefetch_request = TranslatePageRequest {
+        paper_id: PAPER_ID.into(),
+        page_index: 1,
+        priority: pipeline::TranslationPriority::Prefetch,
+        block_ids: None,
+    };
+    let prefetch_prepared = pipeline::prepare_translation(
+        &state.db,
+        &state.paths,
+        state.secrets.as_ref(),
+        state.providers.as_ref(),
+        &prefetch_request,
+    )
+    .unwrap();
+    let prefetch_events = Arc::new(Mutex::new(Vec::new()));
+    let prefetch_events_clone = Arc::clone(&prefetch_events);
+    let prefetch_sink: pipeline::EventSink = Arc::new(move |event| {
+        prefetch_events_clone.lock().unwrap().push(event);
+    });
+    let prefetch_executor: Arc<dyn BatchTranslationExecutor> = executor.clone();
+    let prefetch_handle = tokio::spawn(pipeline::execute_translation(
+        prefetch_prepared,
+        Arc::clone(&state.jobs),
+        Arc::clone(&state.db),
+        Some(prefetch_executor),
+        Arc::clone(&concurrency),
+        prefetch_sink,
+    ));
+    executor.prefetch_started.notified().await;
+
+    let visible_request = TranslatePageRequest {
+        paper_id: PAPER_ID.into(),
+        page_index: 0,
+        priority: pipeline::TranslationPriority::Visible,
+        block_ids: None,
+    };
+    let visible_prepared = pipeline::prepare_translation(
+        &state.db,
+        &state.paths,
+        state.secrets.as_ref(),
+        state.providers.as_ref(),
+        &visible_request,
+    )
+    .unwrap();
+    let visible_executor: Arc<dyn BatchTranslationExecutor> = executor.clone();
+    let visible_summary = tokio::time::timeout(
+        Duration::from_millis(500),
+        pipeline::execute_translation(
+            visible_prepared,
+            Arc::clone(&state.jobs),
+            Arc::clone(&state.db),
+            Some(visible_executor),
+            Arc::clone(&concurrency),
+            Arc::new(|_| {}),
+        ),
+    )
+    .await
+    .expect("visible page must not wait behind the local prefetch")
+    .unwrap();
+    assert_eq!(visible_summary.translated_count, 1);
+    assert_eq!(visible_summary.failed_count, 0);
+
+    let prefetch_summary = tokio::time::timeout(Duration::from_millis(500), prefetch_handle)
+        .await
+        .expect("prefetch should yield promptly when preempted")
+        .unwrap()
+        .unwrap();
+    assert_eq!(prefetch_summary.failed_count, 0);
+    assert_eq!(prefetch_summary.translated_count, 0);
+    let prefetch_events = prefetch_events.lock().unwrap().clone();
+    assert_eq!(
+        block_status(&prefetch_events, "p1-b0-0000000000000000"),
+        Some(TranslationBlockStatus::Queued),
+        "preempted prefetch blocks return to queued rather than error"
+    );
+    assert_eq!(executor.visible_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        executor.peak.load(Ordering::SeqCst),
+        1,
+        "local concurrency limit 1 stays enforced"
+    );
+    assert_eq!(translation_entry_count(&state), 1);
 }
 
 #[tokio::test]

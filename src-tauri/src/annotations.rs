@@ -8,7 +8,7 @@
 
 use crate::db::Database;
 use crate::error::AppError;
-use crate::ids::is_uuid_v7;
+use crate::ids::{is_uuid_v7, validate_paper_id};
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,9 @@ struct DependencyClosure {
 enum HistoryOp {
     CreateHighlight {
         highlight: RowSnapshot,
+        /// Dependency closure captured before undoing the creation, so redo
+        /// restores Highlight Note / AI Excerpts / AI Threads & Messages too.
+        closure: Option<DependencyClosure>,
     },
     DeleteHighlight {
         closure: DependencyClosure,
@@ -210,13 +213,6 @@ impl AnnotationHistory {
         let session = guard.entry(paper_id.to_string()).or_default();
         f(session)
     }
-}
-
-fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
 }
 
 fn validate_highlight_id(highlight_id: &str) -> Result<(), AppError> {
@@ -653,12 +649,12 @@ fn apply_note_state(
     Ok(())
 }
 
-fn apply_undo(conn: &Connection, op: &HistoryOp) -> Result<(), AppError> {
+fn apply_undo(conn: &Connection, op: &mut HistoryOp) -> Result<(), AppError> {
     match op {
-        HistoryOp::CreateHighlight { highlight } => {
+        HistoryOp::CreateHighlight { highlight, closure } => {
             if let Some(id) = row_text(highlight, "id") {
-                conn.execute("DELETE FROM highlights WHERE id = ?1", [id])
-                    .map_err(|e| AppError::from_sqlite("failed to undo highlight creation", &e))?;
+                let captured = capture_and_delete_highlight_closure(conn, id)?;
+                *closure = Some(captured);
             }
         }
         HistoryOp::DeleteHighlight { closure } => restore_closure(conn, closure)?,
@@ -670,7 +666,7 @@ fn apply_undo(conn: &Connection, op: &HistoryOp) -> Result<(), AppError> {
         } => {
             conn.execute(
                 "UPDATE highlights SET color_key = ?1, updated_at = ?2 WHERE id = ?3",
-                params![before_color, before_updated_at, highlight_id],
+                params![before_color.as_str(), before_updated_at.as_str(), highlight_id.as_str()],
             )
             .map_err(|e| AppError::from_sqlite("failed to undo highlight color", &e))?;
         }
@@ -678,20 +674,26 @@ fn apply_undo(conn: &Connection, op: &HistoryOp) -> Result<(), AppError> {
             highlight_id,
             before,
             ..
-        } => apply_note_state(conn, highlight_id, before)?,
+        } => apply_note_state(conn, highlight_id, &*before)?,
     }
     Ok(())
 }
 
-fn apply_redo(conn: &Connection, op: &HistoryOp) -> Result<(), AppError> {
+fn apply_redo(conn: &Connection, op: &mut HistoryOp) -> Result<(), AppError> {
     match op {
-        HistoryOp::CreateHighlight { highlight } => insert_row(conn, highlight)?,
+        HistoryOp::CreateHighlight { highlight, closure } => {
+            if let Some(closure) = closure.as_ref() {
+                restore_closure(conn, closure)?;
+            } else {
+                insert_row(conn, highlight)?;
+            }
+        }
         HistoryOp::DeleteHighlight { closure } => {
-            // The closure is captured from the same linear state; deleting
-            // again reproduces the cascade atomically.
+            // Re-capture the closure performed by this redo so a later undo
+            // also restores any dependencies added since the original delete.
             let id = row_text(&closure.highlight, "id").unwrap_or_default();
             if !id.is_empty() {
-                capture_and_delete_highlight_closure(conn, id)?;
+                *closure = capture_and_delete_highlight_closure(conn, id)?;
             }
         }
         HistoryOp::RecolorHighlight {
@@ -702,7 +704,7 @@ fn apply_redo(conn: &Connection, op: &HistoryOp) -> Result<(), AppError> {
         } => {
             conn.execute(
                 "UPDATE highlights SET color_key = ?1, updated_at = ?2 WHERE id = ?3",
-                params![after_color, after_updated_at, highlight_id],
+                params![after_color.as_str(), after_updated_at.as_str(), highlight_id.as_str()],
             )
             .map_err(|e| AppError::from_sqlite("failed to redo highlight color", &e))?;
         }
@@ -710,7 +712,7 @@ fn apply_redo(conn: &Connection, op: &HistoryOp) -> Result<(), AppError> {
             highlight_id,
             after,
             ..
-        } => apply_note_state(conn, highlight_id, after)?,
+        } => apply_note_state(conn, highlight_id, &*after)?,
     }
     Ok(())
 }
@@ -822,6 +824,7 @@ pub fn create_highlight(
                 .map_err(|e| AppError::from_sqlite("failed to commit highlight creation", &e))?;
             session.push(HistoryOp::CreateHighlight {
                 highlight: highlight_row,
+                closure: None,
             });
             load_snapshot_in_conn(conn, &paper_id, session)
         })
@@ -984,13 +987,13 @@ pub fn undo(
     history.with_paper(paper_id, |session| {
         db.with_conn(|conn| {
             ensure_paper_exists(conn, paper_id)?;
-            let Some(op) = session.undo.pop() else {
+            let Some(mut op) = session.undo.pop() else {
                 return load_snapshot_in_conn(conn, paper_id, session);
             };
             let tx = conn
                 .transaction()
                 .map_err(|e| AppError::from_sqlite("failed to start undo transaction", &e))?;
-            if let Err(err) = apply_undo(&tx, &op) {
+            if let Err(err) = apply_undo(&tx, &mut op) {
                 session.undo.push(op);
                 return Err(err);
             }
@@ -1012,13 +1015,13 @@ pub fn redo(
     history.with_paper(paper_id, |session| {
         db.with_conn(|conn| {
             ensure_paper_exists(conn, paper_id)?;
-            let Some(op) = session.redo.pop() else {
+            let Some(mut op) = session.redo.pop() else {
                 return load_snapshot_in_conn(conn, paper_id, session);
             };
             let tx = conn
                 .transaction()
                 .map_err(|e| AppError::from_sqlite("failed to start redo transaction", &e))?;
-            if let Err(err) = apply_redo(&tx, &op) {
+            if let Err(err) = apply_redo(&tx, &mut op) {
                 session.redo.push(op);
                 return Err(err);
             }

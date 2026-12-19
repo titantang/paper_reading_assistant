@@ -225,8 +225,15 @@ function ProviderCard({
             <div className="ollama-guidance">
               <p>
                 <strong>启动：</strong>
-                在终端运行 <code>ollama serve</code>（或打开 Ollama 应用）；建议设置{" "}
-                <code>OLLAMA_NO_CLOUD=1</code> 禁用云端功能。
+                在终端运行 <code>ollama serve</code>（或打开 Ollama 应用）；请在启动前显式设置{" "}
+                <code>OLLAMA_NO_CLOUD=1</code> 以禁用云端功能。
+              </p>
+              <p>
+                <strong>本地模型守卫：</strong>
+                应用会拒绝带云端标记的模型名（如 <code>:cloud</code> /{" "}
+                <code>-cloud</code>），只向本机 <code>127.0.0.1</code> 发送请求。
+                <code>OLLAMA_NO_CLOUD=1</code> 是 Ollama 服务端环境变量，应用无法读取或强制设置，
+                也无法验证服务端是否已配置；请自行在启动 Ollama 的环境中设置并确认仅使用本地模型。
               </p>
               <p>
                 <strong>拉取模型：</strong>
@@ -234,9 +241,9 @@ function ProviderCard({
               </p>
               <p>
                 <strong>上下文与内存：</strong>
-                显式设置 <code>num_ctx</code> / <code>OLLAMA_CONTEXT_LENGTH</code>（建议
-                8192–16384）。16–32 GB 内存建议 8–14B 模型，48 GB 以上可考虑 27B+。
-                应用不会自动启动 Ollama 或拉取模型，也不会静默回退到本地模型。
+                应用会在每次 Ollama 请求体中显式发送 <code>num_ctx=8192</code>（建议同时在服务端设置
+                <code>OLLAMA_CONTEXT_LENGTH</code> 为 8192–16384）。16–32 GB 内存建议 8–14B 模型，48 GB
+                以上可考虑 27B+。应用不会自动启动 Ollama 或拉取模型，也不会静默回退到本地模型。
               </p>
             </div>
           </>

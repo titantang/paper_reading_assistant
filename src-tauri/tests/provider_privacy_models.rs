@@ -188,6 +188,111 @@ async fn test_connection_uses_draft_values_and_saved_key_without_persisting() {
     assert_eq!(before, after, "connection test must not persist anything");
 }
 
+#[tokio::test]
+async fn saved_key_is_never_sent_to_a_different_unsaved_base_url() {
+    let server = MockHttpServer::start(|_req, _idx| {
+        MockResponse::json(200, serde_json::json!({ "data": [{ "id": "gpt-6-luna" }] }))
+    });
+    let (_dir, db) = temp_db();
+    let secrets = MemorySecretStore::new();
+    db.with_conn(|conn| {
+        service::save_key(
+            conn,
+            &secrets,
+            ProviderSaveKeyInput {
+                config: ProviderConfigInput {
+                    id: Some("openai".into()),
+                    preset: Some(ProviderPreset::OpenAi),
+                    kind: ProviderKind::OpenAiCompatible,
+                    label: "OpenAI".into(),
+                    base_url: "https://api.openai.com/v1".into(),
+                    enabled: None,
+                },
+                api_key: "sk-saved-secret-123456".into(),
+            },
+        )
+    })
+    .unwrap();
+
+    // Saved key must not be attached to an unsaved different Base URL.
+    let err = db
+        .with_conn(|conn| {
+            service::prepare_connection_test(
+                conn,
+                &secrets,
+                ProviderTestInput {
+                    provider_id: Some("openai".into()),
+                    preset: Some(ProviderPreset::OpenAi),
+                    kind: ProviderKind::OpenAiCompatible,
+                    base_url: format!("{}/v1", server.base_url()),
+                    api_key: None,
+                },
+            )
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Validation);
+    assert_eq!(err.field.as_deref(), Some("apiKey"));
+    assert_eq!(server.request_count(), 0, "no request may be sent");
+
+    // A different kind/preset with the same URL must also refuse the saved key.
+    let same_url = format!("{}/v1", server.base_url());
+    db.with_conn(|conn| {
+        service::save_config(
+            conn,
+            ProviderConfigInput {
+                id: Some("openai".into()),
+                preset: Some(ProviderPreset::OpenAi),
+                kind: ProviderKind::OpenAiCompatible,
+                label: "OpenAI".into(),
+                base_url: same_url.clone(),
+                enabled: None,
+            },
+        )
+    })
+    .unwrap();
+    let err = db
+        .with_conn(|conn| {
+            service::prepare_connection_test(
+                conn,
+                &secrets,
+                ProviderTestInput {
+                    provider_id: Some("openai".into()),
+                    preset: Some(ProviderPreset::Anthropic),
+                    kind: ProviderKind::Anthropic,
+                    base_url: same_url.clone(),
+                    api_key: None,
+                },
+            )
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Validation);
+    assert_eq!(err.field.as_deref(), Some("apiKey"));
+
+    // An explicit replacement key is still allowed for a draft endpoint.
+    let (config, key) = db
+        .with_conn(|conn| {
+            service::prepare_connection_test(
+                conn,
+                &secrets,
+                ProviderTestInput {
+                    provider_id: Some("openai".into()),
+                    preset: Some(ProviderPreset::OpenAi),
+                    kind: ProviderKind::OpenAiCompatible,
+                    base_url: format!("{}/v1", server.base_url()),
+                    api_key: Some("sk-explicit-draft-9999".into()),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        key.as_ref().unwrap().expose_secret(),
+        "sk-explicit-draft-9999"
+    );
+    let result = registry().test_connection(&config, key.as_ref()).await;
+    assert!(result.is_ok());
+    assert_eq!(server.request_count(), 1);
+}
+
 #[test]
 fn provider_runtime_uses_keychain_and_disclosure_gate() {
     let (_dir, db) = temp_db();

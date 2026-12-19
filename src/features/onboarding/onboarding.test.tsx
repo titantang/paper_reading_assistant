@@ -418,6 +418,9 @@ describe("Empty Library onboarding checklist", () => {
           },
         }),
       ),
+      obsidianSettingsGet: vi.fn(async () =>
+        makeObsidianSettingsSnapshot({ configured: true }),
+      ),
     });
     const { unmount } = render(<App backend={checklistBackend} />);
     await screen.findByRole("heading", { name: "文库", level: 1 });
@@ -469,6 +472,7 @@ describe("Empty Library onboarding checklist", () => {
       prepareImport,
       importPaper,
       providersSnapshot: checklistBackend.providersSnapshot,
+      obsidianSettingsGet: checklistBackend.obsidianSettingsGet,
     });
     resetStores();
     render(<App backend={importBackend} />);

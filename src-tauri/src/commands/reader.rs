@@ -84,17 +84,44 @@ pub async fn reader_text_model_save(
     .await
 }
 
-/// Persist a PNG page thumbnail to the app cache directory.
+fn decode_png_base64(png_base64: &str) -> Result<Vec<u8>, AppError> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(png_base64.as_bytes())
+        .map_err(|_| {
+            AppError::validation("缩略图必须是有效的 base64 数据").with_field("pngBase64")
+        })
+}
+
+/// Persist a PNG page thumbnail to the app cache directory (base64 IPC payload
+/// to avoid JSON number-array bloat).
 #[tauri::command]
 pub async fn reader_thumbnail_save(
     paper_id: String,
-    png_bytes: Vec<u8>,
+    png_base64: String,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
+    let png_bytes = decode_png_base64(&png_base64)?;
     let db = Arc::clone(&state.db);
     let paths = state.paths.clone();
     super::run_blocking("reader_thumbnail_save", move || {
         text_cache::save_thumbnail(&db, &paths, &paper_id, &png_bytes)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_png_base64;
+
+    #[test]
+    fn thumbnail_base64_decoder_rejects_invalid_payloads() {
+        assert_eq!(
+            decode_png_base64("iVBORw==").unwrap(),
+            vec![0x89, 0x50, 0x4e, 0x47]
+        );
+        let err = decode_png_base64("not base64 !!!").unwrap_err();
+        assert_eq!(err.kind, crate::error::ErrorKind::Validation);
+        assert_eq!(err.field.as_deref(), Some("pngBase64"));
+    }
 }

@@ -136,6 +136,7 @@ pub fn run() {
             commands::obsidian::obsidian_notify_change,
             commands::obsidian::obsidian_flush,
             commands::obsidian::obsidian_sync_now,
+            commands::obsidian::obsidian_sync_all,
             commands::obsidian::obsidian_recreate_note,
             commands::obsidian::obsidian_template_preview,
             commands::obsidian::obsidian_template_options_update,

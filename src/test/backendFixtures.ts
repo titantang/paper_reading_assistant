@@ -64,6 +64,7 @@ import type {
 } from "../features/reader/ai/types";
 import type {
   ConflictResolution,
+  ObsidianGlobalSyncStatus,
   ObsidianNoteStatus,
   ObsidianSettingsInput,
   ObsidianSettingsSnapshot,
@@ -674,6 +675,27 @@ export function makeObsidianTemplateOptions(
   };
 }
 
+export function makeObsidianGlobalSyncStatus(
+  overrides: Partial<ObsidianGlobalSyncStatus> = {},
+): ObsidianGlobalSyncStatus {
+  return {
+    status: "pending",
+    linkedNoteCount: 0,
+    syncedCount: 0,
+    pendingCount: 0,
+    errorCount: 0,
+    conflictCount: 0,
+    pausedDeletedCount: 0,
+    lastSyncedAt: null,
+    errorMessage: null,
+    primaryPaperId: null,
+    primaryNoteRelativePath: null,
+    canOpenInObsidian: false,
+    needsFolderCreation: false,
+    ...overrides,
+  };
+}
+
 export function makeObsidianSettingsSnapshot(
   overrides: Partial<ObsidianSettingsSnapshot> = {},
 ): ObsidianSettingsSnapshot {
@@ -699,6 +721,8 @@ export function makeObsidianSettingsSnapshot(
     validation: makeObsidianValidation(),
     templateOptions: makeObsidianTemplateOptions(),
     linkedNoteCount: 0,
+    globalSync: makeObsidianGlobalSyncStatus(),
+    configured: false,
     ...overrides,
   };
 }
@@ -1541,6 +1565,23 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       makeObsidianNoteStatus({ paperId, status: "synced" }),
     obsidianSyncNow: async (paperId: string) =>
       makeObsidianNoteStatus({ paperId, status: "synced" }),
+    obsidianSyncAll: async (confirmCreateFolder = false) => {
+      const linked = obsidianSettings.linkedNoteCount;
+      const globalSync = makeObsidianGlobalSyncStatus({
+        status: linked > 0 ? "synced" : "pending",
+        linkedNoteCount: linked,
+        syncedCount: linked,
+        needsFolderCreation: false,
+        primaryPaperId: linked > 0 ? "0193b1a0-0000-7000-8000-000000000001" : null,
+        primaryNoteRelativePath:
+          linked > 0 ? "3.Resources/Papers/2026 - Chen - Paper Title.md" : null,
+        canOpenInObsidian: linked > 0,
+        lastSyncedAt: linked > 0 ? "2026-12-19T10:30:00.000Z" : null,
+      });
+      void confirmCreateFolder;
+      obsidianSettings = { ...obsidianSettings, globalSync };
+      return globalSync;
+    },
     obsidianRecreateNote: async (paperId: string) =>
       makeObsidianNoteStatus({ paperId, status: "synced" }),
     obsidianTemplatePreview: async (options: ObsidianTemplateOptions) =>

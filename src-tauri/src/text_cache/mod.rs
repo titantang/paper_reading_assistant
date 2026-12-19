@@ -14,6 +14,7 @@
 
 use crate::db::Database;
 use crate::error::AppError;
+use crate::ids::validate_paper_id;
 use crate::platform::fs::write_atomic;
 use crate::platform::paths::AppPaths;
 use serde_json::Value;
@@ -42,13 +43,6 @@ const REQUIRED_BLOCK_KINDS: [&str; 13] = [
 ];
 
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-
-fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
-    if !crate::ids::is_uuid_v7(paper_id) {
-        return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
-    }
-    Ok(())
-}
 
 pub(crate) fn is_sha256_hex(raw: &str) -> bool {
     raw.len() == 64 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -269,8 +263,22 @@ pub fn save_text_model(
     if bytes.len() > MAX_TEXT_MODEL_BYTES {
         return Err(AppError::validation("文本块模型过大").with_field("model"));
     }
+    let page_count = model
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|pages| pages.len() as i64)
+        .unwrap_or(0);
     write_atomic(&text_model_path(paths, &sha), &bytes)
-        .map_err(|err| err.with_field("paperId"))
+        .map_err(|err| err.with_field("paperId"))?;
+    // Backfill page_count after the first successful extraction.
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE paper_files SET page_count = ?1, updated_at = ?2 WHERE paper_id = ?3",
+            rusqlite::params![page_count, crate::clock::now_utc_millis(), paper_id],
+        )
+        .map_err(|e| AppError::from_sqlite("failed to backfill paper page_count", &e))?;
+        Ok(())
+    })
 }
 
 /// Validate and atomically persist a PNG thumbnail to

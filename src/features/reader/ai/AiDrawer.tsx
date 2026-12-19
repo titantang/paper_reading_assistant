@@ -294,6 +294,11 @@ function MessageError({
   }
   return (
     <div className="ai-message-error" role="alert">
+      {error.kind === "offline" ? (
+        <p className="ai-offline-status" role="status">
+          <span aria-hidden="true">⚠</span> 当前离线：回答未完成，失败轮已保留在聊天历史中；请检查网络后手动重试，不会在后台自动重试或排队。
+        </p>
+      ) : null}
       <span>
         {error.message}
         <span className="error-kind-inline">（{error.kind}）</span>
@@ -742,6 +747,11 @@ export function AiDrawer({
 
       {error ? (
         <div className="ai-error-banner" role="alert">
+          {error.kind === "offline" ? (
+            <p className="ai-offline-status" role="status">
+              <span aria-hidden="true">⚠</span> 当前离线：无法连接 Provider；已保留失败轮，请检查网络后手动重试（无后台队列）。
+            </p>
+          ) : null}
           <span>
             {error.message}
             <span className="error-kind-inline">（{error.kind}）</span>

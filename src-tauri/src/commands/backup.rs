@@ -10,7 +10,7 @@ use crate::backup::{
 use crate::commands::run_blocking;
 use crate::error::AppError;
 use crate::state::{apply_backup_restore_with, AppState};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -23,6 +23,54 @@ fn ensure_zip_extension(path: PathBuf) -> PathBuf {
         name.push(".zip");
         PathBuf::from(name)
     }
+}
+
+/// Constrain dialog-provided backup paths at the IPC boundary: absolute path,
+/// `.zip` extension, no `..` components, and the expected file/directory type.
+/// (Full Rust-issued capability tokens for dialog paths remain a future
+/// hardening step; these checks reject traversal/arbitrary-path misuse now.)
+fn validate_backup_path(
+    raw: &str,
+    must_exist: bool,
+    field: &'static str,
+) -> Result<PathBuf, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation("备份路径不能为空").with_field(field));
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(AppError::validation("备份路径必须是绝对路径").with_field(field));
+    }
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(AppError::validation("备份路径不能包含 .. 路径片段").with_field(field));
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| AppError::validation("备份路径缺少文件名").with_field(field))?;
+    if !file_name.to_ascii_lowercase().ends_with(".zip") {
+        return Err(AppError::validation("备份路径必须是 .zip 文件").with_field(field));
+    }
+    if must_exist {
+        let meta = std::fs::metadata(path).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                AppError::not_found("找不到指定的备份文件").with_field(field)
+            } else {
+                AppError::from_io("无法读取备份文件", &err).with_field(field)
+            }
+        })?;
+        if !meta.is_file() {
+            return Err(AppError::validation("备份路径不是普通文件").with_field(field));
+        }
+    } else if path.exists() && !path.is_file() {
+        return Err(AppError::validation("备份保存目标不是普通文件").with_field(field));
+    }
+    Ok(path.to_path_buf())
 }
 
 /// Open the native save dialog with the timestamped default backup filename.
@@ -64,13 +112,14 @@ pub async fn backup_export(
     on_progress: Channel<BackupProgress>,
     state: State<'_, AppState>,
 ) -> Result<BackupExportResult, AppError> {
+    let destination = validate_backup_path(&destination_path, false, "destinationPath")?;
     let db = Arc::clone(&state.db);
     let paths = state.paths.clone();
     run_blocking("backup_export", move || {
         backup::export_backup_with_progress(
             &db,
             &paths,
-            &PathBuf::from(&destination_path),
+            &destination,
             &mut |progress| {
                 let _ = on_progress.send(progress);
             },
@@ -82,8 +131,8 @@ pub async fn backup_export(
 /// Reveal the finished backup file in Finder (`open -R`).
 #[tauri::command]
 pub async fn backup_reveal_in_finder(path: String) -> Result<(), AppError> {
+    let target = validate_backup_path(&path, true, "path")?;
     run_blocking("backup_reveal_in_finder", move || {
-        let target = PathBuf::from(&path);
         if !target.is_file() {
             return Err(AppError::not_found("找不到要显示的备份文件"));
         }
@@ -141,9 +190,10 @@ pub async fn backup_prepare_restore(
     zip_path: String,
     state: State<'_, AppState>,
 ) -> Result<BackupRestorePreview, AppError> {
+    let zip_path = validate_backup_path(&zip_path, true, "zipPath")?;
     let paths = state.paths.clone();
     run_blocking("backup_prepare_restore", move || {
-        backup::prepare_restore(&paths, &PathBuf::from(&zip_path))
+        backup::prepare_restore(&paths, &zip_path)
     })
     .await
 }
@@ -186,4 +236,48 @@ pub async fn backup_cancel_restore(
         backup::cancel_restore(&paths, &staging_id)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_path_validation_rejects_relative_traversal_non_zip_and_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("backup.zip");
+        std::fs::write(&zip, b"zip").unwrap();
+
+        let relative = validate_backup_path("backup.zip", false, "destinationPath").unwrap_err();
+        assert_eq!(relative.kind, crate::error::ErrorKind::Validation);
+        let traversal = validate_backup_path(
+            &format!("{}/../escape.zip", dir.path().display()),
+            false,
+            "destinationPath",
+        )
+        .unwrap_err();
+        assert_eq!(traversal.kind, crate::error::ErrorKind::Validation);
+        let non_zip = validate_backup_path(
+            &dir.path().join("backup.txt").to_string_lossy(),
+            false,
+            "destinationPath",
+        )
+        .unwrap_err();
+        assert_eq!(non_zip.kind, crate::error::ErrorKind::Validation);
+        let directory = validate_backup_path(
+            &format!("{}/folder.zip", dir.path().display()),
+            false,
+            "destinationPath",
+        );
+        assert!(directory.is_ok(), "non-existing destination file is allowed");
+        let missing = validate_backup_path(
+            &dir.path().join("missing.zip").to_string_lossy(),
+            true,
+            "zipPath",
+        )
+        .unwrap_err();
+        assert_eq!(missing.kind, crate::error::ErrorKind::NotFound);
+
+        assert!(validate_backup_path(&zip.to_string_lossy(), true, "zipPath").is_ok());
+    }
 }

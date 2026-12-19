@@ -127,6 +127,18 @@ pub async fn obsidian_sync_now(
     .await
 }
 
+/// Global Settings `立即同步`: sync every linked Paper Note and return the
+/// aggregate status. Still respects conflict/deleted/folder confirmation.
+#[tauri::command]
+pub async fn obsidian_sync_all(
+    confirm_create_folder: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<crate::obsidian::settings::ObsidianGlobalSyncStatus, AppError> {
+    let service = state.obsidian.clone();
+    let confirm = confirm_create_folder.unwrap_or(false);
+    run_blocking("obsidian_sync_all", move || service.sync_all(confirm)).await
+}
+
 /// Explicit user-confirmed recreation of a note deleted in Obsidian. Never
 /// invoked automatically.
 #[tauri::command]

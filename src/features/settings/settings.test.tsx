@@ -170,7 +170,12 @@ describe("Providers & models settings", () => {
     expect(await within(ollama).findByText(/未检测到/)).toBeInTheDocument();
     expect(within(ollama).getByText(/ollama serve/)).toBeInTheDocument();
     expect(within(ollama).getByText(/ollama pull translategemma:12b/)).toBeInTheDocument();
-    expect(within(ollama).getByText(/num_ctx/)).toBeInTheDocument();
+    expect(within(ollama).getByText(/num_ctx=8192/)).toBeInTheDocument();
+    expect(
+      within(ollama).getAllByText(/OLLAMA_NO_CLOUD=1/).length,
+    ).toBeGreaterThan(0);
+    expect(within(ollama).getByText(/应用无法读取或强制设置/)).toBeInTheDocument();
+    expect(within(ollama).getByText(/拒绝带云端标记的模型名/)).toBeInTheDocument();
     expect(probe).toHaveBeenCalled();
   });
 

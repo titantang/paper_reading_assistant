@@ -297,7 +297,7 @@ describe("tauriBackend", () => {
     );
     expect(invokeMock).toHaveBeenLastCalledWith("reader_thumbnail_save", {
       paperId: "0193b1a0-0000-7000-8000-000000000001",
-      pngBytes: [0x89, 0x50, 0x4e, 0x47],
+      pngBase64: "iVBORw==",
     });
   });
 

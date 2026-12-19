@@ -80,6 +80,27 @@ pub async fn import_paper(
     .await
 }
 
+async fn notify_obsidian_metadata_change(
+    obsidian: Arc<crate::obsidian::sync::ObsidianService>,
+    paper_id: String,
+) {
+    let result = super::run_blocking("library_notify_obsidian_change", move || {
+        if let Err(err) = obsidian.notify_change(&paper_id) {
+            crate::logging::log_event(
+                log::Level::Warn,
+                "library_obsidian_notify_failed",
+                &[
+                    ("paper_id", &paper_id),
+                    ("error_kind", err.kind.as_str()),
+                ],
+            );
+        }
+        Ok(())
+    })
+    .await;
+    let _ = result;
+}
+
 /// Update editable metadata for an existing Paper.
 #[tauri::command]
 pub async fn library_update_metadata(
@@ -87,10 +108,13 @@ pub async fn library_update_metadata(
     state: State<'_, AppState>,
 ) -> Result<library::PaperSummary, AppError> {
     let db = Arc::clone(&state.db);
-    super::run_blocking("library_update_metadata", move || {
+    let paper_id = request.paper_id.clone();
+    let summary = super::run_blocking("library_update_metadata", move || {
         library::update_metadata(&db, &request)
     })
-    .await
+    .await?;
+    notify_obsidian_metadata_change(state.obsidian.clone(), paper_id).await;
+    Ok(summary)
 }
 
 /// Update Paper metadata and target language override atomically. A null
@@ -101,10 +125,13 @@ pub async fn library_update_paper_info(
     state: State<'_, AppState>,
 ) -> Result<library::PaperSummary, AppError> {
     let db = Arc::clone(&state.db);
-    super::run_blocking("library_update_paper_info", move || {
+    let paper_id = request.paper_id.clone();
+    let summary = super::run_blocking("library_update_paper_info", move || {
         library::update_paper_info(&db, &request)
     })
-    .await
+    .await?;
+    notify_obsidian_metadata_change(state.obsidian.clone(), paper_id).await;
+    Ok(summary)
 }
 
 /// Validate and stage a replacement PDF without changing the active Paper.
@@ -146,7 +173,7 @@ pub async fn library_commit_pdf_replacement(
     let paths = state.paths.clone();
     let jobs = Arc::clone(&state.jobs);
     let history = Arc::clone(&state.annotations);
-    super::run_blocking("library_commit_pdf_replacement", move || {
+    let outcome = super::run_blocking("library_commit_pdf_replacement", move || {
         library::commit_replacement(
             &db,
             &paths,
@@ -155,7 +182,9 @@ pub async fn library_commit_pdf_replacement(
             &request,
         )
     })
-    .await
+    .await?;
+    notify_obsidian_metadata_change(state.obsidian.clone(), outcome.paper.id.clone()).await;
+    Ok(outcome)
 }
 
 /// Discard a staged replacement after a failed extraction or cancellation.

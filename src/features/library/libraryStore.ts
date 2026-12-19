@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { tauriBackend, type Backend } from "../../lib/backend";
+import { normalizeBackendError } from "../../lib/errors";
+import { useObsidianStore } from "../obsidian/obsidianStore";
 import { extractReplacementArtifacts } from "./replacementExtraction";
 import type {
   AppErrorEnvelope,
@@ -88,22 +90,7 @@ const initialState = {
   paperActionError: null as AppErrorEnvelope | null,
 };
 
-function normalizeError(error: unknown): AppErrorEnvelope {
-  if (typeof error === "string") {
-    return { kind: "internal", message: error };
-  }
-  if (typeof error === "object" && error !== null) {
-    const record = error as Record<string, unknown>;
-    if (typeof record.message === "string") {
-      return {
-        ...(record as unknown as AppErrorEnvelope),
-        kind: typeof record.kind === "string" ? record.kind : "internal",
-        message: record.message,
-      };
-    }
-  }
-  return { kind: "internal", message: "发生未知错误" };
-}
+const normalizeError = normalizeBackendError;
 
 export const useLibraryStore = create<LibraryStore>((set, get) => ({
   ...initialState,
@@ -262,6 +249,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         editSaving: false,
         notice: `已更新「${updated.title}」`,
       }));
+      void useObsidianStore.getState().notifyChange(backend, paperId);
     } catch (error) {
       set({ editSaving: false, editError: normalizeError(error) });
     }
@@ -318,6 +306,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
         paperActionError: null,
         notice: outcome.message,
       }));
+      void useObsidianStore.getState().notifyChange(backend, outcome.paper.id);
       return outcome;
     } catch (error) {
       if (token) {

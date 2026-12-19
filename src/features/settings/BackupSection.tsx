@@ -4,6 +4,7 @@ import { normalizeBackendError, type AppErrorEnvelope } from "../../lib/errors";
 import { FocusTrap } from "../../lib/FocusTrap";
 import { useLibraryStore } from "../library/libraryStore";
 import { useObsidianStore } from "../obsidian/obsidianStore";
+import { useOnboardingStore } from "../onboarding/onboardingStore";
 import { useNavigationStore } from "./navigationStore";
 import { formatBytes } from "./cacheFormat";
 import { useSettingsStore } from "./settingsStore";
@@ -252,7 +253,16 @@ export function BackupSection({ backend }: { backend: Backend }) {
       setRestorePhase("idle");
       useObsidianStore.getState().reset();
       useSettingsStore.getState().reset();
-      void useLibraryStore.getState().reloadAfterRestore(message, backend);
+      useOnboardingStore.getState().reset();
+      // Reload restored settings/onboarding/obsidian/provider state before
+      // returning to Library so the restored Library works without a restart.
+      await Promise.all([
+        useSettingsStore.getState().load(backend),
+        useSettingsStore.getState().loadGeneral(backend),
+        useOnboardingStore.getState().load(backend),
+        useObsidianStore.getState().loadSettings(backend),
+      ]);
+      await useLibraryStore.getState().reloadAfterRestore(message, backend);
       useNavigationStore.getState().returnToLibraryAfterRestore();
     } catch (error) {
       setRestoreError(normalizeBackendError(error));

@@ -32,9 +32,9 @@ use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_VALIDATION_ATTEMPTS: usize = 2;
@@ -42,12 +42,144 @@ pub const CLOUD_CONCURRENCY_LIMIT: usize = 2;
 pub const LOCAL_CONCURRENCY_LIMIT: usize = 1;
 pub const GLOSSARY_VERSION: &str = "";
 
-/// Process-wide translation concurrency limiter. Cloud Providers allow up to
-/// two in-flight batch requests; local Ollama allows one (spec ranges: cloud
-/// 2–3, local 1–2). Permits are shared across page jobs and prefetch jobs.
+#[derive(Debug, Default)]
+struct GateState {
+    limit: usize,
+    active: usize,
+    visible_waiters: usize,
+    active_prefetch: Vec<(u64, CancellationToken)>,
+}
+
+struct PriorityGate {
+    state: Mutex<GateState>,
+    notify: Notify,
+    lease_counter: AtomicU64,
+}
+
+impl PriorityGate {
+    fn new(limit: usize) -> Self {
+        Self {
+            state: Mutex::new(GateState {
+                limit,
+                ..GateState::default()
+            }),
+            notify: Notify::new(),
+            lease_counter: AtomicU64::new(1),
+        }
+    }
+
+    async fn acquire(self: &Arc<Self>, priority: TranslationPriority) -> Result<PriorityPermit, AppError> {
+        let preempted = CancellationToken::new();
+        let mut waiter = if priority == TranslationPriority::Visible {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.visible_waiters += 1;
+            Some(VisibleWaiter {
+                gate: Arc::clone(self),
+            })
+        } else {
+            None
+        };
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            // Register before checking state so a concurrent release cannot be
+            // lost between the check and the await.
+            notified.as_mut().enable();
+            {
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let can_acquire = state.active < state.limit
+                    && (priority == TranslationPriority::Visible || state.visible_waiters == 0);
+                if can_acquire {
+                    state.active += 1;
+                    let lease_id = if priority == TranslationPriority::Prefetch {
+                        let id = self.lease_counter.fetch_add(1, Ordering::SeqCst);
+                        state.active_prefetch.push((id, preempted.clone()));
+                        id
+                    } else {
+                        0
+                    };
+                    drop(state);
+                    drop(waiter.take());
+                    return Ok(PriorityPermit {
+                        gate: Arc::clone(self),
+                        preempted,
+                        is_prefetch: priority == TranslationPriority::Prefetch,
+                        lease_id,
+                    });
+                }
+                if priority == TranslationPriority::Visible && !state.active_prefetch.is_empty() {
+                    // Yield any active low-priority prefetch so visible-page
+                    // translation is never delayed behind it.
+                    let tokens: Vec<CancellationToken> = state
+                        .active_prefetch
+                        .iter()
+                        .map(|(_, token)| token.clone())
+                        .collect();
+                    drop(state);
+                    for token in tokens {
+                        token.cancel();
+                    }
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
+struct VisibleWaiter {
+    gate: Arc<PriorityGate>,
+}
+
+impl Drop for VisibleWaiter {
+    fn drop(&mut self) {
+        let mut state = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.visible_waiters = state.visible_waiters.saturating_sub(1);
+        drop(state);
+        self.gate.notify.notify_waiters();
+    }
+}
+
+struct PriorityPermit {
+    gate: Arc<PriorityGate>,
+    preempted: CancellationToken,
+    is_prefetch: bool,
+    lease_id: u64,
+}
+
+impl Drop for PriorityPermit {
+    fn drop(&mut self) {
+        let mut state = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active = state.active.saturating_sub(1);
+        if self.is_prefetch {
+            state.active_prefetch.retain(|(id, _)| *id != self.lease_id);
+        }
+        drop(state);
+        self.gate.notify.notify_waiters();
+    }
+}
+
+/// Process-wide translation concurrency limiter with visible-page priority.
+/// Cloud Providers allow up to two in-flight batch requests; local Ollama
+/// allows one (spec ranges: cloud 2–3, local 1–2). Visible-page requests take
+/// precedence over low-priority prefetch and actively preempt an in-flight
+/// prefetch when the concurrency slot is full.
 pub struct TranslationConcurrency {
-    cloud: Arc<Semaphore>,
-    local: Arc<Semaphore>,
+    cloud: Arc<PriorityGate>,
+    local: Arc<PriorityGate>,
     cloud_limit: usize,
     local_limit: usize,
 }
@@ -57,8 +189,8 @@ impl TranslationConcurrency {
         let cloud_limit = cloud_limit.max(1);
         let local_limit = local_limit.max(1);
         Self {
-            cloud: Arc::new(Semaphore::new(cloud_limit)),
-            local: Arc::new(Semaphore::new(local_limit)),
+            cloud: Arc::new(PriorityGate::new(cloud_limit)),
+            local: Arc::new(PriorityGate::new(local_limit)),
             cloud_limit,
             local_limit,
         }
@@ -72,17 +204,13 @@ impl TranslationConcurrency {
         }
     }
 
-    async fn acquire(&self, local: bool) -> Result<OwnedSemaphorePermit, AppError> {
-        let semaphore = if local {
-            &self.local
-        } else {
-            &self.cloud
-        };
-        semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::internal("translation concurrency limiter closed"))
+    async fn acquire(
+        &self,
+        local: bool,
+        priority: TranslationPriority,
+    ) -> Result<PriorityPermit, AppError> {
+        let gate = if local { &self.local } else { &self.cloud };
+        gate.acquire(priority).await
     }
 }
 
@@ -390,6 +518,7 @@ pub struct PreparedTranslation {
     pub runtime: Option<ProviderRuntime>,
     pub scanned_page: bool,
     pub blocks: Vec<PreparedBlock>,
+    pub priority: TranslationPriority,
 }
 
 #[async_trait]
@@ -1098,6 +1227,7 @@ pub fn prepare_whole_paper(
                 runtime: runtime.clone(),
                 scanned_page: page.scanned_page,
                 blocks: page.blocks,
+                priority: TranslationPriority::Visible,
             })
             .collect::<Vec<_>>();
 
@@ -1195,6 +1325,7 @@ pub fn prepare_translation(
                 runtime: None,
                 scanned_page: true,
                 blocks: Vec::new(),
+                priority: request.priority,
             });
         }
 
@@ -1312,6 +1443,7 @@ pub fn prepare_translation(
             runtime: Some(runtime),
             scanned_page: false,
             blocks: prepared_blocks,
+            priority: request.priority,
         })
     })
 }
@@ -1449,6 +1581,7 @@ struct RunMeta {
     local: bool,
     cloud: bool,
     prompt_version: String,
+    priority: TranslationPriority,
 }
 
 #[derive(Clone)]
@@ -1484,13 +1617,16 @@ fn placeholder_error(provider_id: &str, reason: &str) -> AppError {
 
 async fn persist_translation(
     db: Arc<Database>,
+    db_generation: u64,
     paper_id: String,
     page_index: i64,
     key: TranslationCacheKey,
     text: String,
 ) {
     let result = tokio::task::spawn_blocking(move || {
-        db.with_conn(|conn| store_translation(conn, &paper_id, page_index, &key, &text))
+        db.with_conn_if_generation(db_generation, |conn| {
+            store_translation(conn, &paper_id, page_index, &key, &text)
+        })
     })
     .await;
     match result {
@@ -1512,12 +1648,14 @@ async fn persist_translation(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_batch(
     emitter: Emitter,
     concurrency: Arc<TranslationConcurrency>,
     executor: Arc<dyn BatchTranslationExecutor>,
     meta: RunMeta,
     db: Arc<Database>,
+    db_generation: u64,
     cancel: CancellationToken,
     work: Vec<PendingWork>,
 ) {
@@ -1590,9 +1728,9 @@ async fn run_batch(
                 .collect(),
         };
 
-        let permit: Result<OwnedSemaphorePermit, AppError> = tokio::select! {
+        let permit: Result<PriorityPermit, AppError> = tokio::select! {
             _ = cancel.cancelled() => Err(cancelled_error()),
-            permit = concurrency.acquire(meta.local) => permit,
+            permit = concurrency.acquire(meta.local, meta.priority) => permit,
         };
         let permit = match permit {
             Ok(permit) => permit,
@@ -1612,14 +1750,35 @@ async fn run_batch(
             }
         };
 
+        enum BatchOutcome {
+            Result(Result<PartialTranslationResult, AppError>),
+            Preempted,
+        }
         let outcome = tokio::select! {
-            _ = cancel.cancelled() => Err(cancelled_error()),
-            result = executor.translate_partial(request) => result,
+            _ = cancel.cancelled() => BatchOutcome::Result(Err(cancelled_error())),
+            _ = permit.preempted.cancelled(), if permit.is_prefetch => BatchOutcome::Preempted,
+            result = executor.translate_partial(request) => BatchOutcome::Result(result),
         };
         drop(permit);
 
         match outcome {
-            Err(err) => {
+            BatchOutcome::Preempted => {
+                // Yield low-priority prefetch back to queued so visible-page
+                // translation can take the single local concurrency slot.
+                for block in &remaining {
+                    emitter.block_status(
+                        &block.id,
+                        block.page_index,
+                        TranslationBlockStatus::Queued,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                break;
+            }
+            BatchOutcome::Result(Err(err)) => {
                 for block in &remaining {
                     emitter.block_status(
                         &block.id,
@@ -1633,10 +1792,48 @@ async fn run_batch(
                 }
                 break;
             }
-            Ok(partial) => {
+            BatchOutcome::Result(Ok(partial)) => {
+                if db.generation() != db_generation {
+                    // A backup restore replaced the Library while this request
+                    // was in flight; never emit or cache into the new DB.
+                    break;
+                }
                 let mut retry_blocks: Vec<PendingWork> = Vec::new();
                 let mut retry_reason: Option<String> = None;
                 let structural_error = partial.structural_error.clone();
+                let has_invalid_expected = remaining.iter().any(|block| {
+                    partial.invalid_ids.iter().any(|invalid| invalid == &block.id)
+                        || !partial.translations.contains_key(&block.id)
+                });
+                if structural_error.is_none()
+                    && !partial.unknown_ids.is_empty()
+                    && !has_invalid_expected
+                {
+                    // Unknown IDs are a validation failure even when every
+                    // expected ID is present: retry the whole batch before
+                    // rendering or caching anything from this response.
+                    let reason = format!(
+                        "响应包含未知 blockId：{}",
+                        partial.unknown_ids.join(", ")
+                    );
+                    if attempt >= MAX_VALIDATION_ATTEMPTS {
+                        let err = validation_error(&meta.provider_id, &reason);
+                        for block in &remaining {
+                            emitter.block_status(
+                                &block.id,
+                                block.page_index,
+                                TranslationBlockStatus::Error,
+                                None,
+                                None,
+                                Some(err.clone()),
+                                None,
+                            );
+                        }
+                        break;
+                    }
+                    attempt += 1;
+                    continue;
+                }
                 for block in remaining {
                     let id = &block.id;
                     if structural_error.is_some()
@@ -1660,6 +1857,7 @@ async fn run_batch(
                         Ok(restored) if !restored.trim().is_empty() => {
                             persist_translation(
                                 Arc::clone(&db),
+                                db_generation,
                                 meta.paper_id.clone(),
                                 meta.page_index,
                                 block.cache_key.clone(),
@@ -1734,6 +1932,7 @@ async fn run_page_blocks(
     prepared: &PreparedTranslation,
     emitter: Emitter,
     db: Arc<Database>,
+    db_generation: u64,
     executor: Option<Arc<dyn BatchTranslationExecutor>>,
     concurrency: Arc<TranslationConcurrency>,
     cancel: CancellationToken,
@@ -1748,6 +1947,7 @@ async fn run_page_blocks(
         local: prepared.local,
         cloud: prepared.cloud,
         prompt_version: prepared.prompt_version.clone(),
+        priority: prepared.priority,
     };
 
     let mut pending: Vec<PendingWork> = Vec::new();
@@ -1800,6 +2000,7 @@ async fn run_page_blocks(
                         executor,
                         meta,
                         db,
+                        db_generation,
                         cancel,
                         batch,
                     )
@@ -1855,6 +2056,7 @@ pub async fn execute_translation(
         jobs.register_for_provider_and_paper(&prepared.provider_id, &prepared.paper_id);
     let job_id = registration.job_id.clone();
     let cancel = registration.token.clone();
+    let db_generation = db.generation();
     let meta = RunMeta {
         paper_id: prepared.paper_id.clone(),
         page_index: prepared.page_index,
@@ -1865,6 +2067,7 @@ pub async fn execute_translation(
         local: prepared.local,
         cloud: prepared.cloud,
         prompt_version: prepared.prompt_version.clone(),
+        priority: prepared.priority,
     };
     let tracker = Arc::new(Mutex::new(RunTracker::default()));
     let emitter = Emitter {
@@ -1887,6 +2090,7 @@ pub async fn execute_translation(
         &prepared,
         emitter.clone(),
         Arc::clone(&db),
+        db_generation,
         executor,
         Arc::clone(&concurrency),
         cancel.clone(),
@@ -1947,6 +2151,7 @@ pub async fn execute_whole_paper(
     let job_id = registration.job_id.clone();
     let cancel = registration.token.clone();
     let paused = Arc::clone(&registration.paused);
+    let db_generation = db.generation();
 
     (sink)(WholePaperEvent::Started {
         job_id: job_id.clone(),
@@ -1968,7 +2173,7 @@ pub async fn execute_whole_paper(
     let mut failed_total = 0u32;
 
     for page in &prepared.pages {
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || db.generation() != db_generation {
             break;
         }
         (sink)(WholePaperEvent::PageStarted {
@@ -2021,6 +2226,7 @@ pub async fn execute_whole_paper(
             page,
             emitter,
             Arc::clone(&db),
+            db_generation,
             executor.clone(),
             Arc::clone(&concurrency),
             cancel.clone(),

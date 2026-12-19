@@ -139,6 +139,7 @@ impl ProviderRegistry {
     ) -> Result<ChatResponse, AppError> {
         ensure_provider_allowed(runtime)?;
         ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())?;
+        crate::providers::ollama::ensure_local_ollama_model(&runtime.config, &request.model)?;
         self.chat_provider(runtime).chat(request).await
     }
 
@@ -151,6 +152,7 @@ impl ProviderRegistry {
     ) -> Result<StreamOutcome, AppError> {
         ensure_provider_allowed(runtime)?;
         ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())?;
+        crate::providers::ollama::ensure_local_ollama_model(&runtime.config, &request.model)?;
         self.chat_provider(runtime)
             .stream_chat(request, on_delta, cancel)
             .await
@@ -165,6 +167,7 @@ impl ProviderRegistry {
     ) -> Result<TranslationResult, AppError> {
         ensure_provider_allowed(runtime)?;
         ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())?;
+        crate::providers::ollama::ensure_local_ollama_model(&runtime.config, &request.model)?;
         self.translation_provider(runtime)
             .translate_blocks(request)
             .await
@@ -179,6 +182,7 @@ impl ProviderRegistry {
     ) -> Result<PartialTranslationResult, AppError> {
         ensure_provider_allowed(runtime)?;
         ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())?;
+        crate::providers::ollama::ensure_local_ollama_model(&runtime.config, &request.model)?;
         self.translation_provider(runtime)
             .translate_blocks_partial(request)
             .await

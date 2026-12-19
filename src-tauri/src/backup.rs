@@ -788,23 +788,32 @@ fn validate_staged_restore(staging_dir: &Path) -> Result<BackupManifest, AppErro
 
     // Cross-check DB paper_files rows with manifest PDFs and staged PDFs.
     let mut stmt = conn
-        .prepare("SELECT paper_id, relative_path FROM paper_files")
+        .prepare("SELECT paper_id, relative_path, sha256 FROM paper_files")
         .map_err(|_| backup_invalid("备份数据库缺少 paper_files 表"))?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })
         .map_err(map_restore_sqlite)?;
     let mut db_pdfs = BTreeMap::new();
     for row in rows {
-        let (paper_id, relative_path) = row.map_err(map_restore_sqlite)?;
+        let (paper_id, relative_path, sha256) = row.map_err(map_restore_sqlite)?;
         if !is_safe_pdf_relative_path(&relative_path) {
             return Err(backup_invalid(format!(
                 "备份数据库包含不安全的 PDF 路径：{relative_path}"
             )));
         }
+        if !is_sha256_hex(&sha256) {
+            return Err(backup_invalid(format!(
+                "备份数据库中 PDF SHA-256 无效：{relative_path}"
+            )));
+        }
         if db_pdfs
-            .insert(relative_path.clone(), paper_id)
+            .insert(relative_path.clone(), (paper_id, sha256))
             .is_some()
         {
             return Err(backup_invalid(format!(
@@ -820,7 +829,7 @@ fn validate_staged_restore(staging_dir: &Path) -> Result<BackupManifest, AppErro
         )));
     }
     for pdf in &manifest.pdfs {
-        let Some(paper_id) = db_pdfs.get(&pdf.path) else {
+        let Some((paper_id, db_sha256)) = db_pdfs.get(&pdf.path) else {
             return Err(backup_invalid(format!(
                 "备份清单中的 PDF 未在数据库 paper_files 中引用：{}",
                 pdf.path
@@ -829,6 +838,12 @@ fn validate_staged_restore(staging_dir: &Path) -> Result<BackupManifest, AppErro
         if paper_id != &pdf.paper_id {
             return Err(backup_invalid(format!(
                 "备份清单中的 PDF paper_id 与数据库不一致：{}",
+                pdf.path
+            )));
+        }
+        if !db_sha256.eq_ignore_ascii_case(&pdf.sha256) {
+            return Err(backup_invalid(format!(
+                "备份清单中的 PDF SHA-256 与数据库 paper_files 不一致：{}",
                 pdf.path
             )));
         }

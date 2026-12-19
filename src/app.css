@@ -1831,6 +1831,13 @@ button:disabled {
   font-weight: 600;
 }
 
+.ai-offline-status {
+  flex: 1 0 100%;
+  margin: 0;
+  font-weight: 600;
+  color: #7f1d1d;
+}
+
 .ai-messages {
   flex: 1 1 auto;
   display: flex;

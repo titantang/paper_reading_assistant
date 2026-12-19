@@ -3,10 +3,11 @@ import type { Backend } from "../../lib/backend";
 import { FocusTrap } from "../../lib/FocusTrap";
 import { normalizeBackendError } from "../../lib/errors";
 import { useObsidianStore } from "./obsidianStore";
-import type {
-  ObsidianTitleLanguage,
-  ObsidianTemplatePreview,
-  ObsidianValidation,
+import {
+  OBSIDIAN_STATUS_META,
+  type ObsidianTitleLanguage,
+  type ObsidianTemplatePreview,
+  type ObsidianValidation,
 } from "./types";
 
 export const OBSIDIAN_FOLDER_DEBOUNCE_MS = 300;
@@ -56,7 +57,13 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
     (state) => state.updateTemplateOptions,
   );
   const pickVault = useObsidianStore((state) => state.pickVault);
+  const syncAll = useObsidianStore((state) => state.syncAll);
+  const openNote = useObsidianStore((state) => state.openNote);
 
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [confirmSyncCreate, setConfirmSyncCreate] = useState(false);
   const [vaultRoot, setVaultRoot] = useState(settings?.vaultRoot ?? "");
   const [folderInput, setFolderInput] = useState(settings?.noteFolder ?? "");
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(
@@ -267,6 +274,75 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
     ? vaultNameFromPath(pendingSwitch.vaultRoot)
     : "";
 
+  const globalSync = settings?.globalSync ?? null;
+  const globalStatus = globalSync?.status ?? "pending";
+  const globalMeta =
+    globalSync && globalSync.linkedNoteCount === 0 && globalStatus === "pending"
+      ? { label: "尚未链接笔记", icon: "○" }
+      : OBSIDIAN_STATUS_META[globalStatus];
+
+  const handleSyncAll = async () => {
+    if (!globalSync || syncBusy || globalSync.linkedNoteCount === 0) return;
+    if (globalSync.needsFolderCreation) {
+      setConfirmSyncCreate(true);
+      return;
+    }
+    setSyncBusy(true);
+    setSyncError(null);
+    setSyncMessage(null);
+    try {
+      const result = await syncAll(backend, false);
+      if (result) {
+        setSyncMessage(
+          `已同步：已同步 ${result.syncedCount} 篇，冲突 ${result.conflictCount} 篇，暂停-已删除 ${result.pausedDeletedCount} 篇，失败 ${result.errorCount} 篇`,
+        );
+      } else {
+        setSyncError("立即同步失败，请重试");
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleConfirmSyncAllCreate = async () => {
+    if (syncBusy) return;
+    setSyncBusy(true);
+    setSyncError(null);
+    setSyncMessage(null);
+    try {
+      const result = await syncAll(backend, true);
+      if (result && !result.needsFolderCreation) {
+        setConfirmSyncCreate(false);
+      }
+      if (result) {
+        setSyncMessage(
+          `已同步：已同步 ${result.syncedCount} 篇，冲突 ${result.conflictCount} 篇，暂停-已删除 ${result.pausedDeletedCount} 篇，失败 ${result.errorCount} 篇`,
+        );
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleOpenGlobalNote = async () => {
+    if (!globalSync?.primaryPaperId || syncBusy) return;
+    setSyncBusy(true);
+    setSyncError(null);
+    setSyncMessage(null);
+    try {
+      const result = await openNote(backend, globalSync.primaryPaperId);
+      setSyncMessage(
+        result.opened
+          ? "已在 Obsidian 中打开最近同步的 Paper Note"
+          : "已准备 Obsidian 打开链接，但未能唤起 Obsidian",
+      );
+    } catch (error) {
+      setSyncError(normalizeBackendError(error).message);
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   return (
     <div className="obsidian-section">
       <section aria-labelledby="obsidian-heading">
@@ -428,10 +504,105 @@ export function ObsidianSection({ backend }: { backend: Backend }) {
                     "—"}
                 </dd>
               </dl>
+              <div
+                className="obsidian-global-sync"
+                data-testid="obsidian-global-sync"
+                role="status"
+                aria-live="polite"
+              >
+                <p className="obsidian-global-status">
+                  <span className="sync-pill-icon" aria-hidden="true">
+                    {globalMeta.icon}
+                  </span>{" "}
+                  全局同步状态：<strong>{globalMeta.label}</strong>
+                </p>
+                {globalSync ? (
+                  <p className="field-hint">
+                    已链接 {globalSync.linkedNoteCount} 篇 · 已同步{" "}
+                    {globalSync.syncedCount} · 保存中 {globalSync.pendingCount} ·
+                    冲突 {globalSync.conflictCount} · 暂停-已删除{" "}
+                    {globalSync.pausedDeletedCount} · 失败{" "}
+                    {globalSync.errorCount}
+                    {globalSync.lastSyncedAt
+                      ? ` · 最后同步 ${globalSync.lastSyncedAt}`
+                      : ""}
+                  </p>
+                ) : null}
+                {globalSync?.errorMessage ? (
+                  <p className="inline-error" role="alert">
+                    原因：{globalSync.errorMessage}
+                  </p>
+                ) : null}
+                <div className="provider-actions">
+                  <button
+                    type="button"
+                    disabled={
+                      syncBusy || !globalSync || globalSync.linkedNoteCount === 0
+                    }
+                    onClick={() => void handleSyncAll()}
+                  >
+                    {syncBusy ? "正在同步…" : "立即同步"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      syncBusy ||
+                      !globalSync?.canOpenInObsidian ||
+                      !globalSync.primaryPaperId
+                    }
+                    onClick={() => void handleOpenGlobalNote()}
+                  >
+                    在 Obsidian 中打开
+                  </button>
+                </div>
+                {syncMessage ? (
+                  <p className="success-text" role="status">
+                    {syncMessage}
+                  </p>
+                ) : null}
+                {syncError ? (
+                  <p className="inline-error" role="alert">
+                    {syncError}
+                  </p>
+                ) : null}
+                {confirmSyncCreate ? (
+                  <FocusTrap
+                    className="sync-confirm"
+                    role="alertdialog"
+                    aria-label="确认创建目标文件夹并同步"
+                    onEscape={() => {
+                      if (!syncBusy) setConfirmSyncCreate(false);
+                    }}
+                  >
+                    <p>
+                      目标文件夹 <code>{settings.noteFolder}</code>{" "}
+                      尚不存在。是否在 Vault 中确认创建并同步全部已链接笔记？
+                    </p>
+                    <div className="sync-actions">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={syncBusy}
+                        onClick={() => void handleConfirmSyncAllCreate()}
+                      >
+                        确认创建并同步
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncBusy}
+                        onClick={() => setConfirmSyncCreate(false)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </FocusTrap>
+                ) : null}
+              </div>
               <p className="field-hint">
-                缺少目标文件夹时不会自动创建；首次写入前会在阅读器同步详情中请求确认。
-                校验失败会暂停同步并禁止写入。可在阅读器工具栏的同步状态胶囊中执行「立即同步」与「在
-                Obsidian 中打开」。
+                缺少目标文件夹时不会自动创建；首次写入前会在阅读器同步详情或此处请求确认。
+                校验失败会暂停同步并禁止写入。阅读器工具栏与 Settings
+                均提供「立即同步」与「在 Obsidian 中打开」；打开动作使用最近同步且当前存在的
+                Paper Note。
               </p>
             </div>
 

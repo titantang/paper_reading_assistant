@@ -57,9 +57,23 @@ describe("Paper info metadata and per-Paper target language override", () => {
     const paper = makePaper();
     const updated = { ...paper, title: "Updated Title", targetLanguage: "en" };
     const updatePaperMetadata = vi.fn().mockResolvedValue(updated);
+    const obsidianNotifyChange = vi.fn().mockResolvedValue({
+      paperId: paper.id,
+      status: "saving",
+      vaultName: "titan",
+      vaultRoot: "/tmp/vault",
+      noteFolder: "3.Resources/Papers",
+      noteRelativePath: null,
+      lastSyncedAt: null,
+      errorMessage: null,
+      needsFolderCreation: false,
+      canOpenInObsidian: false,
+      manualMergePaused: false,
+    });
     const backend = makeBackend({
       listLibrary: vi.fn().mockResolvedValue({ papers: [paper] }),
       updatePaperMetadata,
+      obsidianNotifyChange,
     });
     render(<App backend={backend} />);
     await screen.findByText("1 篇论文");
@@ -97,6 +111,7 @@ describe("Paper info metadata and per-Paper target language override", () => {
       }),
     );
     expect((await screen.findAllByText("Updated Title")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(obsidianNotifyChange).toHaveBeenCalledWith(paper.id));
   });
 
   it("resets an existing override to follow global (null)", async () => {
