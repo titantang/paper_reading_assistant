@@ -5,6 +5,7 @@ import {
   useNavigationStore,
   type SettingsSectionDefinition,
 } from "./navigationStore";
+import { CacheDataSection } from "./CacheDataSection";
 import { GeneralSection } from "./GeneralSection";
 import { PrivacyAboutSection } from "./PrivacyAboutSection";
 import { ProvidersSection } from "./ProvidersSection";
@@ -90,11 +91,15 @@ export function SettingsView({ backend }: SettingsViewProps) {
               {section === "providers" ? (
                 <ProvidersSection backend={backend} />
               ) : null}
+              {section === "cache" ? (
+                <CacheDataSection backend={backend} />
+              ) : null}
               {section === "privacy" ? (
                 <PrivacyAboutSection backend={backend} />
               ) : null}
               {section !== "general" &&
               section !== "providers" &&
+              section !== "cache" &&
               section !== "privacy" ? (
                 <PlaceholderSection section={activeDefinition} />
               ) : null}

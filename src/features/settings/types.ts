@@ -140,6 +140,42 @@ export interface GeneralSettings {
   basePromptVersion: string;
 }
 
+export interface CacheDataUsage {
+  textCacheBytes: number;
+  textCacheFiles: number;
+  thumbnailCacheBytes: number;
+  thumbnailCacheFiles: number;
+  extractionCacheBytes: number;
+  extractionCacheFiles: number;
+  translationEntryCount: number;
+  translationEstimatedBytes: number;
+  aiThreadCount: number;
+  aiMessageCount: number;
+  aiHistoryEstimatedBytes: number;
+  libraryPdfCount: number;
+  libraryPdfBytes: number;
+  databaseBytes: number;
+}
+
+export interface ExtractionCacheCleanupResult {
+  removedFiles: number;
+  freedBytes: number;
+  message: string;
+}
+
+export interface TranslationCacheCleanupResult {
+  deletedEntries: number;
+  message: string;
+}
+
+export interface AiHistoryCleanupResult {
+  deletedThreads: number;
+  deletedMessages: number;
+  cancelledRequests: number;
+  preservedExcerpts: number;
+  message: string;
+}
+
 export interface UpdateGeneralSettingsInput {
   targetLanguage?: string;
   explanationLanguage?: string;
