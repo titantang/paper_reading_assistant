@@ -15,6 +15,7 @@ import { useSettingsStore } from "../settings/settingsStore";
 import { ObsidianSection } from "./ObsidianSection";
 import { SyncStatusCapsule } from "./SyncStatusCapsule";
 import { useObsidianStore } from "./obsidianStore";
+import type { ObsidianTemplateOptionsUpdateInput } from "./types";
 
 const PAPER_ID = "0193b1a0-0000-7000-8000-000000000001";
 
@@ -28,7 +29,7 @@ function resetStores() {
 describe("Obsidian settings section", () => {
   beforeEach(resetStores);
 
-  it("prefills titan vault and 3.Resources/Papers, shows validation with icon, and saves valid folder/vault changes", async () => {
+  it("prefills titan vault and 3.Resources/Papers, shows validation with icon, and confirms vault/folder switches with explanation before saving", async () => {
     const user = userEvent.setup();
     const validateSettings = vi.fn(async (input) =>
       input.noteFolder.includes("..")
@@ -69,7 +70,7 @@ describe("Obsidian settings section", () => {
     expect(screen.getByLabelText("相对笔记文件夹")).toHaveValue(
       "3.Resources/Papers",
     );
-    const validationBox = screen.getByText(/Vault 与目标文件夹有效/);
+    const validationBox = await screen.findByText(/Vault 与目标文件夹有效/);
     expect(validationBox).toBeInTheDocument();
     expect(validationBox.closest(".obsidian-validation")).toHaveAttribute(
       "data-status",
@@ -92,6 +93,15 @@ describe("Obsidian settings section", () => {
 
     await user.clear(folderInput);
     await user.type(folderInput, "3.Resources/Notes");
+    const switchDialog = await screen.findByRole("alertdialog", {
+      name: "确认切换 Vault 或目标文件夹",
+    });
+    expect(switchDialog).toHaveTextContent("paper_id");
+    expect(switchDialog).toHaveTextContent("不会移动或删除");
+    expect(updateSettings).not.toHaveBeenCalled();
+    await user.click(
+      within(switchDialog).getByRole("button", { name: "确认切换" }),
+    );
     await waitFor(() =>
       expect(updateSettings).toHaveBeenCalledWith({
         vaultRoot:
@@ -103,6 +113,30 @@ describe("Obsidian settings section", () => {
 
     await user.click(screen.getByRole("button", { name: "选择其他文件夹…" }));
     await waitFor(() => expect(pickVault).toHaveBeenCalled());
+    const vaultDialog = await screen.findByRole("alertdialog", {
+      name: "确认切换 Vault 或目标文件夹",
+    });
+    // Cancelling leaves the saved vault untouched.
+    await user.click(within(vaultDialog).getByRole("button", { name: "取消" }));
+    expect(updateSettings).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        vaultRoot:
+          "/Users/titan/Library/Mobile Documents/iCloud~md~obsidian/Documents/OtherVault",
+      }),
+    );
+    expect(
+      screen.queryByRole("alertdialog", {
+        name: "确认切换 Vault 或目标文件夹",
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "选择其他文件夹…" }));
+    const vaultDialog2 = await screen.findByRole("alertdialog", {
+      name: "确认切换 Vault 或目标文件夹",
+    });
+    await user.click(
+      within(vaultDialog2).getByRole("button", { name: "确认切换" }),
+    );
     await waitFor(() =>
       expect(updateSettings).toHaveBeenCalledWith({
         vaultRoot:
@@ -259,7 +293,7 @@ describe("Obsidian reader sync status capsule", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows conflict status and reason without silently overwriting", async () => {
+  it("shows conflict status with the three explicit resolution choices and reason without silently overwriting", async () => {
     const user = userEvent.setup();
     const syncStatus = vi.fn().mockResolvedValue(
       makeObsidianNoteStatus({
@@ -281,6 +315,212 @@ describe("Obsidian reader sync status capsule", () => {
     expect(
       within(dialog).getByText(/不会覆盖你的修改/),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "覆盖 Obsidian 版本" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", {
+        name: "将应用版本另存为冲突副本",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "暂停并手动合并" }),
+    ).toBeInTheDocument();
+  });
+
+  it("overwrites the Obsidian version and restores synced status on explicit choice", async () => {
+    const user = userEvent.setup();
+    const syncStatus = vi.fn().mockResolvedValue(
+      makeObsidianNoteStatus({
+        status: "conflict",
+        errorMessage: "外部修改冲突",
+      }),
+    );
+    const resolveConflict = vi.fn().mockResolvedValue({
+      status: makeObsidianNoteStatus({ paperId: PAPER_ID, status: "synced" }),
+      resolution: "overwrite_obsidian",
+      conflictCopyPath: null,
+      message: "已用应用当前版本覆盖 Obsidian 笔记并更新基线，已恢复同步",
+    });
+    const backend = makeBackend({
+      obsidianSyncStatus: syncStatus,
+      obsidianConflictResolve: resolveConflict,
+    });
+    render(<SyncStatusCapsule backend={backend} paperId={PAPER_ID} />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：冲突",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Obsidian 同步详情" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "覆盖 Obsidian 版本" }),
+    );
+    await waitFor(() =>
+      expect(resolveConflict).toHaveBeenCalledWith(
+        PAPER_ID,
+        "overwrite_obsidian",
+      ),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：已同步",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/已用应用当前版本覆盖/),
+    ).toBeInTheDocument();
+  });
+
+  it("saves the app version as an untracked conflict copy and shows the copy path", async () => {
+    const user = userEvent.setup();
+    const syncStatus = vi.fn().mockResolvedValue(
+      makeObsidianNoteStatus({ status: "conflict", errorMessage: "外部修改冲突" }),
+    );
+    const resolveConflict = vi.fn().mockResolvedValue({
+      status: makeObsidianNoteStatus({ paperId: PAPER_ID, status: "synced" }),
+      resolution: "save_conflict_copy",
+      conflictCopyPath:
+        "3.Resources/Papers/2026 - Chen - Paper Title (conflict 2026-12-19 1030).md",
+      message:
+        "已将应用版本另存为冲突副本：3.Resources/Papers/2026 - Chen - Paper Title (conflict 2026-12-19 1030).md，并恢复同步",
+    });
+    const backend = makeBackend({
+      obsidianSyncStatus: syncStatus,
+      obsidianConflictResolve: resolveConflict,
+    });
+    render(<SyncStatusCapsule backend={backend} paperId={PAPER_ID} />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：冲突",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Obsidian 同步详情" });
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "将应用版本另存为冲突副本",
+      }),
+    );
+    await waitFor(() =>
+      expect(resolveConflict).toHaveBeenCalledWith(
+        PAPER_ID,
+        "save_conflict_copy",
+      ),
+    );
+    expect(
+      await within(dialog).findByText(/另存为冲突副本.*conflict 2026-12-19 1030/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：已同步",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("pauses manual merge, offers recheck and resume, and resumes sync", async () => {
+    const user = userEvent.setup();
+    const syncStatus = vi.fn().mockResolvedValue(
+      makeObsidianNoteStatus({ status: "conflict", errorMessage: "外部修改冲突" }),
+    );
+    const resolveConflict = vi.fn().mockResolvedValue({
+      status: makeObsidianNoteStatus({
+        paperId: PAPER_ID,
+        status: "conflict",
+        errorMessage: "已暂停同步以手动合并",
+        manualMergePaused: true,
+      }),
+      resolution: "pause_manual",
+      conflictCopyPath: null,
+      message: "已暂停同步以手动合并",
+    });
+    const recheck = vi.fn().mockResolvedValue(
+      makeObsidianNoteStatus({
+        paperId: PAPER_ID,
+        status: "conflict",
+        errorMessage: "重新检查：仍检测到外部修改，已暂停同步",
+        manualMergePaused: true,
+      }),
+    );
+    const resume = vi
+      .fn()
+      .mockResolvedValue(
+        makeObsidianNoteStatus({ paperId: PAPER_ID, status: "synced" }),
+      );
+    const backend = makeBackend({
+      obsidianSyncStatus: syncStatus,
+      obsidianConflictResolve: resolveConflict,
+      obsidianConflictRecheck: recheck,
+      obsidianConflictResume: resume,
+    });
+    render(<SyncStatusCapsule backend={backend} paperId={PAPER_ID} />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：冲突",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Obsidian 同步详情" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "暂停并手动合并" }),
+    );
+    await waitFor(() =>
+      expect(resolveConflict).toHaveBeenCalledWith(PAPER_ID, "pause_manual"),
+    );
+    expect(
+      await within(dialog).findByRole("button", { name: "重新检查" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "恢复同步" }),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "重新检查" }));
+    await waitFor(() => expect(recheck).toHaveBeenCalledWith(PAPER_ID));
+    expect(
+      (await within(dialog).findAllByText(/仍检测到外部修改/)).length,
+    ).toBeGreaterThan(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "恢复同步" }));
+    await waitFor(() => expect(resume).toHaveBeenCalledWith(PAPER_ID));
+    expect(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：已同步",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the deleted note paused when the prompt is cancelled and never recreates automatically", async () => {
+    const user = userEvent.setup();
+    const syncStatus = vi.fn().mockResolvedValue(
+      makeObsidianNoteStatus({
+        status: "paused_deleted",
+        errorMessage: "笔记已删除，已暂停同步；请在确认后显式重新创建",
+        canOpenInObsidian: false,
+      }),
+    );
+    const recreateNote = vi.fn();
+    const backend = makeBackend({
+      obsidianSyncStatus: syncStatus,
+      obsidianRecreateNote: recreateNote,
+    });
+    render(<SyncStatusCapsule backend={backend} paperId={PAPER_ID} />);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Obsidian 同步状态：暂停-笔记已删除",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Obsidian 同步详情" });
+    expect(within(dialog).getByText("笔记已删除，重新创建？")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(recreateNote).not.toHaveBeenCalled();
+    // Reopening still pauses rather than resurrecting the note.
+    await user.click(
+      screen.getByRole("button", {
+        name: "Obsidian 同步状态：暂停-笔记已删除",
+      }),
+    );
+    expect(
+      screen.getByText("笔记已删除，重新创建？"),
+    ).toBeInTheDocument();
+    expect(recreateNote).not.toHaveBeenCalled();
   });
 
   it("shows saving status and polls until synced", async () => {
@@ -306,11 +546,210 @@ describe("Obsidian reader sync status capsule", () => {
   });
 });
 
+describe("Obsidian template options", () => {
+  beforeEach(resetStores);
+
+  it("shows defaults, read-only preview, tag normalization/validation, restore defaults, and confirms batch re-render with affected count", async () => {
+    const user = userEvent.setup();
+    const initialSnapshot = makeObsidianSettingsSnapshot({
+      linkedNoteCount: 2,
+    });
+    const updateTemplate = vi.fn(
+      async (input: ObsidianTemplateOptionsUpdateInput) => {
+      const snapshot = makeObsidianSettingsSnapshot({
+        linkedNoteCount: 2,
+        templateOptions: {
+          ...input.templateOptions,
+          extraTags: [
+            "paper-reading",
+            ...input.templateOptions.extraTags.filter(
+              (tag) => tag.toLowerCase() !== "paper-reading",
+            ),
+          ],
+        },
+      });
+      return {
+        settings: snapshot,
+        affectedNoteCount: 2,
+        rerenderRequested: input.rerenderExisting,
+        rerenderedCount: input.rerenderExisting ? 2 : 0,
+        skippedConflictCount: 0,
+        skippedDeletedCount: 0,
+        failedCount: 0,
+        message: input.rerenderExisting
+          ? "模板选项已保存：已重渲染 2 篇，跳过冲突 0 篇，跳过已删除 0 篇，失败 0 篇"
+          : "模板选项已保存，仅对新写入生效；未重渲染已链接笔记",
+      };
+      },
+    );
+    const backend = makeBackend({
+      obsidianSettingsGet: async () => initialSnapshot,
+      obsidianTemplateOptionsUpdate: updateTemplate,
+    });
+    render(<ObsidianSection backend={backend} />);
+    await screen.findByRole("heading", { name: "Obsidian", level: 2 });
+
+    const tagsInput = await screen.findByLabelText("额外标签");
+    expect(tagsInput).toHaveValue("paper-reading");
+    expect(screen.getByLabelText("包含译文快照")).toBeChecked();
+    expect(screen.getByLabelText("标题语言")).toHaveValue("zh");
+
+    const preview = await screen.findByLabelText("模板样例预览");
+    expect(preview.tagName).toBe("PRE");
+    expect(preview).toHaveTextContent("## 高亮");
+    expect(preview).toHaveTextContent("### 第 1 页");
+    expect(preview).toHaveTextContent("paper-reading");
+    expect(preview).toHaveTextContent("**译文：**");
+
+    // Typing #ml strips # in the request/preview, and the preview updates.
+    await user.clear(tagsInput);
+    await user.type(tagsInput, "#ml, reading");
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText("模板样例预览"),
+      ).toHaveTextContent('"ml"'),
+    );
+    expect(screen.getByLabelText("模板样例预览")).toHaveTextContent(
+      '"reading"',
+    );
+
+    await user.selectOptions(screen.getByLabelText("标题语言"), "en");
+    await user.click(screen.getByLabelText("包含译文快照"));
+    await waitFor(() =>
+      expect(screen.getByLabelText("模板样例预览")).toHaveTextContent(
+        "## Highlights",
+      ),
+    );
+    const englishPreview = screen.getByLabelText("模板样例预览");
+    expect(englishPreview).toHaveTextContent("### Page 1");
+    expect(englishPreview).not.toHaveTextContent("**译文：**");
+
+    // Illegal tag characters show inline validation and block saving.
+    await user.clear(tagsInput);
+    await user.type(tagsInput, "bad tag");
+    expect(await screen.findByText(/标签无效/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "保存模板选项" }),
+    ).toBeDisabled();
+
+    // Restore defaults resets the form and preview.
+    await user.click(screen.getByRole("button", { name: "恢复默认选项" }));
+    expect(tagsInput).toHaveValue("paper-reading");
+    expect(screen.getByLabelText("包含译文快照")).toBeChecked();
+    expect(screen.getByLabelText("标题语言")).toHaveValue("zh");
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/标签无效/),
+      ).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("模板样例预览")).toHaveTextContent(
+        "## 高亮",
+      ),
+    );
+
+    await user.clear(tagsInput);
+    await user.type(tagsInput, "#ml");
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText("模板样例预览"),
+      ).toHaveTextContent('"ml"'),
+    );
+    await user.click(screen.getByRole("button", { name: "保存模板选项" }));
+    const confirm = screen.getByRole("alertdialog", {
+      name: "确认保存模板选项",
+    });
+    expect(confirm).toHaveTextContent("保存模板选项将影响 2 篇已链接笔记");
+    expect(updateTemplate).not.toHaveBeenCalled();
+    await user.click(
+      within(confirm).getByRole("button", { name: "确认并重渲染" }),
+    );
+    await waitFor(() =>
+      expect(updateTemplate).toHaveBeenCalledWith({
+        templateOptions: {
+          titleLanguage: "zh",
+          includeTranslationSnapshot: true,
+          extraTags: ["paper-reading", "ml"],
+        },
+        rerenderExisting: true,
+      }),
+    );
+    expect(
+      await screen.findByText(/模板选项已保存：已重渲染 2 篇/),
+    ).toBeInTheDocument();
+  });
+
+  it("saves template options for new writes only when the batch re-render confirmation is cancelled", async () => {
+    const user = userEvent.setup();
+    const updateTemplate = vi.fn(
+      async (input: ObsidianTemplateOptionsUpdateInput) => ({
+        settings: makeObsidianSettingsSnapshot({
+          linkedNoteCount: 1,
+          templateOptions: {
+            ...input.templateOptions,
+            extraTags: ["paper-reading"],
+          },
+        }),
+        affectedNoteCount: 1,
+        rerenderRequested: input.rerenderExisting,
+        rerenderedCount: 0,
+        skippedConflictCount: 0,
+        skippedDeletedCount: 0,
+        failedCount: 0,
+        message: "模板选项已保存，仅对新写入生效；未重渲染已链接笔记",
+      }),
+    );
+    const backend = makeBackend({
+      obsidianSettingsGet: async () =>
+        makeObsidianSettingsSnapshot({ linkedNoteCount: 1 }),
+      obsidianTemplateOptionsUpdate: updateTemplate,
+    });
+    render(<ObsidianSection backend={backend} />);
+    await screen.findByRole("heading", { name: "Obsidian", level: 2 });
+    await screen.findByLabelText("模板样例预览");
+    await user.selectOptions(screen.getByLabelText("标题语言"), "en");
+    await waitFor(() =>
+      expect(screen.getByLabelText("模板样例预览")).toHaveTextContent(
+        "## Highlights",
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "保存模板选项" }));
+    const confirm = screen.getByRole("alertdialog", {
+      name: "确认保存模板选项",
+    });
+    expect(confirm).toHaveTextContent("1 篇已链接笔记");
+    await user.click(
+      within(confirm).getByRole("button", {
+        name: "取消（仅对新写入生效）",
+      }),
+    );
+    await waitFor(() =>
+      expect(updateTemplate).toHaveBeenCalledWith({
+        templateOptions: {
+          titleLanguage: "en",
+          includeTranslationSnapshot: true,
+          extraTags: ["paper-reading"],
+        },
+        rerenderExisting: false,
+      }),
+    );
+    expect(
+      await screen.findByText(/仅对新写入生效/),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("Obsidian settings snapshot fixtures", () => {
-  it("has default titan vault and note folder", () => {
+  it("has default titan vault, note folder, and template options", () => {
     const snapshot = makeObsidianSettingsSnapshot();
     expect(snapshot.vaultName).toBe("titan");
     expect(snapshot.noteFolder).toBe("3.Resources/Papers");
+    expect(snapshot.templateOptions).toEqual({
+      titleLanguage: "zh",
+      includeTranslationSnapshot: true,
+      extraTags: ["paper-reading"],
+    });
+    expect(snapshot.linkedNoteCount).toBe(0);
     expect(makeSnapshot()).toBeTruthy();
   });
 });

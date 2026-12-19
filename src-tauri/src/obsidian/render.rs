@@ -19,6 +19,8 @@ pub const REGION_END: &str = "%% paper-assistant:end %%";
 const DATE_FORMAT: &[FormatItem<'static>] = format_description!("[year]-[month]-[day]");
 const DATETIME_FORMAT: &[FormatItem<'static>] =
     format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]");
+const CONFLICT_TIMESTAMP_FORMAT: &[FormatItem<'static>] =
+    format_description!("[year]-[month]-[day] [hour][minute]");
 
 const FIXED_PROPERTIES: &[&str] = &[
     "paper_id", "title", "authors", "year", "tags", "source", "venue", "doi", "arxiv", "created",
@@ -47,6 +49,36 @@ impl Default for RenderOptions {
             title_language: TitleLanguage::Zh,
             include_translation_snapshot: true,
             extra_tags: Vec::new(),
+        }
+    }
+}
+
+/// Safe, persisted template options exposed to the Settings UI. The template
+/// body itself is fixed in Rust; no arbitrary user template files exist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TemplateOptions {
+    pub title_language: TitleLanguage,
+    pub include_translation_snapshot: bool,
+    pub extra_tags: Vec<String>,
+}
+
+impl Default for TemplateOptions {
+    fn default() -> Self {
+        Self {
+            title_language: TitleLanguage::Zh,
+            include_translation_snapshot: true,
+            extra_tags: vec![crate::obsidian::settings::DEFAULT_TEMPLATE_TAG.to_string()],
+        }
+    }
+}
+
+impl TemplateOptions {
+    pub fn render_options(&self) -> RenderOptions {
+        RenderOptions {
+            title_language: self.title_language,
+            include_translation_snapshot: self.include_translation_snapshot,
+            extra_tags: self.extra_tags.clone(),
         }
     }
 }
@@ -144,6 +176,14 @@ pub fn format_local_datetime(now_utc: OffsetDateTime, offset: UtcOffset) -> Stri
         .to_offset(offset)
         .format(DATETIME_FORMAT)
         .unwrap_or_else(|_| "1970-01-01T00:00:00".to_string())
+}
+
+/// Local `YYYY-MM-DD HHmm` stamp used for conflict-copy filenames.
+pub fn format_conflict_timestamp(now_utc: OffsetDateTime, offset: UtcOffset) -> String {
+    now_utc
+        .to_offset(offset)
+        .format(CONFLICT_TIMESTAMP_FORMAT)
+        .unwrap_or_else(|_| "1970-01-01 0000".to_string())
 }
 
 struct FmBlock {
@@ -660,4 +700,55 @@ pub fn render_note(
         None => format!("\n# {}\n\n{}", input.paper.title, managed),
     };
     Ok(format!("{frontmatter}{body}"))
+}
+
+/// Deterministic read-only sample Paper Note used by the Settings template
+/// preview. Never writes to the vault.
+pub fn render_sample_preview(options: &RenderOptions) -> Result<String, AppError> {
+    let input = RenderInput {
+        paper: RenderPaper {
+            id: "0193b1a0-0000-7000-8000-000000000001".to_string(),
+            title: "Sparse Mixture Routing".to_string(),
+            authors: vec!["Wei Chen".to_string(), "Ada Lovelace".to_string()],
+            year: Some(2026),
+            venue: Some("NeurIPS".to_string()),
+            doi: None,
+            arxiv: None,
+            tags: vec!["ml".to_string()],
+            created_at: "2026-01-15T02:00:00.000Z".to_string(),
+        },
+        highlights: vec![RenderHighlight {
+            id: "0193b1a0-0000-7000-8000-000000000101".to_string(),
+            page_index: 0,
+            quote_exact: "The sample quote from the paper.".to_string(),
+            translation_snapshot: Some("示例译文快照".to_string()),
+            note_body: Some("示例高亮笔记".to_string()),
+            created_at: "2026-01-15T03:00:00.000Z".to_string(),
+        }],
+        excerpts: vec![
+            RenderExcerpt {
+                id: "0193b1a0-0000-7000-8000-000000000501".to_string(),
+                highlight_id: Some("0193b1a0-0000-7000-8000-000000000101".to_string()),
+                page_index: Some(0),
+                model_id: "sample-model".to_string(),
+                answer_markdown: "Sample nested AI excerpt.".to_string(),
+                created_at: "2026-01-15T04:00:00.000Z".to_string(),
+            },
+            RenderExcerpt {
+                id: "0193b1a0-0000-7000-8000-000000000502".to_string(),
+                highlight_id: None,
+                page_index: Some(1),
+                model_id: "sample-model".to_string(),
+                answer_markdown: "Sample standalone AI excerpt.".to_string(),
+                created_at: "2026-01-15T05:00:00.000Z".to_string(),
+            },
+        ],
+    };
+    render_note(
+        &input,
+        None,
+        "2026-01-15T10:30:00",
+        UtcOffset::UTC,
+        options,
+    )
 }

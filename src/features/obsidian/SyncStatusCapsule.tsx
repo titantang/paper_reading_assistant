@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Backend } from "../../lib/backend";
 import { normalizeBackendError } from "../../lib/errors";
 import { useObsidianStore } from "./obsidianStore";
-import type { NoteSyncStatus } from "./types";
+import type { ConflictResolution, NoteSyncStatus } from "./types";
 
 const STATUS_META: Record<NoteSyncStatus, { label: string; icon: string }> = {
   pending: { label: "保存中", icon: "◔" },
@@ -25,10 +25,14 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
   const loadStatus = useObsidianStore((state) => state.loadStatus);
   const syncNow = useObsidianStore((state) => state.syncNow);
   const recreateNote = useObsidianStore((state) => state.recreateNote);
+  const resolveConflict = useObsidianStore((state) => state.resolveConflict);
+  const recheckConflict = useObsidianStore((state) => state.recheckConflict);
+  const resumeConflict = useObsidianStore((state) => state.resumeConflict);
   const openNote = useObsidianStore((state) => state.openNote);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [confirmCreate, setConfirmCreate] = useState(false);
 
   useEffect(() => {
@@ -92,9 +96,72 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
     }
   };
 
+  const handleResolve = async (resolution: ConflictResolution) => {
+    setBusy(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const result = await resolveConflict(backend, paperId, resolution);
+      if (result) {
+        setActionMessage(result.message);
+      } else {
+        setActionError("处理冲突失败，请重试");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecheck = async () => {
+    setBusy(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const next = await recheckConflict(backend, paperId);
+      if (next) {
+        if (next.status === "conflict") {
+          setActionMessage(
+            next.errorMessage ?? "重新检查完成：仍存在冲突，已保持暂停",
+          );
+        } else if (next.status === "paused_deleted") {
+          setActionMessage(
+            next.errorMessage ?? "笔记已删除，已暂停同步；请确认是否重新创建",
+          );
+        } else {
+          setActionMessage("重新检查完成，已恢复同步");
+        }
+      } else {
+        setActionError("重新检查冲突失败，请重试");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResume = async () => {
+    setBusy(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const next = await resumeConflict(backend, paperId);
+      if (next) {
+        if (next.status === "synced") {
+          setActionMessage("已恢复同步");
+        } else if (next.errorMessage) {
+          setActionMessage(next.errorMessage);
+        }
+      } else {
+        setActionError("恢复同步失败，请重试");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleOpen = async () => {
     setBusy(true);
     setActionError(null);
+    setActionMessage(null);
     try {
       await openNote(backend, paperId);
     } catch (error: unknown) {
@@ -114,6 +181,7 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
         onClick={() => {
           setOpen((value) => !value);
           setActionError(null);
+          setActionMessage(null);
           setConfirmCreate(false);
           void loadStatus(backend, paperId);
         }}
@@ -215,9 +283,72 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
           ) : null}
 
           {statusValue === "conflict" ? (
-            <p className="field-hint">
-              笔记在 Obsidian 中被外部修改，已暂停同步且不会覆盖你的修改。完整冲突处理选项由后续流程提供。
-            </p>
+            <div className="sync-conflict" role="alert">
+              <p className="field-hint">
+                笔记在 Obsidian
+                中被外部修改或存在 iCloud 未解决冲突版本；已暂停同步且不会覆盖你的修改。请选择处理方式：
+              </p>
+              <div className="conflict-options">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={busy}
+                  onClick={() => void handleResolve("overwrite_obsidian")}
+                >
+                  覆盖 Obsidian 版本
+                </button>
+                <p className="field-hint">
+                  用应用当前版本覆盖主笔记并更新基线哈希，恢复同步。
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleResolve("save_conflict_copy")}
+                >
+                  将应用版本另存为冲突副本
+                </button>
+                <p className="field-hint">
+                  另存为 <code>{"{笔记名} (conflict YYYY-MM-DD HHmm).md"}</code>
+                  （不纳入同步），并将当前 Obsidian 内容设为基线；之后只更新托管区、保留外部内容。
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleResolve("pause_manual")}
+                >
+                  暂停并手动合并
+                </button>
+                <p className="field-hint">
+                  保持暂停；请在 Obsidian 中手动合并后重新检查或恢复同步。
+                </p>
+              </div>
+              {status?.manualMergePaused ? (
+                <div className="sync-manual-merge">
+                  <p>
+                    已暂停同步以手动合并。请在 Obsidian
+                    中合并内容后点击重新检查；确认无误可恢复同步（采用当前 Obsidian
+                    内容为基线，只更新托管区）。
+                  </p>
+                  <div className="sync-actions">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRecheck()}
+                    >
+                      重新检查
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={busy}
+                      onClick={() => void handleResume()}
+                    >
+                      恢复同步
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           <div className="sync-actions">
@@ -236,6 +367,11 @@ export function SyncStatusCapsule({ backend, paperId }: SyncStatusCapsuleProps) 
               在 Obsidian 中打开
             </button>
           </div>
+          {actionMessage ? (
+            <p className="success-text" role="status">
+              {actionMessage}
+            </p>
+          ) : null}
           {actionError ? (
             <p className="inline-error" role="alert">
               {actionError}

@@ -122,6 +122,11 @@ pub fn run() {
             commands::obsidian::obsidian_flush,
             commands::obsidian::obsidian_sync_now,
             commands::obsidian::obsidian_recreate_note,
+            commands::obsidian::obsidian_template_preview,
+            commands::obsidian::obsidian_template_options_update,
+            commands::obsidian::obsidian_conflict_resolve,
+            commands::obsidian::obsidian_conflict_recheck,
+            commands::obsidian::obsidian_conflict_resume,
             commands::obsidian::obsidian_open_note,
         ])
         .build(tauri::generate_context!())

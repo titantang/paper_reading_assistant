@@ -53,10 +53,16 @@ import type {
   WholePaperSummary,
 } from "../features/reader/translation/types";
 import type {
+  ConflictResolution,
+  ObsidianConflictResolutionResult,
   ObsidianNoteStatus,
   ObsidianOpenResult,
   ObsidianSettingsInput,
   ObsidianSettingsSnapshot,
+  ObsidianTemplateOptions,
+  ObsidianTemplateOptionsUpdateInput,
+  ObsidianTemplateOptionsUpdateResult,
+  ObsidianTemplatePreview,
   ObsidianValidation,
 } from "../features/obsidian/types";
 import type {
@@ -196,6 +202,18 @@ export interface Backend {
     confirmCreateFolder?: boolean,
   ): Promise<ObsidianNoteStatus>;
   obsidianRecreateNote(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianTemplatePreview(
+    options: ObsidianTemplateOptions,
+  ): Promise<ObsidianTemplatePreview>;
+  obsidianTemplateOptionsUpdate(
+    input: ObsidianTemplateOptionsUpdateInput,
+  ): Promise<ObsidianTemplateOptionsUpdateResult>;
+  obsidianConflictResolve(
+    paperId: string,
+    resolution: ConflictResolution,
+  ): Promise<ObsidianConflictResolutionResult>;
+  obsidianConflictRecheck(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianConflictResume(paperId: string): Promise<ObsidianNoteStatus>;
   obsidianOpenNote(paperId: string): Promise<ObsidianOpenResult>;
 }
 
@@ -372,6 +390,22 @@ export const tauriBackend: Backend = {
     }),
   obsidianRecreateNote: (paperId) =>
     invoke<ObsidianNoteStatus>("obsidian_recreate_note", { paperId }),
+  obsidianTemplatePreview: (options) =>
+    invoke<ObsidianTemplatePreview>("obsidian_template_preview", { options }),
+  obsidianTemplateOptionsUpdate: (input) =>
+    invoke<ObsidianTemplateOptionsUpdateResult>(
+      "obsidian_template_options_update",
+      { input },
+    ),
+  obsidianConflictResolve: (paperId, resolution) =>
+    invoke<ObsidianConflictResolutionResult>("obsidian_conflict_resolve", {
+      paperId,
+      resolution,
+    }),
+  obsidianConflictRecheck: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_conflict_recheck", { paperId }),
+  obsidianConflictResume: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_conflict_resume", { paperId }),
   obsidianOpenNote: (paperId) =>
     invoke<ObsidianOpenResult>("obsidian_open_note", { paperId }),
 };

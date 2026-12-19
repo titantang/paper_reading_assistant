@@ -53,9 +53,14 @@ import type {
   UpdateAiExcerptRequest,
 } from "../features/reader/ai/types";
 import type {
+  ConflictResolution,
   ObsidianNoteStatus,
   ObsidianSettingsInput,
   ObsidianSettingsSnapshot,
+  ObsidianTemplateOptions,
+  ObsidianTemplateOptionsUpdateInput,
+  ObsidianTemplateOptionsUpdateResult,
+  ObsidianTemplatePreview,
   ObsidianValidation,
 } from "../features/obsidian/types";
 import type {
@@ -619,6 +624,17 @@ export function makeObsidianValidation(
   };
 }
 
+export function makeObsidianTemplateOptions(
+  overrides: Partial<ObsidianTemplateOptions> = {},
+): ObsidianTemplateOptions {
+  return {
+    titleLanguage: "zh",
+    includeTranslationSnapshot: true,
+    extraTags: ["paper-reading"],
+    ...overrides,
+  };
+}
+
 export function makeObsidianSettingsSnapshot(
   overrides: Partial<ObsidianSettingsSnapshot> = {},
 ): ObsidianSettingsSnapshot {
@@ -642,6 +658,8 @@ export function makeObsidianSettingsSnapshot(
       },
     ],
     validation: makeObsidianValidation(),
+    templateOptions: makeObsidianTemplateOptions(),
+    linkedNoteCount: 0,
     ...overrides,
   };
 }
@@ -661,8 +679,64 @@ export function makeObsidianNoteStatus(
     errorMessage: null,
     needsFolderCreation: false,
     canOpenInObsidian: true,
+    manualMergePaused: false,
     ...overrides,
   };
+}
+
+function normalizeFixtureTemplateOptions(
+  options: ObsidianTemplateOptions,
+): ObsidianTemplateOptions {
+  const tags: string[] = ["paper-reading"];
+  const seen = new Set<string>(["paper-reading"]);
+  for (const raw of options.extraTags) {
+    const cleaned = raw.trim().replace(/^#+/, "").trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      tags.push(cleaned);
+    }
+  }
+  return { ...options, extraTags: tags };
+}
+
+function fixtureTemplatePreview(options: ObsidianTemplateOptions): ObsidianTemplatePreview {
+  const normalized = normalizeFixtureTemplateOptions(options);
+  const invalid = normalized.extraTags.find(
+    (tag) => !/^[\p{L}\p{N}_/-]+$/u.test(tag) || !/\p{L}/u.test(tag),
+  );
+  if (invalid) {
+    throw {
+      kind: "validation",
+      message: `标签无效：${invalid}`,
+      field: "extraTags",
+    };
+  }
+  const english = normalized.titleLanguage === "en";
+  const lines = [
+    "---",
+    'paper_id: "0193b1a0-0000-7000-8000-000000000001"',
+    'title: "Sparse Mixture Routing"',
+    "tags:",
+    ...normalized.extraTags.map((tag) => `  - "${tag}"`),
+    "---",
+    "",
+    "# Sparse Mixture Routing",
+    "",
+    "%% paper-assistant:start %%",
+    english ? "## Highlights" : "## 高亮",
+    "",
+    english ? "### Page 1" : "### 第 1 页",
+    "",
+    "> [!quote]",
+    "> The sample quote from the paper.",
+    ...(normalized.includeTranslationSnapshot
+      ? [english ? "> **Translation:** 示例译文快照" : "> **译文：** 示例译文快照"]
+      : []),
+    "%% paper-assistant:end %%",
+  ];
+  return { options: normalized, sampleMarkdown: lines.join("\n") };
 }
 
 export function makeBackend(overrides: Partial<Backend> = {}): Backend {
@@ -1330,6 +1404,77 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
     obsidianSyncNow: async (paperId: string) =>
       makeObsidianNoteStatus({ paperId, status: "synced" }),
     obsidianRecreateNote: async (paperId: string) =>
+      makeObsidianNoteStatus({ paperId, status: "synced" }),
+    obsidianTemplatePreview: async (options: ObsidianTemplateOptions) =>
+      fixtureTemplatePreview(options),
+    obsidianTemplateOptionsUpdate: async (
+      input: ObsidianTemplateOptionsUpdateInput,
+    ): Promise<ObsidianTemplateOptionsUpdateResult> => {
+      const templateOptions = normalizeFixtureTemplateOptions(
+        input.templateOptions,
+      );
+      obsidianSettings = {
+        ...obsidianSettings,
+        templateOptions,
+      };
+      const affected = obsidianSettings.linkedNoteCount;
+      return {
+        settings: obsidianSettings,
+        affectedNoteCount: affected,
+        rerenderRequested: input.rerenderExisting,
+        rerenderedCount: input.rerenderExisting ? affected : 0,
+        skippedConflictCount: 0,
+        skippedDeletedCount: 0,
+        failedCount: 0,
+        message: input.rerenderExisting
+          ? `模板选项已保存：已重渲染 ${affected} 篇`
+          : "模板选项已保存，仅对新写入生效；未重渲染已链接笔记",
+      };
+    },
+    obsidianConflictResolve: async (
+      paperId: string,
+      resolution: ConflictResolution,
+    ) => {
+      const current = makeObsidianNoteStatus({ paperId });
+      if (resolution === "pause_manual") {
+        return {
+          status: makeObsidianNoteStatus({
+            paperId,
+            status: "conflict",
+            errorMessage:
+              "已暂停同步以手动合并。请在 Obsidian 中手动合并，完成后重新检查或恢复同步",
+            manualMergePaused: true,
+          }),
+          resolution,
+          conflictCopyPath: null,
+          message: "已暂停同步以手动合并",
+        };
+      }
+      if (resolution === "save_conflict_copy") {
+        return {
+          status: makeObsidianNoteStatus({ paperId, status: "synced" }),
+          resolution,
+          conflictCopyPath:
+            "3.Resources/Papers/2026 - Chen - Paper Title (conflict 2026-12-19 1030).md",
+          message:
+            "已将应用版本另存为冲突副本：3.Resources/Papers/2026 - Chen - Paper Title (conflict 2026-12-19 1030).md，并恢复同步",
+        };
+      }
+      return {
+        status: makeObsidianNoteStatus({ ...current, status: "synced" }),
+        resolution,
+        conflictCopyPath: null,
+        message: "已用应用当前版本覆盖 Obsidian 笔记并更新基线，已恢复同步",
+      };
+    },
+    obsidianConflictRecheck: async (paperId: string) =>
+      makeObsidianNoteStatus({
+        paperId,
+        status: "conflict",
+        errorMessage: "重新检查：仍检测到外部修改，已暂停同步",
+        manualMergePaused: true,
+      }),
+    obsidianConflictResume: async (paperId: string) =>
       makeObsidianNoteStatus({ paperId, status: "synced" }),
     obsidianOpenNote: async () => ({
       url: "obsidian://open?vault=titan&file=3.Resources%2FPapers%2F2026%20-%20Chen%20-%20Paper%20Title.md",

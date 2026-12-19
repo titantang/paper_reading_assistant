@@ -455,6 +455,11 @@ impl ObsidianPlatform for TestPlatform {
         Ok(*self.conflicts.lock().unwrap().get(path).unwrap_or(&0))
     }
 
+    fn resolve_unresolved_conflicts(&self, path: &Path) -> Result<(), AppError> {
+        self.conflicts.lock().unwrap().remove(path);
+        Ok(())
+    }
+
     fn open_url(&self, url: &str) -> Result<(), AppError> {
         self.opened_urls.lock().unwrap().push(url.to_string());
         Ok(())
@@ -1263,6 +1268,7 @@ fn macos_native_coordinator_adapter_writes_reads_and_reports_no_conflicts_in_tem
         .unwrap();
     assert_eq!(String::from_utf8(bytes).unwrap(), "native coordinated");
     assert_eq!(platform.unresolved_conflicts(&path).unwrap(), 0);
+    platform.resolve_unresolved_conflicts(&path).unwrap();
     let offset = current_utc_offset();
     assert!(offset.whole_seconds().abs() <= 14 * 3600);
 }

@@ -2258,3 +2258,74 @@ button:disabled {
   margin: 0 0 8px;
   font-size: 14px;
 }
+
+.obsidian-template-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, #e2e2e2);
+}
+
+.obsidian-template-section h3 {
+  margin: 0 0 8px;
+}
+
+.template-preview-block {
+  margin: 12px 0;
+}
+
+.template-preview-block h4 {
+  margin: 0 0 6px;
+}
+
+.template-preview {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border, #d8d8d8);
+  border-radius: 6px;
+  background: var(--code-bg, #f6f6f6);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.obsidian-switch-confirm {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-border, #d8a600);
+  border-radius: 8px;
+  background: var(--warning-bg, #fff9e5);
+}
+
+.obsidian-switch-confirm h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+
+.sync-conflict {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warning-border, #d8a600);
+  border-radius: 8px;
+  background: var(--warning-bg, #fff9e5);
+}
+
+.conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.conflict-options .field-hint {
+  margin: 0 0 8px;
+}
+
+.sync-manual-merge {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border, #d8d8d8);
+}

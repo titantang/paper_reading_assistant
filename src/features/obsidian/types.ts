@@ -18,12 +18,43 @@ export interface RegisteredVault {
   active: boolean;
 }
 
+export type ObsidianTitleLanguage = "zh" | "en";
+
+export interface ObsidianTemplateOptions {
+  titleLanguage: ObsidianTitleLanguage;
+  includeTranslationSnapshot: boolean;
+  extraTags: string[];
+}
+
+export interface ObsidianTemplatePreview {
+  options: ObsidianTemplateOptions;
+  sampleMarkdown: string;
+}
+
+export interface ObsidianTemplateOptionsUpdateInput {
+  templateOptions: ObsidianTemplateOptions;
+  rerenderExisting: boolean;
+}
+
+export interface ObsidianTemplateOptionsUpdateResult {
+  settings: ObsidianSettingsSnapshot;
+  affectedNoteCount: number;
+  rerenderRequested: boolean;
+  rerenderedCount: number;
+  skippedConflictCount: number;
+  skippedDeletedCount: number;
+  failedCount: number;
+  message: string;
+}
+
 export interface ObsidianSettingsSnapshot {
   vaultRoot: string;
   vaultName: string;
   noteFolder: string;
   registeredVaults: RegisteredVault[];
   validation: ObsidianValidation;
+  templateOptions: ObsidianTemplateOptions;
+  linkedNoteCount: number;
 }
 
 export interface ObsidianSettingsInput {
@@ -50,6 +81,19 @@ export interface ObsidianNoteStatus {
   errorMessage: string | null;
   needsFolderCreation: boolean;
   canOpenInObsidian: boolean;
+  manualMergePaused: boolean;
+}
+
+export type ConflictResolution =
+  | "overwrite_obsidian"
+  | "save_conflict_copy"
+  | "pause_manual";
+
+export interface ObsidianConflictResolutionResult {
+  status: ObsidianNoteStatus;
+  resolution: ConflictResolution;
+  conflictCopyPath: string | null;
+  message: string;
 }
 
 export interface ObsidianOpenResult {

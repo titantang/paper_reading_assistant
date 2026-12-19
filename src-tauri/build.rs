@@ -84,6 +84,11 @@ fn main() {
             "obsidian_flush",
             "obsidian_sync_now",
             "obsidian_recreate_note",
+            "obsidian_template_preview",
+            "obsidian_template_options_update",
+            "obsidian_conflict_resolve",
+            "obsidian_conflict_recheck",
+            "obsidian_conflict_resume",
             "obsidian_open_note",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
