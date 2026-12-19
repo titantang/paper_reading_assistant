@@ -1,0 +1,118 @@
+//! Development/test-only fault injection hooks.
+//!
+//! This entire module is compiled only when `debug_assertions` is enabled.
+//! Release builds do not contain the hooks, state, or marker symbol.
+
+use crate::error::AppError;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Mutex;
+
+/// Marker string used by the release-compile-out test.
+pub const MARKER: &str = "PRPA_FAULT_INJECTION_DEV_ONLY_MARKER";
+
+/// Returns the marker proving this module is compiled into the current build.
+pub fn marker() -> &'static str {
+    MARKER
+}
+
+/// Deterministic faults that development/test builds can arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FaultKind {
+    DiskFull,
+    PermissionDenied,
+    WriteInterrupted,
+    CorruptDatabase,
+}
+
+static ARMED: Mutex<Option<FaultKind>> = Mutex::new(None);
+
+fn lock_armed() -> std::sync::MutexGuard<'static, Option<FaultKind>> {
+    ARMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Arm a one-shot fault for the next matching operation.
+pub fn arm(kind: FaultKind) {
+    *lock_armed() = Some(kind);
+}
+
+/// Disarm any pending fault.
+pub fn clear() {
+    *lock_armed() = None;
+}
+
+/// Return the currently armed fault, if any.
+pub fn armed() -> Option<FaultKind> {
+    *lock_armed()
+}
+
+fn take_if(predicate: impl FnOnce(FaultKind) -> bool) -> Option<FaultKind> {
+    let mut guard = lock_armed();
+    match *guard {
+        Some(kind) if predicate(kind) => {
+            *guard = None;
+            Some(kind)
+        }
+        _ => None,
+    }
+}
+
+/// Corrupt the database file just before opening it when `CorruptDatabase` is armed.
+pub fn before_database_open(db_path: &Path) -> Result<(), AppError> {
+    if take_if(|kind| kind == FaultKind::CorruptDatabase).is_none() {
+        return Ok(());
+    }
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| AppError::from_io("failed to prepare corrupt database fault", &e))?;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
+    }
+    std::fs::write(
+        db_path,
+        b"corrupted by PRPA_FAULT_INJECTION_DEV_ONLY_MARKER",
+    )
+    .map_err(|e| AppError::from_io("failed to inject corrupt database", &e))?;
+    Ok(())
+}
+
+/// Fail or interrupt the next pre-migration snapshot write.
+pub fn before_snapshot_write(temp_path: &Path) -> Result<(), AppError> {
+    let Some(kind) = take_if(|kind| {
+        matches!(
+            kind,
+            FaultKind::DiskFull | FaultKind::PermissionDenied | FaultKind::WriteInterrupted
+        )
+    }) else {
+        return Ok(());
+    };
+
+    match kind {
+        FaultKind::DiskFull => Err(AppError::io(
+            "injected fault: disk full while writing pre-migration snapshot",
+        )
+        .with_retryable(false)
+        .with_action("free disk space and retry")),
+        FaultKind::PermissionDenied => Err(AppError::permission(
+            "injected fault: permission denied while writing pre-migration snapshot",
+        )
+        .with_retryable(false)
+        .with_action("check folder permissions and retry")),
+        FaultKind::WriteInterrupted => {
+            // Leave a partial temp file; the migration code must clean it up.
+            let _ = std::fs::write(temp_path, b"partial snapshot bytes");
+            Err(AppError::io(
+                "injected fault: write interrupted while creating pre-migration snapshot",
+            )
+            .with_retryable(true)
+            .with_action("retry"))
+        }
+        FaultKind::CorruptDatabase => unreachable!("filtered above"),
+    }
+}

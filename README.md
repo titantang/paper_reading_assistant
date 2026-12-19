@@ -6,14 +6,32 @@
 
 ## 当前状态
 
-**MVP 规划阶段，尚未开始实现。**
+**Walking Skeleton（ticket 01）已实现**：Tauri 2 + React 19/TypeScript/Vite 8 + Zustand 5 应用骨架、Rust 信任边界/命令模块、统一 `AppError` 信封、脱敏结构化日志、初始 SQLite schema 与 append-only 事务迁移（含迁移前 `VACUUM INTO` 快照）、开发/测试故障注入钩子，以及从 SQLite 经 IPC 读取的空 Library 首页。MVP 其余功能由后续 tickets 实现。
 
-项目通过 wayfinder 地图推进产品与技术决策，所有决策记录在 GitHub Issues：
+规划与决策仍记录在 GitHub Issues：
 
 - **Wayfinder Map**: https://github.com/titantang/paper_reading_assistant/issues/1
 - 已迁移 15 张 tickets：01–12 已解决，13–15 待解决
-- 当前 frontier：**#14 — 13 — MVP acceptance criteria & non-functional requirements**、**#16 — 15 — Settings & onboarding UX decision**
-- 目的地产物：一份可直接交给实现者/agent 开工的产品 + 技术规格；实现本身不在地图范围内
+- 规格交付物：[`docs/spec.md`](./docs/spec.md)
+
+## 开发指南
+
+构建基线固定为 **Node 26 LTS + pnpm**（见 `.nvmrc`、`package.json` 的 `engines` 与 `packageManager`）以及 **Rust 1.100.1**（见 `rust-toolchain.toml`）。请用 rustup 的 cargo 并确保 PATH 中 Node 26 优先（本机环境修复记录见实现 notes）。
+
+```bash
+nvm use            # 读取 .nvmrc（Node 26.15.1）
+pnpm install
+pnpm tauri dev     # 开发启动；日志写入 ~/Library/Logs/com.paperreading.assistant/
+
+pnpm test          # 前端 Vitest
+pnpm build         # tsc + Vite build
+pnpm check:licenses
+
+cd src-tauri
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo test --release --test fault_injection_gating
+```
 
 ## MVP 目标功能
 
@@ -30,7 +48,7 @@
 
 | 方面 | 方向 |
 | --- | --- |
-| 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite（macOS 优先，保持跨平台可能） |
+| 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite 8 + Zustand 5（macOS 优先，保持跨平台可能） |
 | PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） |
 | 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` |
 | AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain |
@@ -55,23 +73,13 @@ python3 -m http.server 4173 --directory prototype/reader-ux
 - [`docs/adr/`](./docs/adr)：架构决策记录（[ADR-0001](./docs/adr/0001-tauri-rust-trust-boundary.md)：Tauri 2 thin webview + Rust 信任边界）
 - [`docs/agents/`](./docs/agents)：agent 工作流配置（GitHub issue tracker、triage labels、single-context domain docs）
 - [`.scratch/paper-reading-assistant/research/`](./.scratch/paper-reading-assistant/research)：01–05 号 tickets 的调研报告（PDF 引擎、Obsidian 集成、AI Provider、Tauri 栈、同类产品工作流）
-- [GitHub Issues](https://github.com/titantang/paper_reading_assistant/issues)：wayfinder map 与全部决策 tickets
-
-## 开发前准备
-
-目前仓库还没有应用代码与构建脚本。开始实现前需完成：
-
-- 使用 **Node.js 24 或 26 LTS**（当前环境中的 Node 25 已 EOL，不适合作为构建基线）
-- 安装/修复 Rust 工具链（当前本机 `cargo` 因 `libllhttp.9.4.dylib` 缺失无法启动，`rustup` 与 Tauri CLI 尚未安装）
-- 准备用于 Obsidian 集成的 vault（当前活跃 vault 为 iCloud 的 `titan`，目标文件夹 `3.Resources/Papers`）
-- 按需求配置 AI Provider（云端 API key 或本地 Ollama 模型）
+- [GitHub Issues](https://github.com/titantang/paper-reading-assistant/issues)：wayfinder map 与全部决策 tickets
 
 ## 范围说明
 
 当前地图只产出规格，不做实现。以下内容明确不在 MVP 范围内：
 
 - 手写/绘图标注、截图区域标注、PDF 原生标注互通
-- 多用户、云同步、协作
 - Windows/Linux 发行、移动端
 - 多标签并行阅读、跨文库全文搜索、arXiv/DOI 元数据抓取、导出分享、快捷键、深色模式等后续功能
 - 双向 Obsidian 同步、将文库 PDF 复制进 vault

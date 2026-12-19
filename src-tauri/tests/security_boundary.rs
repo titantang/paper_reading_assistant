@@ -1,0 +1,245 @@
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn repo_root() -> PathBuf {
+    manifest_dir().parent().unwrap().to_path_buf()
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn parse_csp(csp: &str) -> BTreeMap<String, Vec<String>> {
+    csp.split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|directive| {
+            let mut parts = directive.split_whitespace();
+            let name = parts.next().unwrap().to_string();
+            let values = parts.map(String::from).collect();
+            (name, values)
+        })
+        .collect()
+}
+
+#[test]
+fn tauri_identifier_single_main_window_and_strict_csp() {
+    let config = read_json(&manifest_dir().join("tauri.conf.json"));
+    assert_eq!(config["identifier"], "com.paperreading.assistant");
+    assert_eq!(config["productName"], "Paper Reading Assistant");
+    assert_eq!(config["app"]["withGlobalTauri"], false);
+
+    let windows = config["app"]["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0]["label"], "main");
+
+    let capabilities = config["app"]["security"]["capabilities"]
+        .as_array()
+        .unwrap();
+    assert_eq!(capabilities, &[Value::String("default".into())]);
+
+    let csp = config["app"]["security"]["csp"].as_str().unwrap();
+    assert!(!csp.contains("'unsafe-eval'"));
+    assert!(!csp.contains(" asset:"));
+    assert!(!csp.contains("asset.localhost"));
+    assert!(!csp.contains('*'));
+    let directives = parse_csp(csp);
+    assert_eq!(directives["default-src"], vec!["'self'"]);
+    assert_eq!(
+        directives["script-src"],
+        vec!["'self'", "'wasm-unsafe-eval'"]
+    );
+    assert_eq!(directives["style-src"], vec!["'self'", "'unsafe-inline'"]);
+    assert_eq!(directives["worker-src"], vec!["'self'", "blob:"]);
+    assert_eq!(
+        directives["connect-src"],
+        vec!["ipc:", "http://ipc.localhost"]
+    );
+    assert_eq!(directives["img-src"], vec!["'self'", "data:", "blob:"]);
+    assert_eq!(directives["font-src"], vec!["'self'", "data:"]);
+
+    // No asset protocol configured.
+    assert!(config["app"]["security"]
+        .get("assetProtocol")
+        .map(|v| v.is_null() || v == &serde_json::json!({ "enable": false }))
+        .unwrap_or(true));
+}
+
+#[test]
+fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
+    let capabilities_dir = manifest_dir().join("capabilities");
+    let mut files: Vec<String> = std::fs::read_dir(&capabilities_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, vec!["default.json"]);
+
+    let capability = read_json(&capabilities_dir.join("default.json"));
+    assert_eq!(capability["identifier"], "default");
+    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    let permissions: Vec<&str> = capability["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        permissions,
+        vec![
+            "core:default",
+            "dialog:allow-open",
+            "dialog:allow-save",
+            "allow-library-list",
+            "allow-job-cancel",
+        ]
+    );
+    let forbidden = [
+        "fs:",
+        "http:",
+        "sql:",
+        "store:",
+        "stronghold:",
+        "updater:",
+        "opener:",
+        "shell:",
+        "process:",
+        "dialog:allow-message",
+        "path:",
+        "asset:",
+        "*",
+    ];
+    for permission in &permissions {
+        for bad in forbidden {
+            assert!(
+                !permission.contains(bad),
+                "capability must not grant {bad}: {permission}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowlisted() {
+    let cargo_toml = std::fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
+    let forbidden_plugins = [
+        "tauri-plugin-fs",
+        "tauri-plugin-http",
+        "tauri-plugin-sql",
+        "tauri-plugin-store",
+        "tauri-plugin-stronghold",
+        "tauri-plugin-updater",
+        "tauri-plugin-process",
+        "tauri-plugin-opener",
+        "tauri-plugin-shell",
+    ];
+    for plugin in forbidden_plugins {
+        assert!(
+            !cargo_toml.contains(plugin),
+            "forbidden plugin dependency present: {plugin}"
+        );
+    }
+    assert!(cargo_toml.contains("tauri-plugin-dialog = "));
+    assert!(cargo_toml.contains("tauri-plugin-log = "));
+    assert!(cargo_toml.contains("tauri = "));
+
+    let build_rs = std::fs::read_to_string(manifest_dir().join("build.rs")).unwrap();
+    assert!(build_rs.contains("tauri_build::AppManifest::new().commands("));
+    assert!(build_rs.contains("\"library_list\""));
+    assert!(build_rs.contains("\"job_cancel\""));
+
+    let lib_rs = std::fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
+    assert_eq!(lib_rs.matches(".plugin(").count(), 2);
+    assert!(lib_rs.contains("tauri_plugin_dialog::init()"));
+    assert!(lib_rs.contains("logging::log_plugin()"));
+    assert!(lib_rs.contains("commands::library::library_list"));
+    assert!(lib_rs.contains("commands::jobs::job_cancel"));
+    for forbidden in [
+        "tauri_plugin_fs",
+        "tauri_plugin_http",
+        "tauri_plugin_sql",
+        "tauri_plugin_store",
+        "tauri_plugin_stronghold",
+        "tauri_plugin_updater",
+    ] {
+        assert!(!lib_rs.contains(forbidden));
+    }
+
+    let package_json = read_json(&repo_root().join("package.json"));
+    let deps = package_json["dependencies"].as_object().unwrap();
+    let dev_deps = package_json["devDependencies"].as_object().unwrap();
+    for name in deps.keys().chain(dev_deps.keys()) {
+        for forbidden in [
+            "plugin-fs",
+            "plugin-http",
+            "plugin-sql",
+            "plugin-store",
+            "plugin-stronghold",
+            "plugin-updater",
+            "plugin-process",
+            "plugin-opener",
+            "plugin-shell",
+        ] {
+            assert!(
+                !name.contains(forbidden),
+                "webview dependency must not include {name}"
+            );
+        }
+    }
+    assert!(deps.contains_key("@tauri-apps/api"));
+    assert!(dev_deps.contains_key("@tauri-apps/cli"));
+}
+
+#[test]
+fn webview_source_does_not_import_filesystem_network_or_sql_modules() {
+    let src = repo_root().join("src");
+    let mut files = Vec::new();
+    collect_ts_files(&src, &mut files);
+    assert!(!files.is_empty());
+    for file in files {
+        let name = file.file_name().unwrap().to_string_lossy();
+        if name.ends_with(".test.ts") || name.ends_with(".test.tsx") {
+            continue;
+        }
+        let content = std::fs::read_to_string(&file).unwrap();
+        for forbidden in [
+            "@tauri-apps/plugin-fs",
+            "@tauri-apps/plugin-http",
+            "@tauri-apps/plugin-sql",
+            "@tauri-apps/plugin-store",
+            "@tauri-apps/plugin-stronghold",
+            "@tauri-apps/plugin-updater",
+            "node:fs",
+            "node:child_process",
+            "fetch(",
+            "XMLHttpRequest",
+            "WebSocket(",
+        ] {
+            assert!(
+                !content.contains(forbidden),
+                "webview source {} contains forbidden capability {forbidden}",
+                file.display()
+            );
+        }
+    }
+}
+
+fn collect_ts_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_ts_files(&path, out);
+        } else if path
+            .extension()
+            .map(|ext| ext == "ts" || ext == "tsx")
+            .unwrap_or(false)
+        {
+            out.push(path);
+        }
+    }
+}

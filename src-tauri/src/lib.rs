@@ -1,0 +1,54 @@
+pub mod clock;
+pub mod commands;
+pub mod db;
+pub mod error;
+#[cfg(debug_assertions)]
+pub mod fault_injection;
+pub mod ids;
+pub mod jobs;
+pub mod library;
+pub mod logging;
+pub mod obsidian;
+pub mod platform;
+pub mod providers;
+pub mod state;
+
+use crate::error::AppError;
+use crate::platform::paths::AppPaths;
+use crate::state::AppState;
+use tauri::Manager;
+
+fn startup_error(err: AppError) -> Box<dyn std::error::Error> {
+    logging::log_event(
+        log::Level::Error,
+        "startup_failed",
+        &[("error_kind", err.kind.as_str())],
+    );
+    Box::new(err)
+}
+
+/// Build and run the Paper Reading Assistant desktop application.
+pub fn run() {
+    tauri::Builder::default()
+        // Only these two plugins are registered: dialog (native open/save) and
+        // log (Rust-side file logging). No fs/http/sql/store/stronghold/updater.
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(logging::log_plugin())
+        .setup(|app| {
+            let paths = AppPaths::from_app(app.handle()).map_err(startup_error)?;
+            let state = AppState::initialize(paths).map_err(startup_error)?;
+            logging::log_event(
+                log::Level::Info,
+                "app_started",
+                &[("schema_version", &db::CURRENT_SCHEMA_VERSION.to_string())],
+            );
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::library::library_list,
+            commands::jobs::job_cancel,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Paper Reading Assistant");
+}
