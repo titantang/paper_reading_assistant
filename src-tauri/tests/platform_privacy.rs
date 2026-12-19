@@ -1,4 +1,4 @@
-use paper_reading_assistant_lib::platform::fs::write_atomic;
+use paper_reading_assistant_lib::platform::fs::{copy_atomic, write_atomic};
 use paper_reading_assistant_lib::platform::paths::AppPaths;
 use paper_reading_assistant_lib::platform::secrets::SecretString;
 use std::fs;
@@ -65,6 +65,36 @@ fn atomic_write_failure_cleans_temp_file_and_keeps_existing_destination() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, vec!["occupied"], "hidden temp file must be removed");
+}
+
+#[test]
+fn atomic_copy_copies_streams_and_cleans_temp_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    let payload = vec![0xABu8; 200_000];
+    fs::write(&source, &payload).unwrap();
+    let target = dir.path().join("copied.pdf");
+    assert_eq!(copy_atomic(&source, &target).unwrap(), payload.len() as u64);
+    assert_eq!(fs::read(&target).unwrap(), payload);
+
+    let occupied = dir.path().join("occupied.pdf");
+    fs::create_dir(&occupied).unwrap();
+    fs::write(occupied.join("keep.txt"), b"keep").unwrap();
+    let err = copy_atomic(&source, &occupied).unwrap_err();
+    assert_eq!(err.kind, paper_reading_assistant_lib::error::ErrorKind::Io);
+    assert_eq!(fs::read(occupied.join("keep.txt")).unwrap(), b"keep");
+
+    let missing = dir.path().join("missing.pdf");
+    let err = copy_atomic(&missing, &dir.path().join("never.pdf")).unwrap_err();
+    assert_eq!(err.kind, paper_reading_assistant_lib::error::ErrorKind::Io);
+    assert!(!dir.path().join("never.pdf").exists());
+
+    let mut names: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["copied.pdf", "occupied.pdf", "source.pdf"]);
 }
 
 #[test]

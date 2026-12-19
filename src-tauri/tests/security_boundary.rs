@@ -96,6 +96,10 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "dialog:allow-open",
             "dialog:allow-save",
             "allow-library-list",
+            "allow-library-pick-pdf",
+            "allow-library-prepare-import",
+            "allow-import-paper",
+            "allow-library-update-metadata",
             "allow-job-cancel",
         ]
     );
@@ -150,14 +154,29 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
 
     let build_rs = std::fs::read_to_string(manifest_dir().join("build.rs")).unwrap();
     assert!(build_rs.contains("tauri_build::AppManifest::new().commands("));
-    assert!(build_rs.contains("\"library_list\""));
-    assert!(build_rs.contains("\"job_cancel\""));
+    for command in [
+        "library_list",
+        "library_pick_pdf",
+        "library_prepare_import",
+        "import_paper",
+        "library_update_metadata",
+        "job_cancel",
+    ] {
+        assert!(
+            build_rs.contains(&format!("\"{command}\"")),
+            "missing {command}"
+        );
+    }
 
     let lib_rs = std::fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
     assert_eq!(lib_rs.matches(".plugin(").count(), 2);
     assert!(lib_rs.contains("tauri_plugin_dialog::init()"));
     assert!(lib_rs.contains("logging::log_plugin()"));
     assert!(lib_rs.contains("commands::library::library_list"));
+    assert!(lib_rs.contains("commands::library::library_pick_pdf"));
+    assert!(lib_rs.contains("commands::library::library_prepare_import"));
+    assert!(lib_rs.contains("commands::library::import_paper"));
+    assert!(lib_rs.contains("commands::library::library_update_metadata"));
     assert!(lib_rs.contains("commands::jobs::job_cancel"));
     for forbidden in [
         "tauri_plugin_fs",

@@ -47,6 +47,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::library::library_list,
+            commands::library::library_pick_pdf,
+            commands::library::library_prepare_import,
+            commands::library::import_paper,
+            commands::library::library_update_metadata,
             commands::jobs::job_cancel,
         ])
         .run(tauri::generate_context!())

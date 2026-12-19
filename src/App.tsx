@@ -1,84 +1,152 @@
 import { useEffect } from "react";
+import { LibraryPage } from "./features/library/LibraryPage";
+import { MetadataDialog } from "./features/library/MetadataDialog";
 import { useLibraryStore } from "./features/library/libraryStore";
+import type { PaperSummary } from "./features/library/types";
 import { tauriBackend, type Backend } from "./lib/backend";
+import { subscribeTauriFileDrop, type FileDropSubscription } from "./lib/fileDrop";
 import "./app.css";
 
 interface AppProps {
   backend?: Backend;
+  subscribeFileDrop?: FileDropSubscription;
 }
 
-export function App({ backend = tauriBackend }: AppProps) {
-  const status = useLibraryStore((state) => state.status);
+function ReaderPlaceholder({ paper }: { paper: PaperSummary }) {
+  return (
+    <main className="library-view reader-placeholder">
+      <p className="paper-meta">
+        {[
+          paper.authors.length > 0 ? paper.authors.join(", ") : "未知作者",
+          paper.year ?? "年份未知",
+        ].join(" · ")}
+      </p>
+      <p>阅读器将在后续版本提供。</p>
+    </main>
+  );
+}
+
+export function App({
+  backend = tauriBackend,
+  subscribeFileDrop = subscribeTauriFileDrop,
+}: AppProps) {
   const papers = useLibraryStore((state) => state.papers);
-  const error = useLibraryStore((state) => state.error);
   const load = useLibraryStore((state) => state.load);
+
+  const importPhase = useLibraryStore((state) => state.importPhase);
+  const draft = useLibraryStore((state) => state.draft);
+  const importError = useLibraryStore((state) => state.importError);
+  const notice = useLibraryStore((state) => state.notice);
+  const dismissNotice = useLibraryStore((state) => state.dismissNotice);
+  const commitImport = useLibraryStore((state) => state.commitImport);
+  const cancelImportDraft = useLibraryStore((state) => state.cancelImportDraft);
+
+  const openedPaper = useLibraryStore((state) => state.openedPaper);
+  const closePaper = useLibraryStore((state) => state.closePaper);
+  const editingPaper = useLibraryStore((state) => state.editingPaper);
+  const editError = useLibraryStore((state) => state.editError);
+  const editSaving = useLibraryStore((state) => state.editSaving);
+  const saveMetadata = useLibraryStore((state) => state.saveMetadata);
+  const cancelEditMetadata = useLibraryStore((state) => state.cancelEditMetadata);
 
   useEffect(() => {
     void load(backend);
   }, [backend, load]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void subscribeFileDrop((paths) => {
+      void useLibraryStore.getState().prepareDroppedPaths(paths, backend);
+    })
+      .then((cleanup) => {
+        if (disposed) {
+          cleanup();
+        } else {
+          unlisten = cleanup;
+        }
+      })
+      .catch(() => {
+        // Browser preview / tests have no native drag-drop listener.
+      });
+    return () => {
+      disposed = true;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [backend, subscribeFileDrop]);
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <div>
           <p className="eyebrow">Paper Reading Assistant</p>
-          <h1>文库</h1>
+          <h1>{openedPaper ? openedPaper.title : "文库"}</h1>
         </div>
-        <span className="paper-count" aria-live="polite">
-          {papers.length} 篇论文
-        </span>
+        {openedPaper ? (
+          <button type="button" className="secondary-button" onClick={closePaper}>
+            文库
+          </button>
+        ) : (
+          <span className="paper-count" aria-live="polite">
+            {papers.length} 篇论文
+          </span>
+        )}
       </header>
 
-      <main className="library-view">
-        {status === "idle" || status === "loading" ? (
-          <p role="status" className="library-loading">
-            正在打开文库…
-          </p>
-        ) : null}
+      {notice ? (
+        <div className="notice" role="status" aria-live="polite">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="notice-dismiss"
+            aria-label="关闭提示"
+            onClick={dismissNotice}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
-        {status === "error" && error ? (
-          <section className="library-error" role="alert">
-            <h2>无法打开文库</h2>
-            <p>{error.message}</p>
-            <p className="error-kind">
-              错误类型：<span>{error.kind}</span>
-            </p>
-            <button type="button" onClick={() => void load(backend)}>
-              重试
-            </button>
-          </section>
-        ) : null}
+      {openedPaper ? (
+        <ReaderPlaceholder paper={openedPaper} />
+      ) : (
+        <LibraryPage backend={backend} />
+      )}
 
-        {status === "ready" && papers.length === 0 ? (
-          <section className="empty-library">
-            <h2>文库还是空的</h2>
-            <p>
-              导入第一篇论文后，就可以在这里阅读、翻译、标注并写入 Obsidian。
-            </p>
-            <ul className="onboarding-checklist">
-              <li>导入第一篇论文</li>
-              <li>配置翻译</li>
-              <li>配置 AI 解释</li>
-              <li>连接 Obsidian</li>
-            </ul>
-          </section>
-        ) : null}
+      {draft ? (
+        <MetadataDialog
+          key={`import-${draft.sha256}-${draft.sourcePath}`}
+          heading="导入论文元数据"
+          confirmLabel="保存并导入"
+          initialMetadata={draft.metadata}
+          error={importError}
+          submitting={importPhase === "committing"}
+          onSubmit={(metadata) => void commitImport(metadata, backend)}
+          onCancel={cancelImportDraft}
+        />
+      ) : null}
 
-        {status === "ready" && papers.length > 0 ? (
-          <ul className="paper-list">
-            {papers.map((paper) => (
-              <li key={paper.id} className="paper-item">
-                <h2>{paper.title}</h2>
-                <p className="paper-meta">
-                  {[paper.authors[0] ?? "未知作者", paper.year ?? "年份未知"].join(
-                    " · ",
-                  )}
-                </p>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </main>
+      {editingPaper ? (
+        <MetadataDialog
+          key={`edit-${editingPaper.id}-${editingPaper.updatedAt}`}
+          heading="编辑论文元数据"
+          confirmLabel="保存修改"
+          initialMetadata={{
+            title: editingPaper.title,
+            authors: editingPaper.authors,
+            year: editingPaper.year,
+            venue: editingPaper.venue,
+            doi: editingPaper.doi,
+            arxiv: editingPaper.arxiv,
+          }}
+          error={editError}
+          submitting={editSaving}
+          onSubmit={(metadata) => void saveMetadata(editingPaper.id, metadata, backend)}
+          onCancel={cancelEditMetadata}
+        />
+      ) : null}
     </div>
   );
 }

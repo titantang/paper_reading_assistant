@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-prepare-import"
+description = "Enables the library_prepare_import command without any pre-configured scope."
+commands.allow = ["library_prepare_import"]
+
+[[permission]]
+identifier = "deny-library-prepare-import"
+description = "Denies the library_prepare_import command without any pre-configured scope."
+commands.deny = ["library_prepare_import"]
