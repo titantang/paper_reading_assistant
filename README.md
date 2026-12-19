@@ -50,6 +50,7 @@ python3 -m http.server 4173 --directory prototype/reader-ux
 
 ## 项目文档
 
+- [`docs/spec.md`](./docs/spec.md)：MVP 产品与技术规格（handoff-ready 交付物）
 - [`GLOSSARY.md`](./GLOSSARY.md)：项目领域术语（Paper、Text Block、Highlight、AI Excerpt、Paper Note 等）
 - [`docs/adr/`](./docs/adr)：架构决策记录（[ADR-0001](./docs/adr/0001-tauri-rust-trust-boundary.md)：Tauri 2 thin webview + Rust 信任边界）
 - [`docs/agents/`](./docs/agents)：agent 工作流配置（GitHub issue tracker、triage labels、single-context domain docs）
