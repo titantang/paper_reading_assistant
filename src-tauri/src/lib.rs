@@ -15,6 +15,7 @@ pub mod reader;
 pub mod settings;
 pub mod state;
 pub mod text_cache;
+pub mod translation;
 
 use crate::error::AppError;
 use crate::platform::paths::AppPaths;
@@ -54,6 +55,7 @@ pub fn run() {
             commands::library::library_prepare_import,
             commands::library::import_paper,
             commands::library::library_update_metadata,
+            commands::library::library_update_paper_info,
             commands::reader::reader_open_paper,
             commands::reader::reader_save_progress,
             commands::reader::reader_pdf_bytes,
@@ -72,6 +74,8 @@ pub fn run() {
             commands::providers::settings_set_task_default,
             commands::providers::settings_privacy_acknowledge,
             commands::providers::settings_privacy_revoke,
+            commands::settings::settings_get_general,
+            commands::settings::settings_update_general,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

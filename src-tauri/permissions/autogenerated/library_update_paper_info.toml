@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-update-paper-info"
+description = "Enables the library_update_paper_info command without any pre-configured scope."
+commands.allow = ["library_update_paper_info"]
+
+[[permission]]
+identifier = "deny-library-update-paper-info"
+description = "Denies the library_update_paper_info command without any pre-configured scope."
+commands.deny = ["library_update_paper_info"]

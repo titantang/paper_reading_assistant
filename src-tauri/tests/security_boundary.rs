@@ -100,6 +100,7 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-library-prepare-import",
             "allow-import-paper",
             "allow-library-update-metadata",
+            "allow-library-update-paper-info",
             "allow-reader-open-paper",
             "allow-reader-save-progress",
             "allow-reader-pdf-bytes",
@@ -118,6 +119,8 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-settings-set-task-default",
             "allow-settings-privacy-acknowledge",
             "allow-settings-privacy-revoke",
+            "allow-settings-get-general",
+            "allow-settings-update-general",
         ]
     );
     let forbidden = [
@@ -178,6 +181,7 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "library_prepare_import",
         "import_paper",
         "library_update_metadata",
+        "library_update_paper_info",
         "reader_open_paper",
         "reader_save_progress",
         "reader_pdf_bytes",
@@ -222,6 +226,9 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::library::library_prepare_import"));
     assert!(lib_rs.contains("commands::library::import_paper"));
     assert!(lib_rs.contains("commands::library::library_update_metadata"));
+    assert!(lib_rs.contains("commands::library::library_update_paper_info"));
+    assert!(lib_rs.contains("commands::settings::settings_get_general"));
+    assert!(lib_rs.contains("commands::settings::settings_update_general"));
     assert!(lib_rs.contains("commands::reader::reader_open_paper"));
     assert!(lib_rs.contains("commands::reader::reader_save_progress"));
     assert!(lib_rs.contains("commands::reader::reader_pdf_bytes"));
@@ -267,8 +274,7 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
 
 #[test]
 fn reader_pdf_bytes_uses_tauri_ipc_response_and_no_asset_protocol() {
-    let source =
-        std::fs::read_to_string(manifest_dir().join("src/commands/reader.rs")).unwrap();
+    let source = std::fs::read_to_string(manifest_dir().join("src/commands/reader.rs")).unwrap();
     assert!(source.contains("tauri::ipc::Response"));
     assert!(source.contains("tauri::ipc::Response::new(bytes)"));
     assert!(!source.contains("asset://"));

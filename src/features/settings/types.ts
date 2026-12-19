@@ -129,3 +129,16 @@ export interface SetTaskDefaultInput {
   task: TaskSlot;
   default: TaskDefault | null;
 }
+
+export interface GeneralSettings {
+  targetLanguage: string;
+  explanationLanguage: string;
+  customInstructions: string;
+  basePromptVersion: string;
+}
+
+export interface UpdateGeneralSettingsInput {
+  targetLanguage?: string;
+  explanationLanguage?: string;
+  customInstructions?: string;
+}

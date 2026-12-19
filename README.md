@@ -6,24 +6,37 @@
 
 ## 当前状态
 
-**Walking Skeleton（ticket 01）已实现**：Tauri 2 + React 19/TypeScript/Vite 8 + Zustand 5 应用骨架、Rust 信任边界/命令模块、统一 `AppError` 信封、脱敏结构化日志、初始 SQLite schema 与 append-only 事务迁移（含迁移前 `VACUUM INTO` 快照）、开发/测试故障注入钩子，以及从 SQLite 经 IPC 读取的空 Library 首页。MVP 其余功能由后续 tickets 实现。
+以下 tickets 已实现并合并到 `integration/mvp`：
 
-规划与决策仍记录在 GitHub Issues：
+- **ticket 01（#17）Walking Skeleton**：Tauri 2 + React 19/TypeScript/Vite 8 + Zustand 5 应用骨架、Rust 信任边界/命令模块、统一 `AppError` 信封、脱敏结构化日志、初始 SQLite schema 与 append-only 事务迁移（含迁移前 `VACUUM INTO` 快照）、开发/测试故障注入钩子。
+- **ticket 02（#18）导入与文库**：选择或拖放 PDF、校验与 SHA-256 去重、复制到应用管理的本地文库、元数据预填与编辑；文库首页支持搜索、排序与「继续阅读」。
+- **ticket 03（#19）阅读器与阅读进度**：PDF.js 阅读器（自托管 worker/cmaps/fonts/wasm）、`原文 / 双语 / 译文` 三种呈现模式、缩放与翻页、文本选区跟踪；保存并恢复页码、页内偏移、视图模式与缩放等阅读进度。
+- **ticket 04（#20）Text Block 几何提取与缓存**：WebView 内确定性几何流水线（positioned fragments → lines → 栏检测/阅读顺序 → 段落级 `Text Block`），为块赋予 `kind`、`confidence` 与由 `page index + block index + content hash` 组成的稳定 ID；标签化 PDF 的 `getStructTree()` 仅作为提示；覆盖标题/摘要/正文/章节标题/图表 caption/脚注/公式/图表内部/代码/参考文献/页眉页脚/纯数字引用等类别，并区分可翻译与硬跳过策略；识别无文本层的扫描页并明确提示跳过翻译；提取模型与 PNG 缩略图通过 Rust 命令原子写入应用缓存目录（`text/<sha256>.json`、`thumbs/<sha256>.png`）。附带冻结英文验收语料（4 篇开放获取论文页面 + 扫描页反例）与评分测试，正文段落边界通过率 ≥90%。渲染按 `blockId` 而非数组位置映射模型结果。
+- **ticket 05（#21）Provider、Keychain 与隐私**：Provider 注册表与 OpenAI 兼容 / Anthropic / 本地 Ollama 适配器、模型发现与连接测试、任务默认 Provider 与模型设置；API key 仅存 macOS Keychain；云端 Provider 披露确认/撤销与 DeepSeek 风险提示；设置页的「供应商与模型」「隐私与关于」分区。
+- **ticket 06（#22）通用设置与语言**：全局目标语言、AI 解释语言与自定义解释指令；单篇论文目标语言覆盖；按内容/语言/Provider/模型/提示版本隔离的译文缓存（更改语言不影响已有缓存）。
+
+**尚未实现**：
+
+- 基于文本块的按页沉浸式翻译及其跳过/展开/费用确认交互、高亮与标注、AI 解释界面、Obsidian 写入、备份/恢复尚未实现；阅读器的 `原文 / 双语 / 译文` 目前仅切换呈现，不会触发翻译。设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
+
+规划与决策记录在 GitHub Issues：
 
 - **Wayfinder Map**: https://github.com/titantang/paper_reading_assistant/issues/1
-- 已迁移 15 张 tickets：01–12 已解决，13–15 待解决
+- 规划决策 tickets：01–12 已解决，13–15 待解决
 - 规格交付物：[`docs/spec.md`](./docs/spec.md)
 
 ## 开发指南
 
-构建基线固定为 **Node 26 LTS + pnpm**（见 `.nvmrc`、`package.json` 的 `engines` 与 `packageManager`）以及 **Rust 1.100.1**（见 `rust-toolchain.toml`）。请用 rustup 的 cargo 并确保 PATH 中 Node 26 优先（本机环境修复记录见实现 notes）。
+构建基线固定为 **Node 26 LTS + pnpm**（见 `.nvmrc`、`package.json` 的 `engines` 与 `packageManager`）以及 **Rust 1.100.1**（见 `rust-toolchain.toml`），需要 macOS 与 Xcode Command Line Tools。请使用 rustup 安装的 cargo（确保 `$HOME/.cargo/bin` 在 PATH 中优先于 Homebrew 的 cargo），并确保 PATH 中 Node 26 优先（如 `nvm use`）。Tauri CLI 已作为 devDependency 提供，通过 `pnpm tauri` 调用，无需全局安装。
 
 ```bash
 nvm use            # 读取 .nvmrc（Node 26.15.1）
 pnpm install
 pnpm tauri dev     # 开发启动；日志写入 ~/Library/Logs/com.paperreading.assistant/
+pnpm tauri build --debug --no-bundle
 
 pnpm test          # 前端 Vitest
+pnpm test:watch    # 前端 Vitest watch 模式
 pnpm build         # tsc + Vite build
 pnpm check:licenses
 
@@ -33,7 +46,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test --release --test fault_injection_gating
 ```
 
+运行时数据位于 `~/Library/Application Support/com.paperreading.assistant/`（`library.db` 与 `library/pdfs/`）；提取的 Text Block 模型与缩略图缓存位于 `~/Library/Caches/com.paperreading.assistant/`（`text/<sha256>.json`、`thumbs/<sha256>.png`）；结构化日志位于 `~/Library/Logs/com.paperreading.assistant/`（5 MB × 5 轮转，不记录密钥、prompt、完整论文文本或笔记内容）。API key 只存在 macOS Keychain。
+
+Text Block 提取实现位于 `src/features/reader/text/`：PDF.js 适配器把 positioned text items 归一化为页面坐标，几何流水线按行、栏与阅读顺序合并段落并分类；`pdfjsAdapter.ts` 提供可选标签树提示，`policy.ts` 统一可翻译/硬跳过策略，`extraction.ts` 负责缓存复用与通过 Rust `reader_text_model_load` / `reader_text_model_save` / `reader_thumbnail_save` 命令持久化。冻结语料与人工标注期望位于 `src/features/reader/text/fixtures/acceptance-corpus*.json`，由 `corpus.test.ts` 自动评分。
+
 ## MVP 目标功能
+
+当前状态见上文；以下为 MVP 整体目标范围，未完成部分仍待后续 tickets 实现。
 
 - **导入与阅读**：从本机导入论文 PDF，复制进应用管理的本地文库；文库首页、最近阅读/继续阅读、阅读进度保存。
 - **沉浸式翻译**：以 PDF 原文版面中的 `Text Block` 为单位，在 `原文 / 双语 / 译文` 三种视图间切换；按需翻译当前页并跟随阅读，支持长译文展开与回退、公式/图表/参考文献等跳过与提示、按块缓存和整篇翻译费用确认。
@@ -42,18 +61,18 @@ cargo test --release --test fault_injection_gating
 - **Obsidian 集成**：将每篇论文写成一个 `Paper Note`（frontmatter + 元数据 + 高亮/笔记/AI 摘录），使用原生 Obsidian callout 与 managed region 保护手写内容；iCloud 协调写入与冲突检测。MVP 为应用 → vault 单向写入，PDF 保留在应用文库中。
 - **本地优先与隐私**：SQLite 存元数据/标注/译文缓存/AI 会话；API key 只存在 macOS Keychain；Provider 支持 OpenAI 兼容 API、Anthropic 与本地 Ollama；支持手动备份/恢复。
 
-## 拟定技术方向
+## 技术栈与架构
 
-以下方向来自已解决的研究与决策 tickets，最终架构由 ticket 12 锁定（见 [`docs/adr/0001-tauri-rust-trust-boundary.md`](./docs/adr/0001-tauri-rust-trust-boundary.md)）：
+核心架构已由 ticket 01/12 落地（见 [`docs/adr/0001-tauri-rust-trust-boundary.md`](./docs/adr/0001-tauri-rust-trust-boundary.md)），后续功能沿用同一方向：
 
-| 方面 | 方向 |
-| --- | --- |
-| 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite 8 + Zustand 5（macOS 优先，保持跨平台可能） |
-| PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） |
-| 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` |
-| AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain |
-| Obsidian | Rust 后端直接读写 vault 文件；`NSFileCoordinator` 协调原子写、hash / `NSFileVersion` 冲突检测 |
-| 许可证姿态 | 双许可 `MIT OR Apache-2.0`；依赖白名单仅限 MIT/Apache-2.0/BSD/ISC/0BSD/Zlib/public-domain，排除 GPL/AGPL 等 |
+| 方面 | 方向 | 当前状态 |
+| --- | --- | --- |
+| 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite 8 + Zustand 5（macOS 优先，保持跨平台可能） | 已实现 |
+| PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） | 阅读器与 Text Block 提取/缓存已实现 |
+| 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` | 已实现 |
+| AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain | Provider 与译文缓存已实现；阅读器内翻译/AI 解释交互待实现 |
+| Obsidian | Rust 后端直接读写 vault 文件；`NSFileCoordinator` 协调原子写、hash / `NSFileVersion` 冲突检测 | 未实现（仅模块占位） |
+| 许可证姿态 | 双许可 `MIT OR Apache-2.0`；依赖白名单仅限 MIT/Apache-2.0/BSD/ISC/0BSD/Zlib/public-domain，排除 GPL/AGPL 等 | 已通过 `pnpm check:licenses` |
 
 ## 阅读器 UI 原型
 
@@ -73,11 +92,11 @@ python3 -m http.server 4173 --directory prototype/reader-ux
 - [`docs/adr/`](./docs/adr)：架构决策记录（[ADR-0001](./docs/adr/0001-tauri-rust-trust-boundary.md)：Tauri 2 thin webview + Rust 信任边界）
 - [`docs/agents/`](./docs/agents)：agent 工作流配置（GitHub issue tracker、triage labels、single-context domain docs）
 - [`.scratch/paper-reading-assistant/research/`](./.scratch/paper-reading-assistant/research)：01–05 号 tickets 的调研报告（PDF 引擎、Obsidian 集成、AI Provider、Tauri 栈、同类产品工作流）
-- [GitHub Issues](https://github.com/titantang/paper-reading-assistant/issues)：wayfinder map 与全部决策 tickets
+- [GitHub Issues](https://github.com/titantang/paper_reading_assistant/issues)：wayfinder map 与全部决策 tickets
 
 ## 范围说明
 
-当前地图只产出规格，不做实现。以下内容明确不在 MVP 范围内：
+以下内容明确不在 MVP 范围内：
 
 - 手写/绘图标注、截图区域标注、PDF 原生标注互通
 - Windows/Linux 发行、移动端

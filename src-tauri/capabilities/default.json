@@ -12,6 +12,7 @@
     "allow-library-prepare-import",
     "allow-import-paper",
     "allow-library-update-metadata",
+    "allow-library-update-paper-info",
     "allow-reader-open-paper",
     "allow-reader-save-progress",
     "allow-reader-pdf-bytes",
@@ -29,6 +30,8 @@
     "allow-provider-ollama-probe",
     "allow-settings-set-task-default",
     "allow-settings-privacy-acknowledge",
-    "allow-settings-privacy-revoke"
+    "allow-settings-privacy-revoke",
+    "allow-settings-get-general",
+    "allow-settings-update-general"
   ]
 }

@@ -8,8 +8,9 @@ pub mod import;
 mod metadata;
 
 pub use import::{
-    import_paper, prepare_import, update_metadata, ImportDraft, ImportOutcome, ImportPaperRequest,
-    ImportPreparation, PaperMetadata, UpdatePaperMetadataRequest, MAX_PDF_BYTES, MAX_PDF_PAGES,
+    import_paper, prepare_import, update_metadata, update_paper_info, ImportDraft, ImportOutcome,
+    ImportPaperRequest, ImportPreparation, PaperMetadata, UpdatePaperInfoRequest,
+    UpdatePaperMetadataRequest, MAX_PDF_BYTES, MAX_PDF_PAGES,
 };
 
 use crate::error::AppError;

@@ -3,6 +3,7 @@ import { tauriBackend, type Backend } from "../../lib/backend";
 import { normalizeBackendError, type AppErrorEnvelope } from "../../lib/errors";
 import type {
   DeleteProviderResult,
+  GeneralSettings,
   OllamaProbeResult,
   ProviderConfigInput,
   ProviderDeleteInput,
@@ -13,6 +14,7 @@ import type {
   SetTaskDefaultInput,
   TaskDefaults,
   TestConnectionResult,
+  UpdateGeneralSettingsInput,
 } from "./types";
 
 export interface ProviderFeedback {
@@ -29,13 +31,28 @@ export interface ProviderFeedback {
   deleteError?: AppErrorEnvelope | null;
 }
 
+export interface GeneralFeedback {
+  saveState?: "idle" | "saving" | "saved" | "error";
+  saveMessage?: string;
+  saveError?: AppErrorEnvelope | null;
+}
+
 interface SettingsStore {
   status: "idle" | "loading" | "ready" | "error";
   snapshot: ProvidersSnapshot | null;
   error: AppErrorEnvelope | null;
   feedback: Record<string, ProviderFeedback>;
   ollamaProbe: OllamaProbeResult | null;
+  general: GeneralSettings | null;
+  generalStatus: "idle" | "loading" | "ready" | "error";
+  generalError: AppErrorEnvelope | null;
+  generalFeedback: GeneralFeedback;
   load: (backend?: Backend) => Promise<void>;
+  loadGeneral: (backend?: Backend) => Promise<void>;
+  updateGeneral: (
+    backend: Backend | undefined,
+    input: UpdateGeneralSettingsInput,
+  ) => Promise<GeneralSettings | null>;
   saveProviderConfig: (
     backend: Backend | undefined,
     input: ProviderConfigInput,
@@ -88,7 +105,13 @@ const initialState = {
   error: null,
   feedback: {} as Record<string, ProviderFeedback>,
   ollamaProbe: null,
+  general: null as GeneralSettings | null,
+  generalStatus: "idle" as const,
+  generalError: null as AppErrorEnvelope | null,
+  generalFeedback: {} as GeneralFeedback,
 };
+
+let generalRequestSeq = 0;
 
 function replaceProvider(
   snapshot: ProvidersSnapshot | null,
@@ -113,6 +136,59 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       set({ status: "ready", snapshot, error: null });
     } catch (error) {
       set({ status: "error", error: normalizeBackendError(error) });
+    }
+  },
+  loadGeneral: async (backend = tauriBackend) => {
+    const current = get();
+    if (current.generalStatus === "loading") return;
+    if (current.generalStatus === "ready" && current.general) return;
+    set({ generalStatus: "loading", generalError: null });
+    try {
+      const general = await backend.settingsGetGeneral();
+      set({ generalStatus: "ready", general, generalError: null });
+    } catch (error) {
+      set({
+        generalStatus: "error",
+        generalError: normalizeBackendError(error),
+      });
+    }
+  },
+  updateGeneral: async (backend = tauriBackend, input) => {
+    const seq = ++generalRequestSeq;
+    set((state) => ({
+      general:
+        state.general === null
+          ? state.general
+          : { ...state.general, ...input },
+      generalFeedback: { saveState: "saving", saveError: null },
+    }));
+    try {
+      const next = await backend.settingsUpdateGeneral(input);
+      if (seq === generalRequestSeq) {
+        set({
+          generalStatus: "ready",
+          general: next,
+          generalError: null,
+          generalFeedback: {
+            saveState: "saved",
+            saveMessage: "已保存",
+            saveError: null,
+          },
+        });
+      }
+      return next;
+    } catch (error) {
+      const envelope = normalizeBackendError(error);
+      if (seq === generalRequestSeq) {
+        set({
+          generalFeedback: {
+            saveState: "error",
+            saveMessage: envelope.message,
+            saveError: envelope,
+          },
+        });
+      }
+      return null;
     }
   },
   patchFeedback: (key, patch) =>
@@ -335,5 +411,13 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       return false;
     }
   },
-  reset: () => set({ ...initialState, feedback: {}, ollamaProbe: null }),
+  reset: () => {
+    generalRequestSeq += 1;
+    set({
+      ...initialState,
+      feedback: {},
+      ollamaProbe: null,
+      generalFeedback: {},
+    });
+  },
 }));

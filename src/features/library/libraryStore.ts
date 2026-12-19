@@ -47,6 +47,7 @@ interface LibraryStore {
     paperId: string,
     metadata: PaperMetadata,
     backend?: Backend,
+    targetLanguage?: string | null,
   ) => Promise<void>;
 
   dismissNotice: () => void;
@@ -215,13 +216,22 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     }
     set({ editingPaper: null, editError: null });
   },
-  saveMetadata: async (paperId, metadata, backend: Backend = tauriBackend) => {
+  saveMetadata: async (
+    paperId,
+    metadata,
+    backend: Backend = tauriBackend,
+    targetLanguage,
+  ) => {
     if (get().editSaving) {
       return;
     }
     set({ editSaving: true, editError: null, notice: null });
     try {
-      const updated = await backend.updatePaperMetadata({ paperId, metadata });
+      const updated = await backend.updatePaperMetadata(
+        targetLanguage === undefined
+          ? { paperId, metadata }
+          : { paperId, metadata, targetLanguage },
+      );
       set((state) => ({
         papers: state.papers.map((paper) =>
           paper.id === paperId ? updated : paper,
