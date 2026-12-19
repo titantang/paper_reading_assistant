@@ -1,5 +1,12 @@
 import type { Backend } from "../lib/backend";
 import type {
+  ImportOutcome,
+  ImportPaperRequest,
+  ImportPreparation,
+  PaperSummary,
+  UpdatePaperMetadataRequest,
+} from "../features/library/types";
+import type {
   Capabilities,
   DisclosureCopy,
   PrivacyAcknowledgement,
@@ -177,6 +184,18 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
   const snapshot = makeSnapshot();
   return {
     listLibrary: async () => ({ papers: [] }),
+    pickPdf: async () => null,
+    prepareImport: async (_sourcePath: string): Promise<ImportPreparation> => {
+      throw { kind: "internal", message: "prepareImport not mocked" };
+    },
+    importPaper: async (_request: ImportPaperRequest): Promise<ImportOutcome> => {
+      throw { kind: "internal", message: "importPaper not mocked" };
+    },
+    updatePaperMetadata: async (
+      _request: UpdatePaperMetadataRequest,
+    ): Promise<PaperSummary> => {
+      throw { kind: "internal", message: "updatePaperMetadata not mocked" };
+    },
     providersSnapshot: async () => snapshot,
     providerSaveConfig: async (input) =>
       makeProvider({

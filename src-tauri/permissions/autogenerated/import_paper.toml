@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-paper"
+description = "Enables the import_paper command without any pre-configured scope."
+commands.allow = ["import_paper"]
+
+[[permission]]
+identifier = "deny-import-paper"
+description = "Denies the import_paper command without any pre-configured scope."
+commands.deny = ["import_paper"]

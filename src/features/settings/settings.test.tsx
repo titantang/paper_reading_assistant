@@ -58,7 +58,9 @@ describe("Settings view shell and navigation", () => {
     const providersSnapshot = vi.fn().mockResolvedValue(makeSnapshot());
     const backend = makeBackend({ listLibrary, providersSnapshot });
     render(<App backend={backend} />);
-    expect(await screen.findByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("Attention Is All You Need")).length,
+    ).toBeGreaterThan(0);
     expect(listLibrary).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: "设置" }));
@@ -88,7 +90,9 @@ describe("Settings view shell and navigation", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "返回" }));
-    expect(await screen.findByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("Attention Is All You Need")).length,
+    ).toBeGreaterThan(0);
     expect(listLibrary).toHaveBeenCalledTimes(1);
 
     // ⌘, reopens Settings.

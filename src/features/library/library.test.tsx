@@ -1,22 +1,58 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
-import type { Backend } from "../../lib/backend";
-import { makeBackend } from "../../test/backendFixtures";
+import type { ImportDraft, PaperSummary } from "./types";
 import { useLibraryStore } from "./libraryStore";
+import { makeBackend } from "../../test/backendFixtures";
 
-function backendWith(listLibrary: Backend["listLibrary"]): Backend {
-  return makeBackend({ listLibrary });
+function makePaper(overrides: Partial<PaperSummary> = {}): PaperSummary {
+  return {
+    id: "0193b1a0-0000-7000-8000-000000000001",
+    title: "Attention Is All You Need",
+    authors: ["Vaswani"],
+    year: 2017,
+    venue: null,
+    doi: null,
+    arxiv: null,
+    targetLanguage: null,
+    tags: [],
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    importedAt: "2026-12-19T00:00:00.000Z",
+    pageCount: 15,
+    lastOpenedAt: null,
+    ...overrides,
+  };
 }
 
-describe("Library startup", () => {
+function makeDraft(overrides: Partial<ImportDraft> = {}): ImportDraft {
+  return {
+    sourcePath: "/tmp/source.pdf",
+    sha256: "sha-source",
+    byteSize: 1024,
+    pageCount: 2,
+    metadata: {
+      title: "Prefilled Title",
+      authors: ["Ada Lovelace", "Grace Hopper"],
+      year: 2017,
+      venue: "NeurIPS",
+      doi: "10.1000/x",
+      arxiv: "1706.03762",
+    },
+    ...overrides,
+  };
+}
+
+describe("Library startup and list", () => {
   beforeEach(() => {
     useLibraryStore.getState().reset();
   });
 
-  it("always enters an empty Library loaded from the Rust backend", async () => {
+  it("always enters an empty Library with import button, drop zone, and onboarding checklist", async () => {
     const listLibrary = vi.fn().mockResolvedValue({ papers: [] });
-    render(<App backend={backendWith(listLibrary)} />);
+    const backend = makeBackend({ listLibrary });
+    render(<App backend={backend} />);
 
     expect(
       await screen.findByRole("heading", { name: "文库", level: 1 }),
@@ -24,8 +60,11 @@ describe("Library startup", () => {
     await waitFor(() => expect(listLibrary).toHaveBeenCalledOnce());
     expect(await screen.findByText("文库还是空的")).toBeInTheDocument();
     expect(screen.getByText("0 篇论文")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "导入 PDF" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "PDF 拖放区" }),
+    ).toBeInTheDocument();
 
-    // Empty-library onboarding checklist is present.
     expect(screen.getByText("导入第一篇论文")).toBeInTheDocument();
     expect(screen.getByText("配置翻译")).toBeInTheDocument();
     expect(screen.getByText("配置 AI 解释")).toBeInTheDocument();
@@ -33,43 +72,415 @@ describe("Library startup", () => {
   });
 
   it("renders Paper summaries returned over IPC", async () => {
-    const listLibrary = vi.fn().mockResolvedValue({
-      papers: [
-        {
-          id: "0193b1a0-0000-7000-8000-000000000001",
-          title: "Attention Is All You Need",
-          authors: ["Vaswani"],
-          year: 2017,
-          venue: null,
-          doi: null,
-          arxiv: null,
-          targetLanguage: null,
-          tags: [],
-          createdAt: "2026-12-19T00:00:00.000Z",
-          updatedAt: "2026-12-19T00:00:00.000Z",
-          importedAt: "2026-12-19T00:00:00.000Z",
-          pageCount: 15,
-          lastOpenedAt: null,
-        },
-      ],
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [makePaper()] }),
     });
-    render(<App backend={backendWith(listLibrary)} />);
+    render(<App backend={backend} />);
 
-    expect(await screen.findByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("Attention Is All You Need")).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("Vaswani · 2017")).toBeInTheDocument();
     expect(screen.getByText("1 篇论文")).toBeInTheDocument();
     expect(screen.queryByText("文库还是空的")).not.toBeInTheDocument();
   });
 
   it("surfaces a backend failure with an actionable message", async () => {
-    const listLibrary = vi
-      .fn()
-      .mockRejectedValue({ kind: "migration", message: "数据库迁移失败，改动已回滚" });
-    render(<App backend={backendWith(listLibrary)} />);
+    const backend = makeBackend({
+      listLibrary: vi
+        .fn()
+        .mockRejectedValue({ kind: "migration", message: "数据库迁移失败，改动已回滚" }),
+    });
+    render(<App backend={backend} />);
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("数据库迁移失败，改动已回滚");
     expect(screen.getByText("migration")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+  });
+
+  it("filters Papers by title, author, and year", async () => {
+    const user = userEvent.setup();
+    const papers = [
+      makePaper({ id: "p1", title: "Attention Is All You Need", authors: ["Vaswani"], year: 2017 }),
+      makePaper({ id: "p2", title: "Deep Residual Learning", authors: ["He"], year: 2016 }),
+      makePaper({ id: "p3", title: "Old Paper", authors: ["Ada Lovelace"], year: 1843 }),
+    ];
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers }),
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("3 篇论文");
+
+    const list = screen.getByRole("list", { name: "论文列表" });
+    const search = screen.getByLabelText("搜索论文");
+
+    await user.type(search, "vaswani");
+    expect(
+      within(list).getByRole("button", { name: "打开《Attention Is All You Need》" }),
+    ).toBeInTheDocument();
+    expect(
+      within(list).queryByRole("button", { name: "打开《Deep Residual Learning》" }),
+    ).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "2016");
+    expect(
+      within(list).getByRole("button", { name: "打开《Deep Residual Learning》" }),
+    ).toBeInTheDocument();
+    expect(
+      within(list).queryByRole("button", { name: "打开《Attention Is All You Need》" }),
+    ).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "residual");
+    expect(within(list).getByRole("button", { name: "打开《Deep Residual Learning》" })).toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "no-such-paper");
+    expect(within(list).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.getByText("没有匹配的论文")).toBeInTheDocument();
+  });
+
+  it("sorts by recent activity or imported date", async () => {
+    const user = userEvent.setup();
+    const papers = [
+      makePaper({
+        id: "p-a",
+        title: "Paper A",
+        importedAt: "2026-01-02T00:00:00.000Z",
+        lastOpenedAt: null,
+      }),
+      makePaper({
+        id: "p-b",
+        title: "Paper B",
+        importedAt: "2025-01-01T00:00:00.000Z",
+        lastOpenedAt: "2026-01-01T00:00:00.000Z",
+      }),
+      makePaper({
+        id: "p-c",
+        title: "Paper C",
+        importedAt: "2024-01-01T00:00:00.000Z",
+        lastOpenedAt: "2026-01-03T00:00:00.000Z",
+      }),
+    ];
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers }),
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("3 篇论文");
+
+    const list = screen.getByRole("list", { name: "论文列表" });
+    const openLabels = () =>
+      within(list)
+        .getAllByRole("button", { name: /^打开《/ })
+        .map((button) => button.getAttribute("aria-label"));
+
+    expect(openLabels()).toEqual([
+      "打开《Paper C》",
+      "打开《Paper A》",
+      "打开《Paper B》",
+    ]);
+
+    await user.selectOptions(screen.getByLabelText("排序"), "imported");
+    expect(openLabels()).toEqual([
+      "打开《Paper A》",
+      "打开《Paper B》",
+      "打开《Paper C》",
+    ]);
+  });
+
+  it("shows a continue/recent strip for recently opened or imported Papers", async () => {
+    const papers = [
+      makePaper({
+        id: "p-recent",
+        title: "Recently Imported",
+        importedAt: "2026-01-01T00:00:00.000Z",
+        lastOpenedAt: null,
+      }),
+    ];
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers }),
+    });
+    const { unmount } = render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+    const recentStrip = screen.getByRole("region", { name: "最近与继续阅读" });
+    expect(within(recentStrip).getByRole("heading", { name: "最近导入" })).toBeInTheDocument();
+    expect(
+      within(recentStrip).getByRole("button", { name: "最近导入《Recently Imported》" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    useLibraryStore.getState().reset();
+    const continued = makePaper({
+      id: "p-continue",
+      title: "Continue Me",
+      importedAt: "2026-01-01T00:00:00.000Z",
+      lastOpenedAt: "2026-01-05T00:00:00.000Z",
+    });
+    render(
+      <App
+        backend={makeBackend({
+          listLibrary: vi.fn().mockResolvedValue({ papers: [continued] }),
+        })}
+      />,
+    );
+    await screen.findByText("1 篇论文");
+    const continueStrip = screen.getByRole("region", { name: "最近与继续阅读" });
+    expect(within(continueStrip).getByRole("heading", { name: "继续阅读" })).toBeInTheDocument();
+    expect(
+      within(continueStrip).getByRole("button", { name: "继续阅读《Continue Me》" }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts in the Library even with lastOpenedAt and opens/closes the reader placeholder", async () => {
+    const user = userEvent.setup();
+    const paper = makePaper({ lastOpenedAt: "2026-12-18T00:00:00.000Z" });
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [paper] }),
+    });
+    render(<App backend={backend} />);
+
+    expect(
+      await screen.findByRole("heading", { name: "文库", level: 1 }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(screen.getByRole("list", { name: "论文列表" })).getByRole("button", {
+        name: "打开《Attention Is All You Need》",
+      }),
+    );
+    expect(
+      await screen.findByRole("heading", {
+        name: "Attention Is All You Need",
+        level: 1,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/阅读器将在后续版本提供/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "文库" }));
+    expect(screen.getByRole("heading", { name: "文库", level: 1 })).toBeInTheDocument();
+  });
+});
+
+describe("Library import workflow", () => {
+  beforeEach(() => {
+    useLibraryStore.getState().reset();
+  });
+
+  it("imports via native picker, prefills editable metadata, and commits edited values", async () => {
+    const user = userEvent.setup();
+    const draft = makeDraft();
+    const imported = makePaper({ id: "0193b1a0-0000-7000-8000-000000000099" });
+    const pickPdf = vi.fn().mockResolvedValue("/tmp/source.pdf");
+    const prepareImport = vi.fn().mockResolvedValue({ kind: "draft", draft });
+    const importPaper = vi.fn().mockResolvedValue({ kind: "imported", paper: imported });
+    const backend = makeBackend({ pickPdf, prepareImport, importPaper });
+    render(<App backend={backend} />);
+    await screen.findByText("0 篇论文");
+
+    await user.click(screen.getByRole("button", { name: "导入 PDF" }));
+    const dialog = await screen.findByRole("dialog", { name: "导入论文元数据" });
+    expect(pickPdf).toHaveBeenCalledOnce();
+    expect(prepareImport).toHaveBeenCalledWith("/tmp/source.pdf");
+
+    expect(within(dialog).getByLabelText("标题")).toHaveValue("Prefilled Title");
+    expect(within(dialog).getByLabelText("作者")).toHaveValue(
+      "Ada Lovelace\nGrace Hopper",
+    );
+    expect(within(dialog).getByLabelText("年份")).toHaveValue("2017");
+    expect(within(dialog).getByLabelText("Venue")).toHaveValue("NeurIPS");
+    expect(within(dialog).getByLabelText("DOI")).toHaveValue("10.1000/x");
+    expect(within(dialog).getByLabelText("arXiv")).toHaveValue("1706.03762");
+
+    await user.clear(within(dialog).getByLabelText("标题"));
+    await user.type(within(dialog).getByLabelText("标题"), "Edited Title");
+    await user.clear(within(dialog).getByLabelText("作者"));
+    await user.type(
+      within(dialog).getByLabelText("作者"),
+      "Ada Lovelace{enter}Grace Hopper{enter}Alan Turing",
+    );
+    await user.clear(within(dialog).getByLabelText("年份"));
+    await user.type(within(dialog).getByLabelText("年份"), "2018");
+    await user.click(within(dialog).getByRole("button", { name: "保存并导入" }));
+
+    await waitFor(() =>
+      expect(importPaper).toHaveBeenCalledWith({
+        sourcePath: "/tmp/source.pdf",
+        expectedSha256: "sha-source",
+        metadata: {
+          title: "Edited Title",
+          authors: ["Ada Lovelace", "Grace Hopper", "Alan Turing"],
+          year: 2018,
+          venue: "NeurIPS",
+          doi: "10.1000/x",
+          arxiv: "1706.03762",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "导入论文元数据" })).not.toBeInTheDocument(),
+    );
+    expect(
+      (await screen.findAllByText("Attention Is All You Need")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText(/已导入「Attention Is All You Need」/)).toBeInTheDocument();
+    expect(screen.getByText("1 篇论文")).toBeInTheDocument();
+  });
+
+  it("opens the existing Paper and prompts when SHA-256 is a duplicate", async () => {
+    const user = userEvent.setup();
+    const existing = makePaper({ id: "0193b1a0-0000-7000-8000-000000000010" });
+    const pickPdf = vi.fn().mockResolvedValue("/tmp/duplicate.pdf");
+    const prepareImport = vi
+      .fn()
+      .mockResolvedValue({ kind: "duplicate", paper: existing });
+    const importPaper = vi.fn();
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [existing] }),
+      pickPdf,
+      prepareImport,
+      importPaper,
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    await user.click(screen.getByRole("button", { name: "导入 PDF" }));
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Attention Is All You Need",
+        level: 1,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("已在文库中");
+    expect(screen.getByRole("status")).toHaveTextContent("Attention Is All You Need");
+    expect(importPaper).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("imports a single PDF dropped through the native drag/drop subscription", async () => {
+    let dropHandler: ((paths: string[]) => void) | null = null;
+    const subscribeFileDrop = vi.fn(async (handler: (paths: string[]) => void) => {
+      dropHandler = handler;
+      return () => {};
+    });
+    const prepareImport = vi
+      .fn()
+      .mockResolvedValue({ kind: "draft", draft: makeDraft({ sourcePath: "/tmp/dropped.pdf" }) });
+    const backend = makeBackend({ prepareImport });
+    render(<App backend={backend} subscribeFileDrop={subscribeFileDrop} />);
+    await screen.findByText("0 篇论文");
+    await waitFor(() => expect(dropHandler).not.toBeNull());
+
+    await act(async () => {
+      dropHandler!(["/tmp/dropped.pdf"]);
+    });
+
+    await waitFor(() =>
+      expect(prepareImport).toHaveBeenCalledWith("/tmp/dropped.pdf"),
+    );
+    expect(await screen.findByRole("dialog", { name: "导入论文元数据" })).toBeInTheDocument();
+
+    await act(async () => {
+      dropHandler!(["/tmp/one.pdf", "/tmp/two.pdf"]);
+    });
+    expect(
+      await screen.findByText("每次只能导入一份 PDF"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an import validation error and cancels the picker without side effects", async () => {
+    const user = userEvent.setup();
+    const prepareImport = vi
+      .fn()
+      .mockRejectedValueOnce({ kind: "validation", message: "PDF 文件已加密，MVP 不支持导入加密 PDF" })
+      .mockResolvedValueOnce(null);
+    const pickPdf = vi
+      .fn()
+      .mockResolvedValueOnce("/tmp/encrypted.pdf")
+      .mockResolvedValueOnce(null);
+    const importPaper = vi.fn();
+    const backend = makeBackend({ pickPdf, prepareImport, importPaper });
+    render(<App backend={backend} />);
+    await screen.findByText("0 篇论文");
+
+    await user.click(screen.getByRole("button", { name: "导入 PDF" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("PDF 文件已加密，MVP 不支持导入加密 PDF");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "导入 PDF" }));
+    await waitFor(() => expect(pickPdf).toHaveBeenCalledTimes(2));
+    expect(prepareImport).toHaveBeenCalledTimes(1);
+    expect(importPaper).not.toHaveBeenCalled();
+  });
+
+  it("validates the metadata form and cancels without importing", async () => {
+    const user = userEvent.setup();
+    const pickPdf = vi.fn().mockResolvedValue("/tmp/source.pdf");
+    const prepareImport = vi
+      .fn()
+      .mockResolvedValue({ kind: "draft", draft: makeDraft() });
+    const importPaper = vi.fn();
+    const backend = makeBackend({ pickPdf, prepareImport, importPaper });
+    render(<App backend={backend} />);
+    await screen.findByText("0 篇论文");
+    await user.click(screen.getByRole("button", { name: "导入 PDF" }));
+    let dialog = await screen.findByRole("dialog", { name: "导入论文元数据" });
+
+    await user.clear(within(dialog).getByLabelText("年份"));
+    await user.type(within(dialog).getByLabelText("年份"), "20x7");
+    await user.click(within(dialog).getByRole("button", { name: "保存并导入" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("年份必须是数字");
+    expect(importPaper).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog", { name: "导入论文元数据" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "导入 PDF" }));
+    dialog = await screen.findByRole("dialog", { name: "导入论文元数据" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "导入论文元数据" })).not.toBeInTheDocument();
+    expect(importPaper).not.toHaveBeenCalled();
+  });
+
+  it("edits metadata for an existing Paper from the Library list", async () => {
+    const user = userEvent.setup();
+    const original = makePaper({ title: "Original Title" });
+    const updated = { ...original, title: "Updated Title", authors: ["New Author"], year: 2024 };
+    const updatePaperMetadata = vi.fn().mockResolvedValue(updated);
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [original] }),
+      updatePaperMetadata,
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    await user.click(
+      screen.getByRole("button", { name: "编辑《Original Title》的元数据" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "编辑论文元数据" });
+    await user.clear(within(dialog).getByLabelText("标题"));
+    await user.type(within(dialog).getByLabelText("标题"), "Updated Title");
+    await user.click(within(dialog).getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() =>
+      expect(updatePaperMetadata).toHaveBeenCalledWith({
+        paperId: original.id,
+        metadata: {
+          title: "Updated Title",
+          authors: ["Vaswani"],
+          year: 2017,
+          venue: null,
+          doi: null,
+          arxiv: null,
+        },
+      }),
+    );
+    expect((await screen.findAllByText("Updated Title")).length).toBeGreaterThan(0);
+    expect(screen.getByText(/已更新「Updated Title」/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: "编辑论文元数据" }),
+    ).not.toBeInTheDocument();
   });
 });
