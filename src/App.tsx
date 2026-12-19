@@ -5,6 +5,8 @@ import { useLibraryStore } from "./features/library/libraryStore";
 import { ReaderPage } from "./features/reader/ReaderPage";
 import { useNavigationStore } from "./features/settings/navigationStore";
 import { SettingsView } from "./features/settings/SettingsView";
+import { useSettingsStore } from "./features/settings/settingsStore";
+import { DEFAULT_TARGET_LANGUAGE } from "./lib/languages";
 import { tauriBackend, type Backend } from "./lib/backend";
 import { subscribeTauriFileDrop, type FileDropSubscription } from "./lib/fileDrop";
 import "./app.css";
@@ -22,6 +24,8 @@ export function App({
   const load = useLibraryStore((state) => state.load);
   const view = useNavigationStore((state) => state.view);
   const openSettings = useNavigationStore((state) => state.openSettings);
+  const general = useSettingsStore((state) => state.general);
+  const loadGeneral = useSettingsStore((state) => state.loadGeneral);
 
   const importPhase = useLibraryStore((state) => state.importPhase);
   const draft = useLibraryStore((state) => state.draft);
@@ -41,7 +45,8 @@ export function App({
 
   useEffect(() => {
     void load(backend);
-  }, [backend, load]);
+    void loadGeneral(backend);
+  }, [backend, load, loadGeneral]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -153,9 +158,17 @@ export function App({
             doi: editingPaper.doi,
             arxiv: editingPaper.arxiv,
           }}
+          showTargetLanguage
+          initialTargetLanguage={editingPaper.targetLanguage}
+          globalTargetLanguage={general?.targetLanguage ?? DEFAULT_TARGET_LANGUAGE}
           error={editError}
           submitting={editSaving}
-          onSubmit={(metadata) => void saveMetadata(editingPaper.id, metadata, backend)}
+          onSubmit={(metadata, targetLanguage) => {
+            const initialTarget = editingPaper.targetLanguage ?? null;
+            const nextTarget = targetLanguage ?? null;
+            const patch = nextTarget === initialTarget ? undefined : nextTarget;
+            void saveMetadata(editingPaper.id, metadata, backend, patch);
+          }}
           onCancel={cancelEditMetadata}
         />
       ) : null}

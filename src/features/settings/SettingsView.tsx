@@ -5,6 +5,7 @@ import {
   useNavigationStore,
   type SettingsSectionDefinition,
 } from "./navigationStore";
+import { GeneralSection } from "./GeneralSection";
 import { PrivacyAboutSection } from "./PrivacyAboutSection";
 import { ProvidersSection } from "./ProvidersSection";
 import { useSettingsStore } from "./settingsStore";
@@ -17,9 +18,7 @@ function PlaceholderSection({ section }: { section: SettingsSectionDefinition })
   return (
     <section aria-labelledby={`settings-${section.id}-heading`}>
       <h2 id={`settings-${section.id}-heading`}>{section.label}</h2>
-      <p className="section-intro">
-        {section.label}分区将在后续票中完成；当前票实现“供应商与模型”和“隐私与关于”。
-      </p>
+      <p className="section-intro">{section.label}分区将在后续票中完成。</p>
     </section>
   );
 }
@@ -31,11 +30,13 @@ export function SettingsView({ backend }: SettingsViewProps) {
   const status = useSettingsStore((state) => state.status);
   const error = useSettingsStore((state) => state.error);
   const load = useSettingsStore((state) => state.load);
+  const loadGeneral = useSettingsStore((state) => state.loadGeneral);
   const snapshot = useSettingsStore((state) => state.snapshot);
 
   useEffect(() => {
     void load(backend);
-  }, [backend, load]);
+    void loadGeneral(backend);
+  }, [backend, load, loadGeneral]);
 
   const activeDefinition =
     SETTINGS_SECTIONS.find((item) => item.id === section) ?? SETTINGS_SECTIONS[0];
@@ -85,13 +86,16 @@ export function SettingsView({ backend }: SettingsViewProps) {
           ) : null}
           {status === "ready" && snapshot ? (
             <>
+              {section === "general" ? <GeneralSection backend={backend} /> : null}
               {section === "providers" ? (
                 <ProvidersSection backend={backend} />
               ) : null}
               {section === "privacy" ? (
                 <PrivacyAboutSection backend={backend} />
               ) : null}
-              {section !== "providers" && section !== "privacy" ? (
+              {section !== "general" &&
+              section !== "providers" &&
+              section !== "privacy" ? (
                 <PlaceholderSection section={activeDefinition} />
               ) : null}
             </>

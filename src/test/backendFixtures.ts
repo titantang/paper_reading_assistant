@@ -9,9 +9,11 @@ import type {
 import type {
   Capabilities,
   DisclosureCopy,
+  GeneralSettings,
   PrivacyAcknowledgement,
   ProviderSummary,
   ProvidersSnapshot,
+  UpdateGeneralSettingsInput,
 } from "../features/settings/types";
 import type {
   ReaderOpen,
@@ -187,6 +189,18 @@ export function makeDefaultProviders(): ProviderSummary[] {
   ];
 }
 
+export function makeGeneralSettings(
+  overrides: Partial<GeneralSettings> = {},
+): GeneralSettings {
+  return {
+    targetLanguage: "zh-CN",
+    explanationLanguage: "zh-CN",
+    customInstructions: "",
+    basePromptVersion: "explanation-v1",
+    ...overrides,
+  };
+}
+
 export function makeSnapshot(
   overrides: Partial<ProvidersSnapshot> = {},
 ): ProvidersSnapshot {
@@ -201,6 +215,7 @@ export function makeSnapshot(
 
 export function makeBackend(overrides: Partial<Backend> = {}): Backend {
   const snapshot = makeSnapshot();
+  let general = makeGeneralSettings();
   return {
     listLibrary: async () => ({ papers: [] }),
     pickPdf: async () => null,
@@ -349,6 +364,11 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
         (ack) => ack.providerId !== providerId,
       ),
     }),
+    settingsGetGeneral: async () => general,
+    settingsUpdateGeneral: async (input: UpdateGeneralSettingsInput) => {
+      general = { ...general, ...input };
+      return general;
+    },
     ...overrides,
   };
 }

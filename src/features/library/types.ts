@@ -55,4 +55,9 @@ export type ImportOutcome =
 export interface UpdatePaperMetadataRequest {
   paperId: string;
   metadata: PaperMetadata;
+  /**
+   * Present only when the per-Paper target language changes. `null` means
+   * follow global; omitted leaves the existing override untouched.
+   */
+  targetLanguage?: string | null;
 }

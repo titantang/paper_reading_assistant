@@ -106,6 +106,14 @@ describe("tauriBackend", () => {
       providerId: "deepseek",
       baseUrl: "https://api.deepseek.com/v1",
     });
+
+    await tauriBackend.settingsGetGeneral();
+    expect(invokeMock).toHaveBeenLastCalledWith("settings_get_general");
+
+    await tauriBackend.settingsUpdateGeneral({ targetLanguage: "en" });
+    expect(invokeMock).toHaveBeenLastCalledWith("settings_update_general", {
+      input: { targetLanguage: "en" },
+    });
   });
 
   it("opens the native picker through the allowlisted command", async () => {
@@ -273,5 +281,17 @@ describe("tauriBackend", () => {
     const result = await tauriBackend.updatePaperMetadata(request);
     expect(invokeMock).toHaveBeenCalledWith("library_update_metadata", { request });
     expect(result).toEqual(paper);
+
+    const withTargetLanguage = { ...request, targetLanguage: "en" as const };
+    await tauriBackend.updatePaperMetadata(withTargetLanguage);
+    expect(invokeMock).toHaveBeenLastCalledWith("library_update_paper_info", {
+      request: withTargetLanguage,
+    });
+
+    const resetTargetLanguage = { ...request, targetLanguage: null };
+    await tauriBackend.updatePaperMetadata(resetTargetLanguage);
+    expect(invokeMock).toHaveBeenLastCalledWith("library_update_paper_info", {
+      request: resetTargetLanguage,
+    });
   });
 });

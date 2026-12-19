@@ -74,6 +74,18 @@ pub struct UpdatePaperMetadataRequest {
     pub metadata: PaperMetadata,
 }
 
+/// Request to edit Paper metadata and the per-Paper target language override
+/// atomically. `target_language: None` (JSON `null`) means follow the global
+/// default and stores SQLite NULL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePaperInfoRequest {
+    pub paper_id: String,
+    pub metadata: PaperMetadata,
+    #[serde(default)]
+    pub target_language: Option<String>,
+}
+
 struct InspectedPdf {
     source_path: PathBuf,
     original_filename: String,
@@ -255,17 +267,69 @@ pub fn update_metadata(
     db: &Database,
     request: &UpdatePaperMetadataRequest,
 ) -> Result<PaperSummary, AppError> {
-    if !crate::ids::is_uuid_v7(&request.paper_id) {
+    update_metadata_with_target(
+        db,
+        &request.paper_id,
+        &request.metadata,
+        /* target_language_patch */ None,
+    )
+}
+
+/// Update editable metadata and the per-Paper target language override in one
+/// statement. `target_language: None` resets to follow the global default.
+pub fn update_paper_info(
+    db: &Database,
+    request: &UpdatePaperInfoRequest,
+) -> Result<PaperSummary, AppError> {
+    let target_language = match request.target_language.as_deref() {
+        Some(raw) => Some(crate::settings::general::validate_language_tag(
+            raw,
+            "targetLanguage",
+        )?),
+        None => None,
+    };
+    update_metadata_with_target(
+        db,
+        &request.paper_id,
+        &request.metadata,
+        Some(target_language),
+    )
+}
+
+fn update_metadata_with_target(
+    db: &Database,
+    paper_id: &str,
+    raw_metadata: &PaperMetadata,
+    target_language_patch: Option<Option<String>>,
+) -> Result<PaperSummary, AppError> {
+    if !crate::ids::is_uuid_v7(paper_id) {
         return Err(AppError::validation("paper id 必须是 UUIDv7").with_field("paperId"));
     }
-    let metadata = validate_metadata(&request.metadata)?;
+    let metadata = validate_metadata(raw_metadata)?;
     let authors_json = serde_json::to_string(&metadata.authors)
         .map_err(|_| AppError::internal("failed to serialize paper authors"))?;
     let now = crate::clock::now_utc_millis();
 
     db.with_conn(|conn| {
-        let updated = conn
-            .execute(
+        let updated = match target_language_patch {
+            Some(target_language) => conn.execute(
+                "UPDATE papers
+                 SET title = ?1, authors_json = ?2, year = ?3, venue = ?4,
+                     doi = ?5, arxiv = ?6, target_language = ?7, updated_at = ?8
+                 WHERE id = ?9",
+                params![
+                    metadata.title,
+                    authors_json,
+                    metadata.year,
+                    metadata.venue,
+                    metadata.doi,
+                    metadata.arxiv,
+                    target_language,
+                    now,
+                    paper_id,
+                ],
+            ),
+            None => conn.execute(
                 "UPDATE papers
                  SET title = ?1, authors_json = ?2, year = ?3, venue = ?4,
                      doi = ?5, arxiv = ?6, updated_at = ?7
@@ -278,14 +342,15 @@ pub fn update_metadata(
                     metadata.doi,
                     metadata.arxiv,
                     now,
-                    request.paper_id,
+                    paper_id,
                 ],
-            )
-            .map_err(|e| AppError::from_sqlite("failed to update paper metadata", &e))?;
+            ),
+        }
+        .map_err(|e| AppError::from_sqlite("failed to update paper metadata", &e))?;
         if updated == 0 {
             return Err(AppError::not_found("找不到要更新的论文").with_field("paperId"));
         }
-        find_paper_by_id(conn, &request.paper_id)?
+        find_paper_by_id(conn, paper_id)?
             .ok_or_else(|| AppError::not_found("找不到要更新的论文").with_field("paperId"))
     })
 }
