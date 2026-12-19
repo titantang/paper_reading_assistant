@@ -6,5 +6,6 @@
 //! system paths.
 
 pub mod fs;
+pub mod obsidian;
 pub mod paths;
 pub mod secrets;

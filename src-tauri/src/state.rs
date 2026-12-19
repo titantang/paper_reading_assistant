@@ -4,6 +4,7 @@ use crate::annotations::AnnotationHistory;
 use crate::db::Database;
 use crate::error::AppError;
 use crate::jobs::JobRegistry;
+use crate::obsidian::sync::ObsidianService;
 use crate::platform::paths::AppPaths;
 use crate::platform::secrets::{KeychainSecretStore, SecretStore};
 use crate::providers::ProviderRegistry;
@@ -19,6 +20,7 @@ pub struct AppState {
     pub providers: Arc<ProviderRegistry>,
     pub translation_concurrency: Arc<TranslationConcurrency>,
     pub annotations: Arc<AnnotationHistory>,
+    pub obsidian: Arc<ObsidianService>,
 }
 
 impl AppState {
@@ -39,15 +41,18 @@ impl AppState {
         providers: Arc<ProviderRegistry>,
     ) -> Result<Self, AppError> {
         paths.ensure_dirs()?;
-        let db = Database::open_at(&paths.db_path(), &paths.backups_dir())?;
+        let db = Arc::new(Database::open_at(&paths.db_path(), &paths.backups_dir())?);
+        let home = crate::platform::paths::home_dir();
+        let obsidian = Arc::new(ObsidianService::new_default(Arc::clone(&db), home));
         Ok(Self {
             paths,
-            db: Arc::new(db),
+            db,
             jobs: Arc::new(JobRegistry::new()),
             secrets,
             providers,
             translation_concurrency: Arc::new(TranslationConcurrency::default()),
             annotations: Arc::new(AnnotationHistory::new()),
+            obsidian,
         })
     }
 }

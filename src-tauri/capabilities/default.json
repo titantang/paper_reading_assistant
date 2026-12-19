@@ -62,6 +62,16 @@
     "allow-ai-excerpt-save",
     "allow-ai-excerpt-update",
     "allow-ai-excerpt-edit",
-    "allow-ai-excerpt-delete"
+    "allow-ai-excerpt-delete",
+    "allow-obsidian-settings-get",
+    "allow-obsidian-validate-settings",
+    "allow-obsidian-settings-update",
+    "allow-obsidian-pick-vault",
+    "allow-obsidian-sync-status",
+    "allow-obsidian-notify-change",
+    "allow-obsidian-flush",
+    "allow-obsidian-sync-now",
+    "allow-obsidian-recreate-note",
+    "allow-obsidian-open-note"
   ]
 }

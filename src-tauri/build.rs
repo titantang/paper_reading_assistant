@@ -1,4 +1,15 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        println!("cargo:rerun-if-changed=native/obsidian_macos.m");
+        cc::Build::new()
+            .file("native/obsidian_macos.m")
+            .flag("-fobjc-arc")
+            .compile("obsidian_macos");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+    }
+
     // Explicit allowlist of custom commands. Tauri generates `allow-*`
     // permissions from this manifest; the main-window capability references
     // the specific command permissions.
@@ -60,6 +71,16 @@ fn main() {
             "ai_excerpt_update",
             "ai_excerpt_edit",
             "ai_excerpt_delete",
+            "obsidian_settings_get",
+            "obsidian_validate_settings",
+            "obsidian_settings_update",
+            "obsidian_pick_vault",
+            "obsidian_sync_status",
+            "obsidian_notify_change",
+            "obsidian_flush",
+            "obsidian_sync_now",
+            "obsidian_recreate_note",
+            "obsidian_open_note",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

@@ -3,6 +3,8 @@ import type { Backend } from "../../lib/backend";
 import { isSettingsAction, normalizeError } from "../../lib/errors";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
+import { SyncStatusCapsule } from "../obsidian/SyncStatusCapsule";
+import { useObsidianStore } from "../obsidian/obsidianStore";
 import { PrivacyDisclosureModal } from "../settings/PrivacyDisclosureModal";
 import type { ProviderSummary } from "../settings/types";
 import { PdfViewer } from "./PdfViewer";
@@ -354,6 +356,18 @@ export function ReaderPage({
       setProgress(next);
     }
   }, []);
+
+  const notifyObsidianChange = useCallback(() => {
+    void useObsidianStore.getState().notifyChange(backend, paper.id);
+  }, [backend, paper.id]);
+
+  const flushObsidian = useCallback(async () => {
+    try {
+      await useObsidianStore.getState().flush(backend, paper.id);
+    } catch {
+      // Closing/switching the reader must not trap the user on a sync error.
+    }
+  }, [backend, paper.id]);
 
   const flushProgress = useCallback(async () => {
     if (timerRef.current !== null) {
@@ -847,8 +861,34 @@ export function ReaderPage({
     };
   }, [backend, paper.id]);
 
+  useEffect(() => {
+    const onBlur = () => {
+      void flushObsidian();
+    };
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [flushObsidian]);
+
+  useEffect(
+    () => () => {
+      void useObsidianStore.getState().flush(backend, paper.id);
+    },
+    [backend, paper.id],
+  );
+
+  const paperMetaKey = `${paper.title}\u0000${paper.authors.join("\u0000")}\u0000${paper.year ?? ""}\u0000${paper.venue ?? ""}\u0000${paper.doi ?? ""}\u0000${paper.arxiv ?? ""}\u0000${paper.tags.join("\u0000")}`;
+  const paperMetaKeyRef = useRef(paperMetaKey);
+  useEffect(() => {
+    if (paperMetaKeyRef.current === paperMetaKey) return;
+    paperMetaKeyRef.current = paperMetaKey;
+    notifyObsidianChange();
+  }, [paperMetaKey, notifyObsidianChange]);
+
   const handleBack = async () => {
     await flushProgress();
+    await flushObsidian();
     onClose();
   };
 
@@ -1322,6 +1362,7 @@ export function ReaderPage({
               )
             : [...previous, result.excerpt];
         });
+        notifyObsidianChange();
       } catch (error: unknown) {
         if (mountedRef.current) {
           setAiExcerptError(normalizeError(error));
@@ -1330,7 +1371,7 @@ export function ReaderPage({
         if (mountedRef.current) setAiExcerptBusy(false);
       }
     },
-    [aiExcerptBusy, backend, paper.id],
+    [aiExcerptBusy, backend, notifyObsidianChange, paper.id],
   );
 
   const handleUpdateAiExcerpt = useCallback(
@@ -1348,6 +1389,7 @@ export function ReaderPage({
         setAiExcerpts((previous) =>
           previous.map((item) => (item.id === updated.id ? updated : item)),
         );
+        notifyObsidianChange();
       } catch (error: unknown) {
         if (mountedRef.current) {
           setAiExcerptError(normalizeError(error));
@@ -1356,7 +1398,7 @@ export function ReaderPage({
         if (mountedRef.current) setAiExcerptBusy(false);
       }
     },
-    [aiExcerptBusy, backend, paper.id],
+    [aiExcerptBusy, backend, notifyObsidianChange, paper.id],
   );
 
   const handleEditAiExcerpt = useCallback(
@@ -1378,6 +1420,7 @@ export function ReaderPage({
         setAiExcerpts((previous) =>
           previous.map((item) => (item.id === updated.id ? updated : item)),
         );
+        notifyObsidianChange();
       } catch (error: unknown) {
         if (mountedRef.current) {
           setAiExcerptError(normalizeError(error));
@@ -1387,7 +1430,7 @@ export function ReaderPage({
         if (mountedRef.current) setAiExcerptBusy(false);
       }
     },
-    [aiExcerptBusy, backend, paper.id],
+    [aiExcerptBusy, backend, notifyObsidianChange, paper.id],
   );
 
   const handleDeleteAiExcerpt = useCallback(
@@ -1401,6 +1444,7 @@ export function ReaderPage({
         setAiExcerpts((previous) =>
           previous.filter((item) => item.id !== excerptId),
         );
+        notifyObsidianChange();
       } catch (error: unknown) {
         if (mountedRef.current) {
           setAiExcerptError(normalizeError(error));
@@ -1409,7 +1453,7 @@ export function ReaderPage({
         if (mountedRef.current) setAiExcerptBusy(false);
       }
     },
-    [aiExcerptBusy, backend, paper.id],
+    [aiExcerptBusy, backend, notifyObsidianChange, paper.id],
   );
 
   const aiDisclosureProvider = useCallback((): ProviderSummary | null => {
@@ -2046,6 +2090,7 @@ export function ReaderPage({
             setAnnotations(snapshot);
             setAnnotationError(null);
           }
+          notifyObsidianChange();
           return snapshot;
         } catch (error: unknown) {
           if (mountedRef.current) {
@@ -2060,7 +2105,7 @@ export function ReaderPage({
       );
       return run;
     },
-    [],
+    [notifyObsidianChange],
   );
 
   const activeHighlight = useMemo(
@@ -2404,6 +2449,7 @@ export function ReaderPage({
           文库
         </button>
         <h1 className="reader-title">{paper.title}</h1>
+        <SyncStatusCapsule backend={backend} paperId={paper.id} />
         {status === "ready" && progress ? (
           <div className="reader-controls">
             <div className="mode-seg" role="group" aria-label="阅读模式">

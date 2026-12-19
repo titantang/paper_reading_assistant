@@ -634,4 +634,57 @@ describe("tauriBackend", () => {
       request: resetTargetLanguage,
     });
   });
+
+  it("invokes allowlisted obsidian commands with camelCase DTOs and no Markdown payloads", async () => {
+    invokeMock.mockResolvedValue({});
+    await tauriBackend.obsidianSettingsGet();
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_settings_get");
+
+    const input = { vaultRoot: "/vault", noteFolder: "3.Resources/Papers" };
+    await tauriBackend.obsidianValidateSettings(input);
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_validate_settings", {
+      input,
+    });
+
+    await tauriBackend.obsidianSettingsUpdate(input);
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_settings_update", {
+      input,
+    });
+
+    await tauriBackend.obsidianPickVault();
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_pick_vault");
+
+    await tauriBackend.obsidianSyncStatus("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_sync_status", {
+      paperId: "paper-1",
+    });
+
+    await tauriBackend.obsidianNotifyChange("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_notify_change", {
+      paperId: "paper-1",
+    });
+
+    await tauriBackend.obsidianFlush("paper-1", true);
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_flush", {
+      paperId: "paper-1",
+      confirmCreateFolder: true,
+    });
+
+    await tauriBackend.obsidianSyncNow("paper-1", true);
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_sync_now", {
+      paperId: "paper-1",
+      confirmCreateFolder: true,
+    });
+
+    await tauriBackend.obsidianRecreateNote("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_recreate_note", {
+      paperId: "paper-1",
+    });
+
+    await tauriBackend.obsidianOpenNote("paper-1");
+    expect(invokeMock).toHaveBeenLastCalledWith("obsidian_open_note", {
+      paperId: "paper-1",
+    });
+  });
+
 });

@@ -3,11 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import type { Backend } from "../../lib/backend";
-import { makeBackend as makeFixtureBackend } from "../../test/backendFixtures";
+import {
+  makeBackend as makeFixtureBackend,
+  makeObsidianNoteStatus,
+} from "../../test/backendFixtures";
 import type { PaperSummary } from "../library/types";
 import { useLibraryStore } from "../library/libraryStore";
 import { useNavigationStore } from "../settings/navigationStore";
 import { useSettingsStore } from "../settings/settingsStore";
+import { useObsidianStore } from "../obsidian/obsidianStore";
 import type { PdfViewerProps } from "./PdfViewer";
 import type { PageTextSelection } from "./types";
 import type {
@@ -427,5 +431,66 @@ describe("Reader annotations: highlights, notes, anchoring, undo", () => {
     await waitFor(() => expect(textarea).toHaveFocus());
     // Identical selection reuses existing highlight rather than creating a duplicate.
     expect(createHighlight).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Reader Obsidian sync triggers", () => {
+  beforeEach(() => {
+    harness.selection = null;
+    harness.rejection = null;
+    useLibraryStore.getState().reset();
+    useNavigationStore.getState().reset();
+    useSettingsStore.getState().reset();
+    useObsidianStore.getState().reset();
+  });
+
+  it("notifies Rust after annotation changes and flushes on blur/leaving without sending Markdown", async () => {
+    const notify = vi
+      .fn()
+      .mockResolvedValue(makeObsidianNoteStatus());
+    const flush = vi
+      .fn()
+      .mockResolvedValue(makeObsidianNoteStatus());
+    const createHighlight = vi.fn(async () =>
+      makeSnapshot([
+        makeHighlight({
+          id: "0193b1a0-0000-7000-8000-000000000102",
+        }),
+      ]),
+    );
+    const backend = baseBackend({
+      annotationsSnapshot: vi.fn(async () => makeSnapshot()),
+      createHighlight,
+      obsidianNotifyChange: notify,
+      obsidianFlush: flush,
+    });
+    const user = await openReader(backend);
+    harness.selection = {
+      pageIndex: 0,
+      textStart: 3,
+      textEnd: 16,
+      quoteExact: "ention is all",
+      quotePrefix: "Att",
+      quoteSuffix: " you need.",
+      rects: [[0.1, 0.7, 0.6, 0.75]],
+    };
+    await user.click(screen.getByRole("button", { name: "模拟选区" }));
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "选区工具" })).getByRole(
+        "button",
+        { name: "黄色高亮" },
+      ),
+    );
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(PAPER_ID));
+    // The webview only sends the paper id; it never sends note Markdown.
+    expect(notify.mock.calls[0]).toEqual([PAPER_ID]);
+
+    fireEvent.blur(window);
+    await waitFor(() => expect(flush).toHaveBeenCalledWith(PAPER_ID, false));
+
+    flush.mockClear();
+    await user.click(screen.getByRole("button", { name: "文库" }));
+    await waitFor(() => expect(flush).toHaveBeenCalledWith(PAPER_ID, false));
   });
 });

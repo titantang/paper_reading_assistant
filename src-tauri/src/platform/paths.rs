@@ -4,6 +4,13 @@ use crate::error::AppError;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime};
 
+/// Resolve the user's home directory without hardcoding system paths.
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// Resolved per-application directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPaths {

@@ -52,6 +52,12 @@ import type {
   UpdateAiExcerptRequest,
 } from "../features/reader/ai/types";
 import type {
+  ObsidianNoteStatus,
+  ObsidianSettingsInput,
+  ObsidianSettingsSnapshot,
+  ObsidianValidation,
+} from "../features/obsidian/types";
+import type {
   CachedPageTranslations,
   SelectionTranslationResult,
   TranslatePageRequest,
@@ -572,9 +578,74 @@ export function makeSnapshot(
   };
 }
 
+
+export function makeObsidianValidation(
+  overrides: Partial<ObsidianValidation> = {},
+): ObsidianValidation {
+  return {
+    status: "valid",
+    ok: true,
+    message: "Vault 与目标文件夹有效：titan / 3.Resources/Papers",
+    icon: "check",
+    canonicalVaultRoot:
+      "/Users/titan/Library/Mobile Documents/iCloud~md~obsidian/Documents/titan",
+    vaultName: "titan",
+    folderExists: true,
+    sampleNotePath: "3.Resources/Papers/2026 - Chen - Paper Title.md",
+    ...overrides,
+  };
+}
+
+export function makeObsidianSettingsSnapshot(
+  overrides: Partial<ObsidianSettingsSnapshot> = {},
+): ObsidianSettingsSnapshot {
+  return {
+    vaultRoot:
+      "/Users/titan/Library/Mobile Documents/iCloud~md~obsidian/Documents/titan",
+    vaultName: "titan",
+    noteFolder: "3.Resources/Papers",
+    registeredVaults: [
+      {
+        id: "v-titan",
+        name: "titan",
+        path: "/Users/titan/Library/Mobile Documents/iCloud~md~obsidian/Documents/titan",
+        active: true,
+      },
+      {
+        id: "v-docs",
+        name: "Obsidian Vault",
+        path: "/Users/titan/Documents/Obsidian Vault",
+        active: false,
+      },
+    ],
+    validation: makeObsidianValidation(),
+    ...overrides,
+  };
+}
+
+export function makeObsidianNoteStatus(
+  overrides: Partial<ObsidianNoteStatus> = {},
+): ObsidianNoteStatus {
+  return {
+    paperId: "0193b1a0-0000-7000-8000-000000000001",
+    status: "synced",
+    vaultName: "titan",
+    vaultRoot:
+      "/Users/titan/Library/Mobile Documents/iCloud~md~obsidian/Documents/titan",
+    noteFolder: "3.Resources/Papers",
+    noteRelativePath: "3.Resources/Papers/2026 - Chen - Paper Title.md",
+    lastSyncedAt: "2026-12-19T10:30:00.000Z",
+    errorMessage: null,
+    needsFolderCreation: false,
+    canOpenInObsidian: true,
+    ...overrides,
+  };
+}
+
 export function makeBackend(overrides: Partial<Backend> = {}): Backend {
   const snapshot = makeSnapshot();
   let general = makeGeneralSettings();
+  let obsidianSettings = makeObsidianSettingsSnapshot();
   let annotationHighlights: Highlight[] = [];
   let annotationCounter = 100;
   let canUndo = false;
@@ -1186,6 +1257,44 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
       aiExcerpts = aiExcerpts.filter((item) => item.id !== request.excerptId);
       return aiExcerpts.length < before;
     },
+    obsidianSettingsGet: async () => obsidianSettings,
+    obsidianValidateSettings: async (input: ObsidianSettingsInput) => {
+      if (input.noteFolder.includes("..") || input.noteFolder === ".obsidian") {
+        return makeObsidianValidation({
+          status: "invalid",
+          ok: false,
+          message: "目标文件夹路径无效",
+          icon: "error",
+          sampleNotePath: null,
+        });
+      }
+      return obsidianSettings.validation;
+    },
+    obsidianSettingsUpdate: async (input: ObsidianSettingsInput) => {
+      obsidianSettings = {
+        ...obsidianSettings,
+        vaultRoot: input.vaultRoot,
+        vaultName: input.vaultRoot.split("/").filter(Boolean).pop() ?? "Obsidian",
+        noteFolder: input.noteFolder,
+        validation: makeObsidianValidation(),
+      };
+      return obsidianSettings;
+    },
+    obsidianPickVault: async () => null,
+    obsidianSyncStatus: async (paperId: string) =>
+      makeObsidianNoteStatus({ paperId }),
+    obsidianNotifyChange: async (paperId: string) =>
+      makeObsidianNoteStatus({ paperId, status: "synced" }),
+    obsidianFlush: async (paperId: string) =>
+      makeObsidianNoteStatus({ paperId, status: "synced" }),
+    obsidianSyncNow: async (paperId: string) =>
+      makeObsidianNoteStatus({ paperId, status: "synced" }),
+    obsidianRecreateNote: async (paperId: string) =>
+      makeObsidianNoteStatus({ paperId, status: "synced" }),
+    obsidianOpenNote: async () => ({
+      url: "obsidian://open?vault=titan&file=3.Resources%2FPapers%2F2026%20-%20Chen%20-%20Paper%20Title.md",
+      opened: true,
+    }),
     ...overrides,
   };
 }

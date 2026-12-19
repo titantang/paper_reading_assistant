@@ -108,7 +108,27 @@ pub fn run() {
             commands::ai::ai_excerpt_update,
             commands::ai::ai_excerpt_edit,
             commands::ai::ai_excerpt_delete,
+            commands::obsidian::obsidian_settings_get,
+            commands::obsidian::obsidian_validate_settings,
+            commands::obsidian::obsidian_settings_update,
+            commands::obsidian::obsidian_pick_vault,
+            commands::obsidian::obsidian_sync_status,
+            commands::obsidian::obsidian_notify_change,
+            commands::obsidian::obsidian_flush,
+            commands::obsidian::obsidian_sync_now,
+            commands::obsidian::obsidian_recreate_note,
+            commands::obsidian::obsidian_open_note,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Paper Reading Assistant");
+        .build(tauri::generate_context!())
+        .expect("error while building Paper Reading Assistant")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    state.obsidian.flush_all();
+                }
+            }
+        });
 }

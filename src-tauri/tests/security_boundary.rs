@@ -151,6 +151,16 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-ai-excerpt-update",
             "allow-ai-excerpt-edit",
             "allow-ai-excerpt-delete",
+            "allow-obsidian-settings-get",
+            "allow-obsidian-validate-settings",
+            "allow-obsidian-settings-update",
+            "allow-obsidian-pick-vault",
+            "allow-obsidian-sync-status",
+            "allow-obsidian-notify-change",
+            "allow-obsidian-flush",
+            "allow-obsidian-sync-now",
+            "allow-obsidian-recreate-note",
+            "allow-obsidian-open-note",
         ]
     );
     let forbidden = [
@@ -249,6 +259,16 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "ai_excerpt_update",
         "ai_excerpt_edit",
         "ai_excerpt_delete",
+        "obsidian_settings_get",
+        "obsidian_validate_settings",
+        "obsidian_settings_update",
+        "obsidian_pick_vault",
+        "obsidian_sync_status",
+        "obsidian_notify_change",
+        "obsidian_flush",
+        "obsidian_sync_now",
+        "obsidian_recreate_note",
+        "obsidian_open_note",
     ] {
         assert!(
             build_rs.contains(&format!("\"{command}\"")),
@@ -326,6 +346,10 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::ai::ai_excerpt_update"));
     assert!(lib_rs.contains("commands::ai::ai_excerpt_edit"));
     assert!(lib_rs.contains("commands::ai::ai_excerpt_delete"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_settings_get"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_settings_update"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_sync_now"));
+    assert!(lib_rs.contains("commands::obsidian::obsidian_open_note"));
     for forbidden in [
         "tauri_plugin_fs",
         "tauri_plugin_http",

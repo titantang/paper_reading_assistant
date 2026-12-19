@@ -53,6 +53,13 @@ import type {
   WholePaperSummary,
 } from "../features/reader/translation/types";
 import type {
+  ObsidianNoteStatus,
+  ObsidianOpenResult,
+  ObsidianSettingsInput,
+  ObsidianSettingsSnapshot,
+  ObsidianValidation,
+} from "../features/obsidian/types";
+import type {
   DeleteProviderResult,
   GeneralSettings,
   OllamaProbeResult,
@@ -162,6 +169,26 @@ export interface Backend {
   aiExcerptUpdate(request: UpdateAiExcerptRequest): Promise<AiExcerptView>;
   aiExcerptEdit(request: EditAiExcerptRequest): Promise<AiExcerptView>;
   aiExcerptDelete(request: DeleteAiExcerptRequest): Promise<boolean>;
+  obsidianSettingsGet(): Promise<ObsidianSettingsSnapshot>;
+  obsidianValidateSettings(
+    input: ObsidianSettingsInput,
+  ): Promise<ObsidianValidation>;
+  obsidianSettingsUpdate(
+    input: ObsidianSettingsInput,
+  ): Promise<ObsidianSettingsSnapshot>;
+  obsidianPickVault(): Promise<string | null>;
+  obsidianSyncStatus(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianNotifyChange(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianFlush(
+    paperId: string,
+    confirmCreateFolder?: boolean,
+  ): Promise<ObsidianNoteStatus>;
+  obsidianSyncNow(
+    paperId: string,
+    confirmCreateFolder?: boolean,
+  ): Promise<ObsidianNoteStatus>;
+  obsidianRecreateNote(paperId: string): Promise<ObsidianNoteStatus>;
+  obsidianOpenNote(paperId: string): Promise<ObsidianOpenResult>;
 }
 
 export const tauriBackend: Backend = {
@@ -307,4 +334,29 @@ export const tauriBackend: Backend = {
     invoke<AiExcerptView>("ai_excerpt_edit", { request }),
   aiExcerptDelete: (request) =>
     invoke<boolean>("ai_excerpt_delete", { request }),
+  obsidianSettingsGet: () =>
+    invoke<ObsidianSettingsSnapshot>("obsidian_settings_get"),
+  obsidianValidateSettings: (input) =>
+    invoke<ObsidianValidation>("obsidian_validate_settings", { input }),
+  obsidianSettingsUpdate: (input) =>
+    invoke<ObsidianSettingsSnapshot>("obsidian_settings_update", { input }),
+  obsidianPickVault: () => invoke<string | null>("obsidian_pick_vault"),
+  obsidianSyncStatus: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_sync_status", { paperId }),
+  obsidianNotifyChange: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_notify_change", { paperId }),
+  obsidianFlush: (paperId, confirmCreateFolder = false) =>
+    invoke<ObsidianNoteStatus>("obsidian_flush", {
+      paperId,
+      confirmCreateFolder,
+    }),
+  obsidianSyncNow: (paperId, confirmCreateFolder = false) =>
+    invoke<ObsidianNoteStatus>("obsidian_sync_now", {
+      paperId,
+      confirmCreateFolder,
+    }),
+  obsidianRecreateNote: (paperId) =>
+    invoke<ObsidianNoteStatus>("obsidian_recreate_note", { paperId }),
+  obsidianOpenNote: (paperId) =>
+    invoke<ObsidianOpenResult>("obsidian_open_note", { paperId }),
 };

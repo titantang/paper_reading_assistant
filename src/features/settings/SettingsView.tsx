@@ -5,6 +5,7 @@ import {
   useNavigationStore,
   type SettingsSectionDefinition,
 } from "./navigationStore";
+import { ObsidianSection } from "../obsidian/ObsidianSection";
 import { GeneralSection } from "./GeneralSection";
 import { PrivacyAboutSection } from "./PrivacyAboutSection";
 import { ProvidersSection } from "./ProvidersSection";
@@ -90,11 +91,15 @@ export function SettingsView({ backend }: SettingsViewProps) {
               {section === "providers" ? (
                 <ProvidersSection backend={backend} />
               ) : null}
+              {section === "obsidian" ? (
+                <ObsidianSection backend={backend} />
+              ) : null}
               {section === "privacy" ? (
                 <PrivacyAboutSection backend={backend} />
               ) : null}
               {section !== "general" &&
               section !== "providers" &&
+              section !== "obsidian" &&
               section !== "privacy" ? (
                 <PlaceholderSection section={activeDefinition} />
               ) : null}
