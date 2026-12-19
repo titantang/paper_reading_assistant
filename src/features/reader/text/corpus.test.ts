@@ -63,6 +63,48 @@ function extractCorpusPage(
 }
 
 describe("frozen English acceptance corpus", () => {
+  it("declares frozen open-access coverage and the scanned negative fixture", () => {
+    const documents = corpus.documents as Array<{
+      id: string;
+      title: string;
+      sourceUrl: string;
+      license: string;
+      sourceSha256: string;
+      coverage?: string[];
+      pages: unknown[];
+    }>;
+    expect((corpus as { frozenOn?: string }).frozenOn).toBe("2026-12-19");
+    expect(documents.length).toBeGreaterThanOrEqual(3);
+    expect(documents.length).toBeLessThanOrEqual(5);
+    expect(new Set(documents.map((doc) => doc.id)).size).toBe(documents.length);
+    expect(new Set(documents.map((doc) => doc.sourceSha256)).size).toBe(documents.length);
+    const coverage = new Set<string>();
+    for (const doc of documents) {
+      expect(doc.title.length).toBeGreaterThan(0);
+      expect(doc.sourceUrl).toMatch(/^https:\/\/arxiv\.org\/pdf\//);
+      expect(doc.license.toLowerCase()).toContain("open access");
+      expect(doc.sourceSha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(doc.pages.length).toBeGreaterThan(0);
+      expect(doc.coverage?.length ?? 0).toBeGreaterThan(0);
+      for (const item of doc.coverage ?? []) {
+        coverage.add(item);
+      }
+    }
+    for (const required of [
+      "single-column",
+      "two-column",
+      "formulas",
+      "figures-tables",
+      "footnotes",
+    ]) {
+      expect(coverage.has(required), `corpus coverage missing ${required}`).toBe(true);
+    }
+    const scanned = corpus.scannedFixture;
+    expect(scanned.id).toBe("scanned-page-example");
+    expect(scanned.pages).toHaveLength(1);
+    expect(scanned.pages[0].items).toEqual([]);
+  });
+
   it("detects the scanned-page negative fixture without inventing blocks", () => {
     const scanned = corpus.scannedFixture.pages[0];
     const result = extractPageTextBlocks(

@@ -26,16 +26,18 @@
 - **ticket 15（#31）替换 PDF 与删除 Paper**：文库项提供 `替换 PDF` 与 `删除` 操作。替换采用两阶段流程：Rust 校验新 PDF（magic/损坏/加密/大小/页数）、拒绝属于其他 Paper 的哈希并按需校验 `expectedSha256`，将候选文件原子暂存到应用目录；前端 PDF.js 作为唯一 Text Block 提取器从暂存字节重新提取新模型（并尽力生成缩略图）；Rust 随后原子替换 `library/pdfs/<paper-id>.pdf`，更新 `paper_files`（`sha256`、`original_filename`、`byte_size`、`updated_at`，`page_count` 置 NULL）、删除旧哈希的全部 Translation Entry 与旧提取/缩略图缓存、写入新哈希文本块缓存，并按存储的页/quote/prefix/suffix/offset 选择器重锚 Highlight（偏移与 rects 按新模型更新）。无法匹配的高亮不会删除，而是标记 `anchor_status='orphaned'`（Orphaned Highlight），在阅读器覆盖层、popover 与顶部提示中显示警告，用户可手动删除；替换会取消该 Paper 的相关进行中任务。任何校验、写入、提取或数据库失败都回滚/清理暂存文件，保持原 PDF、标注、缓存、Translation Entry 与数据库状态不受损。删除需二次确认（说明 Obsidian 笔记不会删除且不进撤销栈），随后硬删应用数据：DB 行级联（含 `paper_notes`）、文库 PDF、提取/缩略图缓存，取消该 Paper 的相关进行中任务并在结果中提示；**绝不删除或修改 Obsidian 中对应的 Paper Note**，也不进入标注撤销栈。IPC 命令：`library_stage_pdf_replacement`、`library_staged_pdf_bytes`、`library_commit_pdf_replacement`、`library_cancel_pdf_replacement`、`library_delete_paper`。
 - **ticket 16（#32）缓存与数据清理**：Settings「缓存与数据」分区显示提取文本/缩略图缓存体积与文件数、Translation Entry 条数与估算体积、AI Thread/Message 数量与估算体积，并可选显示文库 PDF 与数据库总占用，支持 `重新计算`。`清理提取/缩略图缓存` 经确认后只删除应用缓存目录 `text/`、`thumbs/` 内文件并报告释放空间；`清除翻译缓存` 需二次确认（勾选确认后可用），只删除 `translation_entries`，Highlight 的译文快照不受影响；`清除 AI 历史` 经确认后取消进行中 AI 请求（不影响翻译任务）、删除 AI Threads/Messages，保留已保存 AI Excerpts（`source_message_id` 置 NULL）并在结果中提示取消数量。所有清理均不触碰 Paper、Highlight、Highlight Note、AI Excerpt、阅读进度与设置，结果提供进行中/完成/分类失败（含错误类型）文字反馈。IPC 命令：`cache_usage`、`cache_clear_extraction`、`cache_clear_translation`、`cache_clear_ai_history`。
 - **ticket 17（#33）备份与恢复**：Settings「备份与恢复」分区支持 `导出备份`（原生保存对话框默认名 `paper-reading-assistant-backup-YYYYMMDD-HHmmss.zip`、进度反馈、成功展示完整路径与 `在访达中显示`、失败分类原因与重试）与 `从备份恢复`（原生打开对话框选择 zip → 完整校验并暂存 → 摘要与破坏性确认复选 `我了解将替换当前本地文库与设置` 后才启用 `替换当前文库` → 原子替换并重开，最终回到 Library 首页展示结果）。备份 zip 包含 `manifest.json`（格式版本、应用版本、schema `user_version`、创建时间、全部表计数、数据库快照与每个 PDF 的 SHA-256/大小）、用 `VACUUM INTO` 生成的一致 `library.db` 快照与 `library/pdfs/`；不复制活动 WAL、不触碰 Obsidian vault、不读取或写入 Keychain 密钥；先写同目录隐藏临时文件并 fsync 后原子 rename 定稿。恢复先暂存到应用私有临时目录，完整校验 manifest、每个 PDF SHA-256、数据库 `PRAGMA integrity_check`/外键检查、表计数与 schema 版本（拒绝高于当前应用的 schema）；任何失败都清理暂存并保持当前文库完全不动。确认后关闭 DB 连接、暂存原 DB/PDF 作为回滚副本、原子换入新库与 PDF、重新打开并按需迁移；换入或重开失败自动回滚并重新打开原库。恢复会替换本地文库与全部设置（含 Obsidian 路径、Provider 配置、隐私确认），不触碰 vault；恢复后同步按 `paper_id` 重新匹配并沿用外部修改/已删保护（`conflict`/`paused_deleted` 不会被自动覆盖或重建）；备份不含 Keychain API 密钥（同机恢复仍可用，换机需重录）。开发/测试构建提供磁盘满、权限拒绝、写入中断、损坏备份清单/数据库与替换失败回滚注入，发布构建编译剔除。IPC 命令：`backup_pick_export_path`、`backup_export`、`backup_reveal_in_finder`、`backup_pick_restore_zip`、`backup_prepare_restore`、`backup_apply_restore`、`backup_cancel_restore`。
+- **ticket 18（#34）Release 打包、验收与性能收口**：生成并校验本机 release `.app`（`src-tauri/target/release/bundle/macos/Paper Reading Assistant.app`）；`pnpm verify:release` 检查 Info.plist 身份/版本、arm64 Mach-O、release 中 mock/fault 注入剔除、严格 CSP、89 个自定义命令许可 allowlist、PDF.js legacy classic IIFE worker 与 201 个自托管 cmaps/fonts/wasm/LICENSE 资源全部嵌入。冻结英文验收语料（4 篇开放获取论文 + 1 篇纯扫描反例，覆盖单栏/双栏/公式/图表/脚注；正文边界自动评分 41/41 = 100%，公式/表格/参考文献硬跳过）与确定性 100 Paper / 1000 Highlight 夹具生成器（`examples/seed_acceptance_fixture.rs` 与 `acceptance_fixtures.rs`）。新增 release 后端/Obsidian 临时 vault 性能测试（20 页 10 MB 导入、开卷后端、100 篇文库加载、防抖/冲刷）、开发 mock 翻译首批/AI 首字性能测试、真实 Provider ignored 冒烟测试（本地 Ollama 真实模型已跑通）与失败场景补充测试（导入磁盘写失败、Obsidian vault/文件夹消失）。修复删除 Paper 确认对话框焦点陷阱、dev mock AI chat 路由、release 测试 mock gating 与交互控件对比度问题。逐条 Must 验收证据与待人工实机/真实 Provider/iCloud/抓包/无障碍项记录在 [`.scratch/paper-reading-assistant/acceptance-run.md`](./.scratch/paper-reading-assistant/acceptance-run.md)（人工项完成前不宣布最终放行）。
 
 **尚未实现**：
 
-- 暂无（MVP 规划功能已全部实现）。
+- 暂无（MVP 规划功能已全部实现；ticket 18 自动化验收与打包已完成，人工实机/真实云端 Provider/iCloud 合成冒烟/抓包与无障碍人工审计见验收记录待办，须在放行前完成）。
 
 规划与决策记录在 GitHub Issues：
 
 - **Wayfinder Map**: https://github.com/titantang/paper_reading_assistant/issues/1
-- 规划决策 tickets：01–12 已解决；实现 tickets 13–17 已完成
+- 规划决策 tickets：01–12 已解决；实现 tickets 13–18 已完成
 - 规格交付物：[`docs/spec.md`](./docs/spec.md)
+- 验收运行记录：[`.scratch/paper-reading-assistant/acceptance-run.md`](./.scratch/paper-reading-assistant/acceptance-run.md)
 
 ## 开发指南
 
@@ -46,6 +48,8 @@ nvm use            # 读取 .nvmrc（Node 26.15.1）
 pnpm install
 pnpm tauri dev     # 开发启动；日志写入 ~/Library/Logs/com.paperreading.assistant/
 pnpm tauri build --debug --no-bundle
+pnpm tauri build --bundles app   # release 打包 .app
+pnpm verify:release              # 校验 release .app 资源/CSP/命令 allowlist/剔除 dev hook
 
 pnpm test          # 前端 Vitest
 pnpm test:watch    # 前端 Vitest watch 模式
@@ -54,9 +58,26 @@ pnpm check:licenses
 
 cd src-tauri
 cargo test
+cargo test --release                                                   # release 测试（mock/fault 注入剔除）
 cargo clippy --all-targets -- -D warnings
-cargo test --release --test fault_injection_gating
+cargo test --release --test fault_injection_gating --test mock_provider_gating
+cargo test --release --test acceptance_performance -- --nocapture      # release 后端/Obsidian 性能
+cargo test --test acceptance_performance -- --nocapture                # 开发 mock 翻译首批/AI 首字
+cargo test --release --test acceptance_fixtures                       # 100 Paper/1000 Highlight 夹具
+cargo test --release --test failure_scenarios                         # 磁盘写失败/vault 消失
+cargo run --release --example seed_acceptance_fixture -- <data-dir>    # 生成确定性夹具库
 ```
+
+真实 Provider 轻烟为 ignored 测试，仅在显式提供环境变量时读取（不读 Keychain/不发送论文内容）：
+
+```bash
+cd src-tauri
+PRPA_OLLAMA_SMOKE_MODEL=<ollama-model> cargo test --release --test real_provider_smoke real_ollama -- --ignored --nocapture
+PRPA_OPENAI_SMOKE_MODEL=<model> OPENAI_API_KEY=... cargo test --release --test real_provider_smoke real_openai -- --ignored --nocapture
+PRPA_ANTHROPIC_SMOKE_MODEL=<model> ANTHROPIC_API_KEY=... cargo test --release --test real_provider_smoke real_anthropic -- --ignored --nocapture
+```
+
+完整验收步骤、自动证据与待人工项（打包版 GUI 金线/性能帧时序、真实云端 Provider、真实 iCloud `titan` 临时文件夹冒烟、抓包/日志与无障碍人工审计等）见 [`.scratch/paper-reading-assistant/acceptance-run.md`](./.scratch/paper-reading-assistant/acceptance-run.md)。
 
 运行时数据位于 `~/Library/Application Support/com.paperreading.assistant/`（`library.db` 与 `library/pdfs/`）；提取的 Text Block 模型与缩略图缓存位于 `~/Library/Caches/com.paperreading.assistant/`（`text/<sha256>.json`、`thumbs/<sha256>.png`）；结构化日志位于 `~/Library/Logs/com.paperreading.assistant/`（5 MB × 5 轮转，不记录密钥、prompt、完整论文文本或笔记内容）。API key 只存在 macOS Keychain。
 
@@ -73,6 +94,8 @@ AI 解释实现位于 Rust `src-tauri/src/ai/`（`context.rs` 锚点解析/上�
 Obsidian 集成实现位于 Rust `src-tauri/src/obsidian/`（`validation.rs` vault/文件夹校验与路径规范化、`filename.rs` 文件名清洗/碰撞后缀/冲突副本命名与排除匹配、`render.rs` 确定性 Paper Note/frontmatter/managed-region 渲染、YAML 引用、模板选项与只读样例预览、`settings.rs` 默认值/注册库发现/模板选项校验与设置持久化、`sync.rs` 同步服务/防抖调度/冲突三选一与重新检查恢复/已删保护/模板批量重渲染/vault 与文件夹重匹配/状态持久化，命令封装在 `src-tauri/src/commands/obsidian.rs`）与 `src-tauri/src/platform/obsidian.rs` + `src-tauri/native/obsidian_macos.m`（macOS `NSFileCoordinator`/`NSFileVersion` 冲突检查与解决/`NSWorkspace`，其他平台回退原子 rename）；前端位于 `src/features/obsidian/`（`ObsidianSection.tsx` 设置表单、实时校验、切换位置确认与模板选项/样例预览/恢复默认、`SyncStatusCapsule.tsx` 状态胶囊/详情/缺失文件夹确认/显式重建/冲突三选一与手动合并操作、`obsidianStore.ts` 状态，`ReaderPage` 在标注/笔记/AI Excerpt 变更后通知 Rust 并在失焦/切换/离开时冲刷）。Rust 集成测试见 `src-tauri/tests/obsidian_sync.rs`、`src-tauri/tests/obsidian_templates_conflicts.rs`，前端测试见 `src/features/obsidian/obsidian.test.tsx`。
 
 缓存与数据清理实现位于 Rust `src-tauri/src/cache_data.rs`（用量统计与作用域受限的清理函数）和 `src-tauri/src/commands/cache.rs`（命令封装），`JobRegistry` 通过 `JobKind` 区分 AI 与翻译任务以便清除 AI 历史时只取消进行中的 AI 请求；前端 `src/features/settings/CacheDataSection.tsx` 与 `settingsStore.ts` 负责占用展示、确认/二次确认面板、重新计算和文字反馈。Rust 集成测试见 `src-tauri/tests/cache_data.rs`，前端测试见 `src/features/settings/cacheDataSettings.test.tsx`。
+
+Release 打包与验收实现/记录位于 `scripts/verify-release-bundle.mjs`（`pnpm verify:release`）、`src-tauri/tests/acceptance_fixtures.rs`、`src-tauri/tests/acceptance_performance.rs`、`src-tauri/tests/failure_scenarios.rs`、`src-tauri/tests/real_provider_smoke.rs`、`src-tauri/examples/seed_acceptance_fixture.rs`、`src-tauri/tests/support/acceptance_fixture.rs` 与 [`.scratch/paper-reading-assistant/acceptance-run.md`](./.scratch/paper-reading-assistant/acceptance-run.md)。
 
 备份与恢复实现位于 Rust `src-tauri/src/backup.rs`（`VACUUM INTO` 快照导出与 zip 原子定稿、manifest/PDF/DB/计数/schema 校验、私有目录暂存、关闭连接后的原子换入与回滚重开）和 `src-tauri/src/commands/backup.rs`（原生保存/打开对话框、进度 Channel、在访达中显示、恢复确认与暂存清理命令）；`Database::replace_storage` 在持有连接锁时关闭旧连接、执行换入并在失败时回滚重开；`ObsidianService::with_restore_guard` 串行化并暂停同步，恢复后 `rematch_after_restore` 让下次同步按 frontmatter `paper_id` 重新匹配并保留外部修改/已删保护；`AnnotationHistory::clear` 清除跨恢复的撤销栈。前端 `src/features/settings/BackupSection.tsx` 负责导出进度/路径/重试、恢复摘要、破坏性确认复选框与恢复成功后的导航回 Library 及结果提示。Rust 集成测试见 `src-tauri/tests/backup_restore.rs`（导出/校验/原子恢复/回滚/故障注入）与 `src-tauri/tests/backup_obsidian_rematch.rs`（AC-OBS-14），前端测试见 `src/features/settings/backupRestoreSettings.test.tsx`。备份 zip 读写使用 `zip` 2.6.1（MIT，deflate/flate2）。
 

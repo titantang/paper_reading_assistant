@@ -12,7 +12,7 @@ use paper_reading_assistant_lib::providers::types::{
     ProviderConfigInput, ProviderKind, ProviderPreset, ProviderSaveKeyInput, SetTaskDefaultInput,
     TaskDefault, TaskSlot, TokenUsage, TranslationRequest,
 };
-use paper_reading_assistant_lib::providers::{PartialTranslationResult, TRANSLATION_PROMPT_VERSION};
+use paper_reading_assistant_lib::providers::PartialTranslationResult;
 use paper_reading_assistant_lib::settings::general::{self, UpdateGeneralSettingsInput};
 use paper_reading_assistant_lib::state::AppState;
 use paper_reading_assistant_lib::text_cache;
@@ -205,6 +205,7 @@ fn configure_ollama(state: &AppState, enabled: bool, models: Vec<String>) {
         .unwrap();
 }
 
+#[cfg(debug_assertions)]
 fn configure_mock(state: &AppState) {
     let now = TS.to_string();
     let mock_config = paper_reading_assistant_lib::providers::types::ProviderConfig {
@@ -629,8 +630,10 @@ async fn whole_paper_skips_scanned_pages_without_provider_requests() {
     assert!(sent_ids.iter().all(|id| !id.starts_with("p2-")));
 }
 
+#[cfg(debug_assertions)]
 #[tokio::test]
 async fn selection_translation_is_transient_and_never_writes_cache_or_page_text() {
+    use paper_reading_assistant_lib::providers::TRANSLATION_PROMPT_VERSION;
     let (_dir, state) = temp_state();
     seed_paper(&state);
     configure_mock(&state);

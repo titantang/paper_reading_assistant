@@ -68,6 +68,10 @@ impl ProviderRegistry {
 
     pub fn chat_provider(&self, runtime: &ProviderRuntime) -> Arc<dyn ChatProvider> {
         let config = runtime.config.clone();
+        #[cfg(debug_assertions)]
+        if config.id == "mock" {
+            return Arc::new(crate::providers::mock::MockProvider::new());
+        }
         let key = if config.kind == ProviderKind::Ollama {
             None
         } else {

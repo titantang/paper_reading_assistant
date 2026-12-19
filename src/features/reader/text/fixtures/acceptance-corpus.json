@@ -1,5 +1,6 @@
 {
  "version": 1,
+ "frozenOn": "2026-12-19",
  "description": "Frozen English acceptance corpus: selected pages from open-access arXiv papers, with PDF.js getTextContent items captured verbatim (empty strings and marked content omitted). Expected paragraph boundaries and kind checks are annotated manually.",
  "documents": [
   {
@@ -8,6 +9,7 @@
    "sourceUrl": "https://arxiv.org/pdf/1706.03762",
    "license": "arXiv non-exclusive distribution license (open access)",
    "sourceSha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+   "coverage": ["single-column","formulas","figures-tables","footnotes"],
    "pages": [
     {
      "pageIndex": 0,
@@ -9360,6 +9362,7 @@
    "sourceUrl": "https://arxiv.org/pdf/1709.01507",
    "license": "arXiv non-exclusive distribution license (open access)",
    "sourceSha256": "d6e451c492c7c492fdcf1e40265bae9bf51fd9ecb45e624aaaeeebcdb38b2828",
+   "coverage": ["two-column","figures-tables","footnotes"],
    "pages": [
     {
      "pageIndex": 0,
@@ -14549,6 +14552,7 @@
    "sourceUrl": "https://arxiv.org/pdf/1810.04805",
    "license": "arXiv non-exclusive distribution license (open access)",
    "sourceSha256": "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
+   "coverage": ["two-column","figures-tables"],
    "pages": [
     {
      "pageIndex": 1,
@@ -19370,6 +19374,7 @@
    "sourceUrl": "https://arxiv.org/pdf/1512.03385",
    "license": "arXiv non-exclusive distribution license (open access)",
    "sourceSha256": "1e0651b6810ecba34a3dbc5b5b0209226f889004607c1f203540a48d64e5a93a",
+   "coverage": ["two-column","formulas","figures-tables"],
    "pages": [
     {
      "pageIndex": 1,

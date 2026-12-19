@@ -112,7 +112,7 @@ h1 {
 }
 
 .secondary-button {
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   background: #ffffff;
   color: #0f172a;
 }
@@ -133,7 +133,7 @@ h1 {
   align-items: center;
   justify-content: center;
   padding: 16px 20px;
-  border: 2px dashed #94a3b8;
+  border: 2px dashed #64748b;
   border-radius: 12px;
   background: #f8fafc;
   color: #334155;
@@ -420,7 +420,7 @@ h1 {
 .form-field textarea {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   background: #ffffff;
   color: #0f172a;
@@ -488,7 +488,7 @@ h1 {
 .mode-seg {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   background: #f1f5f9;
 }
@@ -519,7 +519,7 @@ h1 {
 .zoom-controls button {
   min-width: 34px;
   padding: 4px 8px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 6px;
   background: #ffffff;
   color: #0f172a;
@@ -699,7 +699,7 @@ h1 {
   justify-content: center;
   background: #f7f5f1;
   border: 1px dashed #d6d0c6;
-  color: #78716c;
+  color: #57534e;
 }
 
 .translation-text {
@@ -757,7 +757,7 @@ h1 {
 
 .translation-skipped {
   padding: 2px 4px;
-  color: #78716c;
+  color: #57534e;
   font-size: 11px;
 }
 
@@ -932,7 +932,7 @@ h1 {
 
 button {
   padding: 7px 12px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   background: #ffffff;
   color: #0f172a;
@@ -1070,7 +1070,7 @@ button:disabled {
 .badge {
   display: inline-block;
   padding: 2px 8px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 999px;
   background: #ffffff;
   color: #1e293b;
@@ -1123,7 +1123,7 @@ button:disabled {
   width: 100%;
   max-width: 560px;
   padding: 8px 10px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   font: inherit;
   color: #0f172a;
@@ -1591,7 +1591,7 @@ button:disabled {
 .highlight-popover-quote {
   margin: 0;
   padding: 8px 10px;
-  border-left: 3px solid #94a3b8;
+  border-left: 3px solid #64748b;
   background: #f8fafc;
   color: #1e293b;
   font-size: 13px;
@@ -1753,7 +1753,7 @@ button:disabled {
 .ai-switcher-field input,
 .ai-switcher-field select {
   padding: 6px 8px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   background: #ffffff;
   color: #0f172a;
@@ -1797,7 +1797,7 @@ button:disabled {
 .ai-thread-selector select {
   flex: 1;
   padding: 5px 8px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   background: #ffffff;
   color: #0f172a;
@@ -2059,7 +2059,7 @@ button:disabled {
   flex: 1;
   min-width: 0;
   padding: 7px 10px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 8px;
   background: #ffffff;
   color: #0f172a;
@@ -2182,7 +2182,7 @@ button:disabled {
   width: 100%;
   resize: vertical;
   padding: 6px 8px;
-  border: 1px solid #94a3b8;
+  border: 1px solid #64748b;
   border-radius: 6px;
   font: inherit;
   font-weight: 400;

@@ -1,52 +1,17 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import type { Backend } from "../../lib/backend";
 import { parseSettingsAction } from "../../lib/errors";
+import { FocusTrap } from "../../lib/FocusTrap";
 import { useObsidianStore } from "../obsidian/obsidianStore";
 import { useNavigationStore } from "../settings/navigationStore";
 import { useSettingsStore } from "../settings/settingsStore";
 import { useLibraryStore } from "./libraryStore";
+import {
+  filterAndSortPapers,
+  sortPapers,
+  type SortMode,
+} from "./libraryQuery";
 import type { PaperSummary } from "./types";
-
-type SortMode = "recent" | "imported";
-
-function activityTimestamp(paper: PaperSummary): number {
-  const raw = paper.lastOpenedAt ?? paper.importedAt;
-  const parsed = Date.parse(raw);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function importedTimestamp(paper: PaperSummary): number {
-  const parsed = Date.parse(paper.importedAt);
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function sortPapers(papers: PaperSummary[], mode: SortMode): PaperSummary[] {
-  return [...papers].sort((left, right) => {
-    const diff =
-      mode === "recent"
-        ? activityTimestamp(right) - activityTimestamp(left)
-        : importedTimestamp(right) - importedTimestamp(left);
-    if (diff !== 0) {
-      return diff;
-    }
-    return right.id.localeCompare(left.id);
-  });
-}
-
-function matchesQuery(paper: PaperSummary, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (!needle) {
-    return true;
-  }
-  const haystack = [
-    paper.title,
-    ...paper.authors,
-    paper.year === null ? "" : String(paper.year),
-  ]
-    .join(" ")
-    .toLowerCase();
-  return haystack.includes(needle);
-}
 
 function paperMeta(paper: PaperSummary): string {
   return [
@@ -94,26 +59,8 @@ export function LibraryPage({ backend }: { backend: Backend }) {
     null,
   );
 
-  useEffect(() => {
-    if (!deletingPaper) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !paperAction) {
-        setDeletingPaper(null);
-        clearPaperActionError();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [deletingPaper, paperAction, clearPaperActionError]);
-
   const filteredSorted = useMemo(
-    () =>
-      sortPapers(
-        papers.filter((paper) => matchesQuery(paper, search)),
-        sortMode,
-      ),
+    () => filterAndSortPapers(papers, search, sortMode),
     [papers, search, sortMode],
   );
 
@@ -405,11 +352,17 @@ export function LibraryPage({ backend }: { backend: Backend }) {
 
       {deletingPaper ? (
         <div className="dialog-backdrop">
-          <div
+          <FocusTrap
             className="metadata-dialog confirm-delete-dialog"
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-paper-dialog-title"
+            onEscape={() => {
+              if (!paperAction) {
+                setDeletingPaper(null);
+                clearPaperActionError();
+              }
+            }}
           >
             <h2 id="delete-paper-dialog-title">删除论文？</h2>
             <p>
@@ -448,7 +401,7 @@ export function LibraryPage({ backend }: { backend: Backend }) {
                 {deletingPaperId === deletingPaper.id ? "删除中…" : "确认删除"}
               </button>
             </div>
-          </div>
+          </FocusTrap>
         </div>
       ) : null}
     </main>

@@ -468,6 +468,41 @@ describe("Library replace PDF and delete Paper", () => {
     );
   });
 
+  it("traps focus in the delete confirmation dialog and restores focus on Escape", async () => {
+    const user = userEvent.setup();
+    const original = makePaper();
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [original] }),
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    const deleteButton = screen.getByRole("button", {
+      name: "删除《Attention Is All You Need》",
+    });
+    await user.click(deleteButton);
+    const dialog = await screen.findByRole("dialog", { name: "删除论文？" });
+    const cancelButton = within(dialog).getByRole("button", { name: "取消" });
+    const confirmButton = within(dialog).getByRole("button", { name: "确认删除" });
+
+    // Initial focus moves into the dialog; Tab cycles inside it.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(cancelButton).toHaveFocus();
+    await user.tab();
+    expect(confirmButton).toHaveFocus();
+    await user.tab();
+    expect(cancelButton).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(confirmButton).toHaveFocus();
+
+    // Escape closes the dialog and restores focus to the trigger.
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: "删除论文？" }),
+    ).not.toBeInTheDocument();
+    expect(deleteButton).toHaveFocus();
+  });
+
   it("keeps the confirmation dialog open and surfaces failure when deletion fails", async () => {
     const user = userEvent.setup();
     const original = makePaper();
