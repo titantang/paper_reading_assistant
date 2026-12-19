@@ -137,6 +137,14 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-highlight-delete",
             "allow-annotations-undo",
             "allow-annotations-redo",
+            "allow-ai-route-info",
+            "allow-ai-anchor-threads",
+            "allow-ai-thread-detail",
+            "allow-ai-create-thread",
+            "allow-ai-ask",
+            "allow-ai-regenerate",
+            "allow-ai-cancel",
+            "allow-ai-set-thread-model",
         ]
     );
     let forbidden = [
@@ -221,6 +229,14 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "highlight_delete",
         "annotations_undo",
         "annotations_redo",
+        "ai_route_info",
+        "ai_anchor_threads",
+        "ai_thread_detail",
+        "ai_create_thread",
+        "ai_ask",
+        "ai_regenerate",
+        "ai_cancel",
+        "ai_set_thread_model",
     ] {
         assert!(
             build_rs.contains(&format!("\"{command}\"")),
@@ -284,6 +300,14 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::annotations::highlight_delete"));
     assert!(lib_rs.contains("commands::annotations::annotations_undo"));
     assert!(lib_rs.contains("commands::annotations::annotations_redo"));
+    assert!(lib_rs.contains("commands::ai::ai_route_info"));
+    assert!(lib_rs.contains("commands::ai::ai_anchor_threads"));
+    assert!(lib_rs.contains("commands::ai::ai_thread_detail"));
+    assert!(lib_rs.contains("commands::ai::ai_create_thread"));
+    assert!(lib_rs.contains("commands::ai::ai_ask"));
+    assert!(lib_rs.contains("commands::ai::ai_regenerate"));
+    assert!(lib_rs.contains("commands::ai::ai_cancel"));
+    assert!(lib_rs.contains("commands::ai::ai_set_thread_model"));
     for forbidden in [
         "tauri_plugin_fs",
         "tauri_plugin_http",

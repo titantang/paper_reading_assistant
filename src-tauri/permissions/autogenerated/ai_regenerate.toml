@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-regenerate"
+description = "Enables the ai_regenerate command without any pre-configured scope."
+commands.allow = ["ai_regenerate"]
+
+[[permission]]
+identifier = "deny-ai-regenerate"
+description = "Denies the ai_regenerate command without any pre-configured scope."
+commands.deny = ["ai_regenerate"]

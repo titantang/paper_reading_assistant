@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod annotations;
 pub mod clock;
 pub mod commands;
@@ -93,6 +94,14 @@ pub fn run() {
             commands::annotations::highlight_delete,
             commands::annotations::annotations_undo,
             commands::annotations::annotations_redo,
+            commands::ai::ai_route_info,
+            commands::ai::ai_anchor_threads,
+            commands::ai::ai_thread_detail,
+            commands::ai::ai_create_thread,
+            commands::ai::ai_ask,
+            commands::ai::ai_regenerate,
+            commands::ai::ai_cancel,
+            commands::ai::ai_set_thread_model,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

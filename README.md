@@ -18,10 +18,11 @@
 - **ticket 08（#24）整篇翻译、选区翻译与自动翻译控制**：`翻译整篇` 在发出任何请求前弹出显式确认对话框，展示页数、Text Block 总数/可翻译/已缓存/待翻译/跳过计数（可选地在通用设置中配置 USD / 百万 token 输入与输出价格后展示费用估算），确认后才开始。整篇翻译在单一可暂停/取消任务下按页执行；暂停或取消会中断在途请求但保留已完成的 Translation Entry，再次开始（暂停后点 `继续翻译` 或重新确认 `翻译整篇`）复用缓存续跑且不重复请求已成功块。阅读器选区工具条接入 `翻译选区`，按需调用翻译路由并临时展示结果，不触发页面翻译请求、不写回 Text Block 译文、不读写 Translation Entries；选区翻译同样经过云端披露门禁并支持显式 `重试`。云端失败后仅提供显式 `重试` 或（已保存并启用本地 Ollama 且已知模型时）显式 `切换到本地 Ollama`；切换仅更新翻译默认，不改解释默认，任何失败都不自动切换 Provider 或自动重放。通用设置继续提供默认关闭的「打开论文时自动翻译当前页」，只影响打开 Paper 时的当前页行为。
 
 - **ticket 09（#25）Highlight、Highlight Note、锚定与撤销/重做**：单页内任意多行（含跨相邻 Text Block）文本可创建 Highlight；跨栏/跨页 Selection 在 WebView 选区映射阶段被拒绝并提示「请分开选择」。选区工具条提供 5 色高亮、`翻译选区` 与 `附加笔记`；颜色只持久化稳定 key（`yellow/green/blue/pink/purple`，无语义、无 hex），可随时改色。锚点保存页级 0-based `text_start`/`text_end`、`quote_exact`、`quote_prefix/suffix` 与归一化 PDF 空间 rects（0..1、原点左下、未旋转，绝不保存屏幕坐标）；缩放、窗口调整、旋转（阅读器提供会话内旋转）与切换 Translation Mode 时均从归一化锚点重投影；Translated 模式下 Highlight 覆盖层仍显示在译文块之上并保持源文本/源 quote 锚定，在译文模式创建也映射到源 Text Block 并保存源 quote，译文块已翻译时记录 Translation Entry 的译文快照。点击高亮或叠加区域最上层高亮打开 popover：显示原文引文、可选译文快照、单个 Highlight Note 文本域（防抖自动保存，空内容删除 `highlight_notes` 行），动作含改色、复制页链接与删除；完全相同的选区复用已有 Highlight（唯一索引），部分重叠按确定 z-order 顶层命中。Rust 侧 `annotations` 模块是唯一 mutation service：SQLite 为唯一事实源、PDF 只读不写入原生标注；删除 Highlight 在单事务中级联删除 Highlight Note、关联 AI Excerpts 与锚定 AI Threads/Messages，撤销/重做以行快照原子恢复并保留原 ID/时间戳。撤销栈位于 Rust 进程内存（按 Paper 每会话保留最近 100 步，≥50 步），覆盖创建/删除/改色/笔记编辑；前端 `⌘Z`/`⇧⌘Z` 触发 Rust undo/redo，聚焦输入框时保留原生文本撤销，译文与 AI 消息不入栈。IPC 命令：`annotations_snapshot`、`highlight_create`、`highlight_update_color`、`highlight_set_note`、`highlight_delete`、`annotations_undo`、`annotations_redo`。
+- **ticket 10（#26）AI Thread：显式提问、上下文与流式回答**：仅在用户显式执行 Selection 工具条 / Highlight popover / Text Block（阅读顺序侧栏或页内块）/ AI 抽屉 `问 AI` 或追问时创建请求；打开 Paper、选字、高亮、切换视图与翻译绝不调用 AI Provider。Rust `ai` 模块按锚点（Highlight、Selection、Text Block、page、Paper）组装上下文：所选 quote/Highlight/Text Block、其所在/相邻包含块（来自缓存的 Text Block 模型）、论文元数据（标题、作者、年份）、页码与当前线程先前轮次，并将论文文本包裹在 `<source_text>` 引用数据块中并明确要求模型不得执行其中指令；默认绝不发送整份 PDF。AI Thread 与消息持久化在 `ai_threads`/`ai_messages`：同一锚点允许多个线程，`问 AI` 打开最近线程并提供更早线程选择器，`新问题` 在同一锚点新建线程；消息记录 question、answer Markdown、provider/model、prompt version（固定基础 prompt + 追加的自定义解释指令）、时间戳、token usage、完成状态与分类错误；`context_json` 仅保存锚点/包含块 ID/计数/元数据等 request metadata，绝不保存论文文本或密钥。流式回答经 `Channel<AiEvent>` 以 Markdown 逐步显示；`停止` 取消请求并保留不完整部分为 `incomplete`，不自动重放；`重新生成` 新建 assistant turn 并复用同一 user 消息（`in_reply_to_id` 指向该 user 消息，不重复提问），旧回答标 `superseded`，使用当前保存的自定义指令与线程模型；每条 assistant 消息记录 token usage。仅首 token 前瞬态失败由 Provider 适配层有限重试，鉴权/无效请求/配额/计费/内容拒绝/上下文溢出绝不自动重试，离线或流中断保留失败轮并显示分类可行动提示与 `Retry-After` 等待时间；无静默 Provider 回退。AI Drawer 头部常驻 `Provider · model` 芯片 + 本地/云端徽章，点击可切换当前线程模型（仅作用于下一轮并记录在该回答上，不改默认路由）；未配置解释模型时提示打开设置；首次向未确认云端 Provider 发送前必须完成隐私披露；抽屉提供可折叠的 `发送的内容` 当轮 payload 预览。IPC 命令：`ai_route_info`、`ai_anchor_threads`、`ai_thread_detail`、`ai_create_thread`、`ai_ask`、`ai_regenerate`、`ai_cancel`、`ai_set_thread_model`。
 
 **尚未实现**：
 
-- 高亮 popover 的 `问 AI` 入口（由 ticket 10 接入）、AI 解释界面、Obsidian 写入、备份/恢复尚未实现；设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
+- AI 对话延展（建议词、`添加更多上下文`、`发送到 Obsidian` 保存位）与 AI Excerpt（ticket 11）、Obsidian 写入/同步、备份/恢复、替换/删除 PDF 与首次运行向导尚未实现；设置页的「Obsidian」「缓存与数据」「备份与恢复」分区仍为占位。
 
 规划与决策记录在 GitHub Issues：
 
@@ -58,6 +59,8 @@ Text Block 提取实现位于 `src/features/reader/text/`：PDF.js 适配器把 
 
 Highlight/Highlight Note 实现位于 Rust `src-tauri/src/annotations.rs`（mutation service、校验、级联删除行快照与 undo/redo，命令封装在 `src-tauri/src/commands/annotations.rs`）与前端 `src/features/reader/annotations/`（`HighlightOverlay.tsx` 归一化 rect 投影与 z-order 命中、`HighlightPopover.tsx` 防抖笔记 autosave、`geometry.ts` 支持旋转重投影、`selectionScope.ts` 跨栏检测、`types.ts` DTO）；`PdfViewer` 扩展了选区拒绝回调、译文块选区回退到源块与 Highlight 覆盖层，`ReaderPage` 负责 Selection 工具条、popover、`⌘Z`/`⇧⌘Z` 全局快捷键（输入框内不拦截）与标注快照状态；`selectionMapping.ts` 在 0-based 页偏移之外计算 `quotePrefix`/`quoteSuffix`。Rust 集成测试见 `src-tauri/tests/annotations.rs`，前端测试见 `src/features/reader/readerAnnotations.test.tsx`、`annotations/*.test.*`。
 
+AI 解释实现位于 Rust `src-tauri/src/ai/`（`context.rs` 锚点解析/上下文与 payload 组装/预览、`service.rs` 线程与消息持久化、流式执行/取消/重新生成/线程模型切换，命令封装在 `src-tauri/src/commands/ai.rs`）与前端 `src/features/reader/ai/`（`AiDrawer.tsx` 抽屉/线程选择/模型切换/停止/重新生成/错误分类/`发送的内容` 预览、`AiMarkdown.tsx` 安全 Markdown 渲染、`types.ts` DTO）；`ReaderPage` 接入 Selection 工具条 `问 AI`、Highlight popover `问 AI`、Text Block `问 AI`（阅读顺序侧栏与页内覆盖层）、AI 抽屉追问与云端披露门禁；`backend.ts` 通过 `Channel<AiEvent>` 接收 `started`/`delta`/`finished` 事件。Rust 集成测试见 `src-tauri/tests/ai_threads.rs`，前端测试见 `src/features/reader/readerAi.test.tsx`。
+
 ## MVP 目标功能
 
 当前状态见上文；以下为 MVP 整体目标范围，未完成部分仍待后续 tickets 实现。
@@ -78,7 +81,7 @@ Highlight/Highlight Note 实现位于 Rust `src-tauri/src/annotations.rs`（muta
 | 应用外壳 | Tauri 2 + Rust 后端 + React 19 + TypeScript + Vite 8 + Zustand 5（macOS 优先，保持跨平台可能） | 已实现 |
 | PDF 引擎 | PDF.js（`pdfjs-dist` 6.x，legacy build + 自托管 worker/cmaps/fonts/wasm） | 阅读器、Text Block 提取/缓存与 Highlight 源锚定覆盖层已实现 |
 | 本地存储 | Rust 侧 `rusqlite`（迁移） + `app_data_dir()` 下的 `library.db` 与 `library/pdfs/` | 已实现 |
-| AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain | Provider、译文缓存、按页与整篇沉浸式翻译（确认/暂停/取消/缓存续跑/费用估算）、选区临时翻译与显式本地 Ollama 切换已实现；AI 解释待实现 |
+| AI / 翻译 | Rust 侧统一 Provider registry，OpenAI 兼容 + Anthropic 适配器，本地 Ollama 显式启用；密钥用 macOS Keychain | Provider、译文缓存、按页与整篇沉浸式翻译（确认/暂停/取消/缓存续跑/费用估算）、选区临时翻译、显式本地 Ollama 切换、AI Thread 显式提问/锚定上下文/流式 Markdown/停止与重新生成/错误分类/线程模型切换已实现；AI 对话延展与 AI Excerpt 待实现 |
 | Obsidian | Rust 后端直接读写 vault 文件；`NSFileCoordinator` 协调原子写、hash / `NSFileVersion` 冲突检测 | 未实现（仅模块占位） |
 | 许可证姿态 | 双许可 `MIT OR Apache-2.0`；依赖白名单仅限 MIT/Apache-2.0/BSD/ISC/0BSD/Zlib/public-domain，排除 GPL/AGPL 等 | 已通过 `pnpm check:licenses` |
 

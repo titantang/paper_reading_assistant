@@ -29,6 +29,21 @@ import type {
   UpdateHighlightColorRequest,
 } from "../features/reader/annotations/types";
 import type {
+  AiAnchorInput,
+  AiAnchorSnapshot,
+  AiAnchorThreads,
+  AiAskRequest,
+  AiCreateThreadRequest,
+  AiEvent,
+  AiMessageView,
+  AiRegenerateRequest,
+  AiRouteInfo,
+  AiRunResult,
+  AiSetThreadModelRequest,
+  AiThreadDetail,
+  AiThreadSummary,
+} from "../features/reader/ai/types";
+import type {
   CachedPageTranslations,
   SelectionTranslationResult,
   TranslatePageRequest,
@@ -255,6 +270,144 @@ export function makeLocalTranslationProvider(): ProviderSummary {
     isPreset: false,
     canDelete: true,
   });
+}
+
+export function makeAiRoute(
+  overrides: Partial<AiRouteInfo> = {},
+): AiRouteInfo {
+  const provider = makeLocalTranslationProvider();
+  return {
+    configured: true,
+    provider,
+    providerId: provider.id,
+    providerLabel: provider.label,
+    model: "mock-explain",
+    local: true,
+    cloud: false,
+    deepseekRisk: false,
+    promptVersion: "explanation-v1",
+    message: null,
+    action: null,
+    ...overrides,
+  };
+}
+
+export function makeAiAnchorSnapshot(
+  input: AiAnchorInput,
+): AiAnchorSnapshot {
+  const page = input.pageIndex ?? 0;
+  let anchorKey = "paper";
+  if (input.kind === "highlight") {
+    anchorKey = `highlight:${input.highlightId ?? ""}`;
+  } else if (input.kind === "selection") {
+    anchorKey =
+      input.textStart != null && input.textEnd != null
+        ? `selection:${page}:${input.textStart}:${input.textEnd}`
+        : `selection:${page}:quote:mock`;
+  } else if (input.kind === "text_block") {
+    anchorKey = `text_block:${input.blockId ?? ""}`;
+  } else if (input.kind === "page") {
+    anchorKey = `page:${page}`;
+  }
+  return {
+    kind: input.kind,
+    anchorKey,
+    highlightId: input.highlightId ?? null,
+    pageIndex: input.pageIndex ?? null,
+    blockId: input.blockId ?? null,
+    quote: input.quote ?? null,
+    textStart: input.textStart ?? null,
+    textEnd: input.textEnd ?? null,
+    quotePrefix: input.quotePrefix ?? null,
+    quoteSuffix: input.quoteSuffix ?? null,
+    rects: input.rects ?? null,
+  };
+}
+
+export function makeAiRouteForThread(
+  provider: ProviderSummary,
+  model: string,
+  overrides: Partial<AiThreadDetail["route"]> = {},
+): AiThreadDetail["route"] {
+  return {
+    configured: true,
+    providerId: provider.id,
+    providerLabel: provider.label,
+    model,
+    local: provider.local,
+    cloud: provider.cloud,
+    deepseekRisk: provider.deepseekRisk,
+    promptVersion: "explanation-v1",
+    message: null,
+    action: null,
+    provider,
+    ...overrides,
+  };
+}
+
+export function makeAiMessage(
+  overrides: Partial<AiMessageView> = {},
+): AiMessageView {
+  return {
+    id: "0193b1a0-0000-7000-8000-000000000301",
+    threadId: "0193b1a0-0000-7000-8000-000000000201",
+    sequenceNo: 1,
+    role: "user",
+    contentMarkdown: "请解释这段内容。",
+    status: "complete",
+    inReplyToId: null,
+    providerId: null,
+    modelId: null,
+    promptVersion: "explanation-v1",
+    contextMetadata: null,
+    tokenUsage: null,
+    error: null,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+export function makeAiThread(
+  overrides: Partial<AiThreadDetail> = {},
+): AiThreadDetail {
+  const provider = makeLocalTranslationProvider();
+  return {
+    id: "0193b1a0-0000-7000-8000-000000000201",
+    paperId: "0193b1a0-0000-7000-8000-000000000001",
+    anchor: makeAiAnchorSnapshot({
+      kind: "selection",
+      pageIndex: 0,
+      quote: "ention is all",
+      textStart: 3,
+      textEnd: 16,
+    }),
+    route: makeAiRouteForThread(provider, "mock-explain"),
+    providerId: provider.id,
+    modelId: "mock-explain",
+    messages: [],
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+export function makeAiThreadSummary(
+  overrides: Partial<AiThreadSummary> = {},
+): AiThreadSummary {
+  const thread = makeAiThread();
+  return {
+    id: thread.id,
+    paperId: thread.paperId,
+    anchor: thread.anchor,
+    providerId: thread.providerId,
+    modelId: thread.modelId,
+    messageCount: thread.messages.length,
+    lastQuestionPreview: "请解释这段内容。",
+    createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt,
+    ...overrides,
+  };
 }
 
 export function makeTranslationRoute(
@@ -709,6 +862,184 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
     },
     annotationsUndo: async () => annotationSnapshot(),
     annotationsRedo: async () => annotationSnapshot(),
+    aiRouteInfo: async () => makeAiRoute(),
+    aiAnchorThreads: async (paperId, anchor): Promise<AiAnchorThreads> => ({
+      paperId,
+      anchor: makeAiAnchorSnapshot(anchor),
+      threads: [],
+      latest: null,
+    }),
+    aiThreadDetail: async (threadId): Promise<AiThreadDetail> =>
+      makeAiThread({ id: threadId }),
+    aiCreateThread: async (
+      request: AiCreateThreadRequest,
+    ): Promise<AiThreadDetail> =>
+      makeAiThread({
+        anchor: makeAiAnchorSnapshot(request.anchor),
+      }),
+    aiAsk: async (
+      request: AiAskRequest,
+      onEvent: (event: AiEvent) => void,
+    ): Promise<AiRunResult> => {
+      const provider = makeLocalTranslationProvider();
+      const threadId =
+        request.threadId ??
+        "0193b1a0-0000-7000-8000-000000000201";
+      const anchor = request.anchor
+        ? makeAiAnchorSnapshot(request.anchor)
+        : makeAiAnchorSnapshot({ kind: "page", pageIndex: 0 });
+      const userMessage = makeAiMessage({
+        id: "0193b1a0-0000-7000-8000-000000000301",
+        threadId,
+        sequenceNo: 1,
+        role: "user",
+        contentMarkdown: request.question,
+      });
+      const assistantMessage = makeAiMessage({
+        id: "0193b1a0-0000-7000-8000-000000000302",
+        threadId,
+        sequenceNo: 2,
+        role: "assistant",
+        contentMarkdown: `[mock answer] ${request.question}`,
+        status: "complete",
+        inReplyToId: userMessage.id,
+        providerId: provider.id,
+        modelId: "mock-explain",
+        tokenUsage: { inputTokens: 10, outputTokens: 5, estimated: false },
+      });
+      const metadata = {
+        anchorKind: anchor.kind,
+        anchorKey: anchor.anchorKey,
+        highlightId: anchor.highlightId ?? null,
+        pageIndex: anchor.pageIndex ?? null,
+        blockId: anchor.blockId ?? null,
+        includedBlockIds: [],
+        includedBlockCount: 0,
+        quoteChars: anchor.quote?.length ?? 0,
+        sourceChars: 0,
+        historyMessageCount: 0,
+        language: "zh-CN",
+        paperTitle: "Attention Is All You Need",
+        paperAuthors: ["Vaswani"],
+        paperYear: 2017,
+        estimatedInputTokens: 10,
+        promptVersion: "explanation-v1",
+        scope: "anchored",
+      };
+      const preview = {
+        systemPrompt: "mock system prompt",
+        messages: [{ role: "user", content: request.question }],
+        metadata,
+        estimatedInputTokens: 10,
+      };
+      const thread = makeAiThread({
+        id: threadId,
+        anchor,
+        messages: [userMessage],
+      });
+      onEvent({
+        type: "started",
+        jobId: "0193b1a0-0000-7000-8000-000000000401",
+        thread,
+        userMessageId: userMessage.id,
+        assistantMessageId: assistantMessage.id,
+        preview,
+      });
+      onEvent({
+        type: "delta",
+        assistantMessageId: assistantMessage.id,
+        delta: assistantMessage.contentMarkdown,
+      });
+      const finishedThread = {
+        ...thread,
+        messages: [
+          userMessage,
+          { ...assistantMessage },
+        ],
+      };
+      onEvent({
+        type: "finished",
+        thread: finishedThread,
+        assistantMessage,
+        cancelled: false,
+        error: null,
+      });
+      return {
+        thread: finishedThread,
+        assistantMessage,
+        cancelled: false,
+        error: null,
+        preview,
+      };
+    },
+    aiRegenerate: async (
+      request: AiRegenerateRequest,
+      onEvent: (event: AiEvent) => void,
+    ): Promise<AiRunResult> => {
+      const thread = makeAiThread({ id: "0193b1a0-0000-7000-8000-000000000201" });
+      const assistantMessage = makeAiMessage({
+        id: "0193b1a0-0000-7000-8000-000000000305",
+        threadId: thread.id,
+        sequenceNo: 3,
+        role: "assistant",
+        contentMarkdown: "重新生成的回答",
+        status: "complete",
+        inReplyToId: request.assistantMessageId,
+        providerId: "mock",
+        modelId: "mock-explain",
+      });
+      const finishedThread = { ...thread, messages: [assistantMessage] };
+      onEvent({
+        type: "finished",
+        thread: finishedThread,
+        assistantMessage,
+        cancelled: false,
+        error: null,
+      });
+      return {
+        thread: finishedThread,
+        assistantMessage,
+        cancelled: false,
+        error: null,
+        preview: {
+          systemPrompt: "mock system prompt",
+          messages: [],
+          metadata: {
+            anchorKind: "selection",
+            anchorKey: "selection:0:0:1",
+            includedBlockIds: [],
+            includedBlockCount: 0,
+            quoteChars: 0,
+            sourceChars: 0,
+            historyMessageCount: 0,
+            language: "zh-CN",
+            paperTitle: "Attention Is All You Need",
+            paperAuthors: ["Vaswani"],
+            paperYear: 2017,
+            estimatedInputTokens: 0,
+            promptVersion: "explanation-v1",
+            scope: "anchored",
+          },
+          estimatedInputTokens: 0,
+        },
+      };
+    },
+    aiCancel: async () => true,
+    aiSetThreadModel: async (
+      request: AiSetThreadModelRequest,
+    ): Promise<AiThreadDetail> => {
+      const provider = makeLocalTranslationProvider();
+      const route = makeAiRouteForThread(
+        { ...provider, id: request.providerId, label: request.providerId },
+        request.model,
+      );
+      return makeAiThread({
+        id: request.threadId,
+        providerId: request.providerId,
+        modelId: request.model,
+        route,
+      });
+    },
     ...overrides,
   };
 }

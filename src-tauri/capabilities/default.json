@@ -48,6 +48,14 @@
     "allow-highlight-set-note",
     "allow-highlight-delete",
     "allow-annotations-undo",
-    "allow-annotations-redo"
+    "allow-annotations-redo",
+    "allow-ai-route-info",
+    "allow-ai-anchor-threads",
+    "allow-ai-thread-detail",
+    "allow-ai-create-thread",
+    "allow-ai-ask",
+    "allow-ai-regenerate",
+    "allow-ai-cancel",
+    "allow-ai-set-thread-model"
   ]
 }

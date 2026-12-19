@@ -46,6 +46,14 @@ fn main() {
             "highlight_delete",
             "annotations_undo",
             "annotations_redo",
+            "ai_route_info",
+            "ai_anchor_threads",
+            "ai_thread_detail",
+            "ai_create_thread",
+            "ai_ask",
+            "ai_regenerate",
+            "ai_cancel",
+            "ai_set_thread_model",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

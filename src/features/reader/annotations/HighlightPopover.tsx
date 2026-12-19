@@ -20,6 +20,7 @@ export interface HighlightPopoverProps {
   onNoteChange: (highlightId: string, bodyMarkdown: string) => void;
   onDelete: (highlightId: string) => void;
   onCopyPageLink: (highlight: Highlight) => void;
+  onAskAi?: (highlight: Highlight) => void;
 }
 
 /**
@@ -37,6 +38,7 @@ export function HighlightPopover({
   onNoteChange,
   onDelete,
   onCopyPageLink,
+  onAskAi,
 }: HighlightPopoverProps) {
   const initialNote = highlight.note?.bodyMarkdown ?? "";
   const [draft, setDraft] = useState(initialNote);
@@ -188,6 +190,17 @@ export function HighlightPopover({
         />
       </label>
       <div className="highlight-popover-actions">
+        {onAskAi ? (
+          <button
+            type="button"
+            onClick={() => {
+              flushNote();
+              onAskAi(highlight);
+            }}
+          >
+            问 AI
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => onCopyPageLink(highlight)}

@@ -86,7 +86,7 @@ impl ErrorKind {
 /// Serialized shape: `{ kind, message, retryable?, retryAfterSec?, provider?,
 /// field?, action? }`. Never include API keys, prompts, paper text, note
 /// content, or raw request headers in `message`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[error("{message}")]
 #[serde(rename_all = "camelCase")]
 pub struct AppError {

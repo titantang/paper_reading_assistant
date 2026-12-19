@@ -187,6 +187,14 @@ impl ProviderRegistry {
         ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())
     }
 
+    /// Preflight gate for an AI explanation request: validate disclosure /
+    /// Ollama opt-in and API key presence before creating any thread/message
+    /// rows or streaming events.
+    pub fn preflight_chat(&self, runtime: &ProviderRuntime) -> Result<(), AppError> {
+        ensure_provider_allowed(runtime)?;
+        ensure_api_key_present(&runtime.config, runtime.api_key.as_ref())
+    }
+
     /// Model discovery: `/models` for OpenAI-compatible and Anthropic,
     /// `/api/tags` for Ollama. Sends no paper content.
     pub async fn list_models(

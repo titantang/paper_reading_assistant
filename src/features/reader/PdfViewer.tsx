@@ -31,7 +31,7 @@ import {
 import type { Highlight } from "./annotations/types";
 import { loadOrExtractTextModel } from "./text/extraction";
 import type { PdfTextDocumentLike } from "./text/extraction";
-import type { DocumentTextModel } from "./text/types";
+import type { DocumentTextModel, TextBlock } from "./text/types";
 import { TranslationOverlay } from "./translation/TranslationOverlay";
 import type { TranslationStateMap } from "./translation/types";
 import type {
@@ -96,6 +96,7 @@ export interface PdfViewerProps {
   translationStates?: TranslationStateMap;
   onRetryBlock?: (blockId: string) => void;
   onToggleBlockExpanded?: (blockId: string) => void;
+  onAskAiBlock?: (block: TextBlock, pageIndex: number) => void;
   /** Highlight snapshot for source-anchored marks. */
   highlights?: readonly Highlight[];
   onSelectHighlight?: (highlightId: string) => void;
@@ -152,6 +153,7 @@ export function PdfViewer({
   translationStates,
   onRetryBlock,
   onToggleBlockExpanded,
+  onAskAiBlock,
   highlights = [],
   onSelectHighlight,
   onSelectionRejected,
@@ -881,6 +883,7 @@ export function PdfViewer({
               rotation={rotation}
               onRetryBlock={onRetryBlock}
               onToggleExpanded={onToggleBlockExpanded}
+              onAskAiBlock={onAskAiBlock}
             />
           ) : null}
           {docState === "ready" && highlights.length > 0 ? (

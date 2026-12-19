@@ -6,6 +6,17 @@ import { useLibraryStore } from "../library/libraryStore";
 import { PrivacyDisclosureModal } from "../settings/PrivacyDisclosureModal";
 import type { ProviderSummary } from "../settings/types";
 import { PdfViewer } from "./PdfViewer";
+import { AiDrawer, type AiPendingModel } from "./ai/AiDrawer";
+import type {
+  AiAnchorInput,
+  AiAnchorSnapshot,
+  AiEvent,
+  AiPayloadPreview,
+  AiRouteInfo,
+  AiRunResult,
+  AiThreadDetail,
+  AiThreadSummary,
+} from "./ai/types";
 import { HighlightPopover } from "./annotations/HighlightPopover";
 import {
   HIGHLIGHT_COLOR_KEYS,
@@ -55,6 +66,7 @@ import type {
 
 export const PROGRESS_SAVE_DEBOUNCE_MS = 300;
 export const PREFETCH_DELAY_MS = 300;
+const DEFAULT_AI_QUESTION = "请解释这段内容。";
 
 const VIEW_MODES: Array<{ key: ViewMode; label: string }> = [
   { key: "original", label: "原文" },
@@ -113,7 +125,8 @@ interface PendingTranslation {
 type PendingAfterDisclosure =
   | ({ kind: "page" } & PendingTranslation)
   | { kind: "whole" }
-  | { kind: "selection"; text: string };
+  | { kind: "selection"; text: string }
+  | { kind: "ai"; run: () => void };
 
 interface WholePaperRunState {
   jobId: string | null;
@@ -238,6 +251,27 @@ export function ReaderPage({
   );
   const [pageRotation, setPageRotation] = useState<0 | 90 | 180 | 270>(0);
 
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiAnchorInput, setAiAnchorInput] = useState<AiAnchorInput | null>(null);
+  const [aiAnchor, setAiAnchor] = useState<AiAnchorSnapshot | null>(null);
+  const [aiThread, setAiThread] = useState<AiThreadDetail | null>(null);
+  const [aiThreads, setAiThreads] = useState<AiThreadSummary[]>([]);
+  const [aiRoute, setAiRoute] = useState<AiRouteInfo | null>(null);
+  const [aiRouteError, setAiRouteError] =
+    useState<AppErrorEnvelope | null>(null);
+  const [aiPreview, setAiPreview] = useState<AiPayloadPreview | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiStreamingAssistantId, setAiStreamingAssistantId] = useState<
+    string | null
+  >(null);
+  const [aiStreamingJobId, setAiStreamingJobId] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<AppErrorEnvelope | null>(null);
+  const [aiPendingModel, setAiPendingModel] = useState<AiPendingModel | null>(
+    null,
+  );
+  const [aiProviders, setAiProviders] = useState<ProviderSummary[]>([]);
+  const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
+
   const progressRef = useRef<ReadingProgress | null>(null);
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -266,8 +300,21 @@ export function ReaderPage({
   const annotationChainRef = useRef<Promise<void>>(Promise.resolve());
   const annotationRequestSeqRef = useRef(0);
   const annotationAppliedSeqRef = useRef(0);
+  const aiRouteRef = useRef<AiRouteInfo | null>(null);
+  const aiThreadRef = useRef<AiThreadDetail | null>(null);
+  const aiProvidersRef = useRef<ProviderSummary[]>([]);
+  const aiPendingModelRef = useRef<AiPendingModel | null>(null);
+  const aiAnchorInputRef = useRef<AiAnchorInput | null>(null);
+  const aiRunSeqRef = useRef(0);
+  const aiLookupSeqRef = useRef(0);
+  const aiActiveJobRef = useRef<string | null>(null);
 
   textModelRef.current = textModel;
+  aiRouteRef.current = aiRoute;
+  aiThreadRef.current = aiThread;
+  aiProvidersRef.current = aiProviders;
+  aiPendingModelRef.current = aiPendingModel;
+  aiAnchorInputRef.current = aiAnchorInput;
   translationRouteRef.current = translationRoute;
   translationStatesRef.current = translationStates;
   wholeRunStateRef.current = wholeRun;
@@ -367,6 +414,46 @@ export function ReaderPage({
       cancelled = true;
     };
   }, [backend, paper.id]);
+
+  // Load AI explanation route metadata (explanation default provider/model and
+  // prompt version). This is read-only and never calls a Provider.
+  useEffect(() => {
+    let cancelled = false;
+    setAiRoute(null);
+    setAiRouteError(null);
+    backend
+      .aiRouteInfo(paper.id)
+      .then((route) => {
+        if (cancelled) return;
+        aiRouteRef.current = route;
+        setAiRoute(route);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setAiRouteError(normalizeError(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, paper.id]);
+
+  const refreshAiProviders = useCallback(async () => {
+    try {
+      const snapshot = await backend.providersSnapshot();
+      if (!mountedRef.current) return;
+      aiProvidersRef.current = snapshot.providers;
+      setAiProviders(snapshot.providers);
+      setAiProvidersLoaded(true);
+    } catch {
+      // Provider list is only needed for the model switcher; surface errors
+      // through the switcher's local state when applying a model.
+    }
+  }, [backend]);
+
+  useEffect(() => {
+    if (!aiOpen || aiProvidersLoaded) return;
+    void refreshAiProviders();
+  }, [aiOpen, aiProvidersLoaded, refreshAiProviders]);
 
   // Run a page translation (visible page or low-priority prefetch). State is
   // updated progressively from per-block backend events.
@@ -602,6 +689,28 @@ export function ReaderPage({
     setActiveHighlightId(null);
     setAutoFocusNote(false);
     setSelectionRejected(null);
+    setAiOpen(false);
+    setAiAnchorInput(null);
+    aiAnchorInputRef.current = null;
+    setAiAnchor(null);
+    setAiThread(null);
+    aiThreadRef.current = null;
+    setAiThreads([]);
+    setAiPreview(null);
+    setAiBusy(false);
+    setAiStreamingAssistantId(null);
+    setAiStreamingJobId(null);
+    setAiError(null);
+    setAiPendingModel(null);
+    aiPendingModelRef.current = null;
+    setAiProviders([]);
+    setAiProvidersLoaded(false);
+    aiRunSeqRef.current += 1;
+    aiLookupSeqRef.current += 1;
+    if (aiActiveJobRef.current) {
+      void backend.aiCancel(aiActiveJobRef.current).catch(() => {});
+      aiActiveJobRef.current = null;
+    }
     annotationRequestSeqRef.current = 0;
     annotationAppliedSeqRef.current = 0;
     annotationChainRef.current = Promise.resolve();
@@ -686,6 +795,10 @@ export function ReaderPage({
       }
       wholeRunEntryRef.current = null;
       wholeActiveRef.current = false;
+      if (aiActiveJobRef.current) {
+        void backend.aiCancel(aiActiveJobRef.current).catch(() => {});
+        aiActiveJobRef.current = null;
+      }
       const snapshot = progressRef.current;
       if (snapshot && dirtyRef.current) {
         dirtyRef.current = false;
@@ -1076,6 +1189,534 @@ export function ReaderPage({
     }
   };
 
+  // ---------------------------------------------------------------------
+  // Explicit AI explanation workflow (drawer, threads, streaming, model)
+  // ---------------------------------------------------------------------
+
+  const refreshAiThreads = useCallback(
+    (anchorInput: AiAnchorInput | null) => {
+      if (!anchorInput) return;
+      backend
+        .aiAnchorThreads(paper.id, anchorInput)
+        .then((result) => {
+          if (!mountedRef.current) return;
+          setAiThreads(result.threads);
+        })
+        .catch(() => {});
+    },
+    [backend, paper.id],
+  );
+
+  const refreshAiRoute = useCallback(async () => {
+    try {
+      const route = await backend.aiRouteInfo(paper.id);
+      if (!mountedRef.current) return null;
+      aiRouteRef.current = route;
+      setAiRoute(route);
+      setAiRouteError(null);
+      return route;
+    } catch (error: unknown) {
+      if (mountedRef.current) {
+        setAiRouteError(normalizeError(error));
+      }
+      return null;
+    }
+  }, [backend, paper.id]);
+
+  const aiDisclosureProvider = useCallback((): ProviderSummary | null => {
+    const thread = aiThreadRef.current;
+    let provider: ProviderSummary | null = thread?.route.provider ?? null;
+    if (!thread) {
+      const pending = aiPendingModelRef.current;
+      if (pending) {
+        provider =
+          aiProvidersRef.current.find(
+            (item) => item.id === pending.providerId,
+          ) ?? null;
+      }
+      if (!provider) {
+        provider = aiRouteRef.current?.provider ?? null;
+      }
+    }
+    if (
+      provider &&
+      provider.cloud &&
+      provider.privacy.requiresDisclosure &&
+      !provider.privacy.acknowledged
+    ) {
+      return provider;
+    }
+    return null;
+  }, []);
+
+  const executeAiStream = useCallback(
+    async (
+      invokeStream: (
+        onEvent: (event: AiEvent) => void,
+      ) => Promise<AiRunResult>,
+      retry: () => void,
+    ) => {
+      const seq = ++aiRunSeqRef.current;
+      setAiBusy(true);
+      setAiError(null);
+      setAiPreview(null);
+      setAiStreamingAssistantId(null);
+      setAiStreamingJobId(null);
+
+      const applyThread = (next: AiThreadDetail) => {
+        aiThreadRef.current = next;
+        setAiThread(next);
+      };
+
+      try {
+        const result = await invokeStream((event) => {
+          if (!mountedRef.current || seq !== aiRunSeqRef.current) return;
+          if (event.type === "started") {
+            aiActiveJobRef.current = event.jobId;
+            applyThread(event.thread);
+            setAiAnchor(event.thread.anchor);
+            setAiPreview(event.preview);
+            setAiStreamingAssistantId(event.assistantMessageId);
+            setAiStreamingJobId(event.jobId);
+            setAiPendingModel(null);
+            aiPendingModelRef.current = null;
+          } else if (event.type === "delta") {
+            setAiThread((previous) => {
+              if (!previous) return previous;
+              const next: AiThreadDetail = {
+                ...previous,
+                messages: previous.messages.map((message) =>
+                  message.id === event.assistantMessageId
+                    ? {
+                        ...message,
+                        contentMarkdown:
+                          message.contentMarkdown + event.delta,
+                        status:
+                          message.status === "superseded"
+                            ? message.status
+                            : "incomplete",
+                      }
+                    : message,
+                ),
+              };
+              aiThreadRef.current = next;
+              return next;
+            });
+          } else if (event.type === "finished") {
+            applyThread(event.thread);
+            setAiStreamingAssistantId(null);
+            setAiStreamingJobId(null);
+            aiActiveJobRef.current = null;
+          }
+        });
+        if (!mountedRef.current || seq !== aiRunSeqRef.current) return;
+        applyThread(result.thread);
+        setAiAnchor(result.thread.anchor);
+        setAiPreview(result.preview);
+        setAiStreamingAssistantId(null);
+        setAiStreamingJobId(null);
+        setAiBusy(false);
+        aiActiveJobRef.current = null;
+        refreshAiThreads(aiAnchorInputRef.current);
+      } catch (error: unknown) {
+        if (!mountedRef.current || seq !== aiRunSeqRef.current) return;
+        setAiBusy(false);
+        setAiStreamingAssistantId(null);
+        setAiStreamingJobId(null);
+        aiActiveJobRef.current = null;
+        const envelope = normalizeError(error);
+        if (envelope.action === "show_privacy_disclosure") {
+          const provider = aiDisclosureProvider();
+          if (provider) {
+            pendingAfterDisclosureRef.current = { kind: "ai", run: retry };
+            setDisclosureProvider(provider);
+            setDisclosureError(null);
+            setDisclosureOpen(true);
+            return;
+          }
+        }
+        setAiError(envelope);
+      }
+    },
+    [aiDisclosureProvider, refreshAiThreads],
+  );
+
+  const runAiAsk = useCallback(
+    async (options: {
+      threadId?: string | null;
+      anchor?: AiAnchorInput | null;
+      question: string;
+      providerId?: string | null;
+      model?: string | null;
+    }) => {
+      const threadId = options.threadId ?? null;
+      const anchor = options.anchor ?? null;
+      if (!threadId && !anchor) return;
+      const thread = aiThreadRef.current;
+      if (
+        threadId &&
+        thread &&
+        !thread.route.configured &&
+        !aiPendingModelRef.current
+      ) {
+        setAiError({
+          kind: "validation",
+          message:
+            thread.route.message ??
+            "尚未配置 AI 解释模型；请在设置中选择 Provider 与模型",
+          field: "taskDefaults",
+          action: thread.route.action ?? "open_settings:providers",
+        });
+        return;
+      }
+      if (!threadId && !aiPendingModelRef.current) {
+        const route = aiRouteRef.current;
+        if (route && !route.configured) {
+          setAiError({
+            kind: "validation",
+            message:
+              route.message ??
+              "尚未配置 AI 解释默认；请在设置中选择 Provider 与模型",
+            field: "taskDefaults",
+            action: route.action ?? "open_settings:providers",
+          });
+          return;
+        }
+      }
+      const provider = aiDisclosureProvider();
+      if (provider) {
+        pendingAfterDisclosureRef.current = {
+          kind: "ai",
+          run: () => {
+            void runAiAsk(options);
+          },
+        };
+        setDisclosureProvider(provider);
+        setDisclosureError(null);
+        setDisclosureOpen(true);
+        return;
+      }
+      const retry = () => {
+        void runAiAsk(options);
+      };
+      const pending = aiPendingModelRef.current;
+      await executeAiStream(
+        (onEvent) =>
+          backend.aiAsk(
+            {
+              paperId: paper.id,
+              threadId,
+              anchor: threadId ? null : anchor,
+              question: options.question,
+              providerId: threadId
+                ? null
+                : (options.providerId ?? pending?.providerId ?? null),
+              model: threadId
+                ? null
+                : (options.model ?? pending?.model ?? null),
+            },
+            onEvent,
+          ),
+        retry,
+      );
+    },
+    [aiDisclosureProvider, backend, executeAiStream, paper.id],
+  );
+
+  const runAiRegenerate = useCallback(
+    async (assistantMessageId: string) => {
+      const thread = aiThreadRef.current;
+      if (!thread) return;
+      if (!thread.route.configured) {
+        setAiError({
+          kind: "validation",
+          message:
+            thread.route.message ??
+            "尚未配置 AI 解释模型；请在设置中选择 Provider 与模型",
+          field: "taskDefaults",
+          action: thread.route.action ?? "open_settings:providers",
+        });
+        return;
+      }
+      const provider = aiDisclosureProvider();
+      if (provider) {
+        pendingAfterDisclosureRef.current = {
+          kind: "ai",
+          run: () => {
+            void runAiRegenerate(assistantMessageId);
+          },
+        };
+        setDisclosureProvider(provider);
+        setDisclosureError(null);
+        setDisclosureOpen(true);
+        return;
+      }
+      const retry = () => {
+        void runAiRegenerate(assistantMessageId);
+      };
+      await executeAiStream(
+        (onEvent) =>
+          backend.aiRegenerate(
+            { paperId: paper.id, assistantMessageId },
+            onEvent,
+          ),
+        retry,
+      );
+    },
+    [aiDisclosureProvider, backend, executeAiStream, paper.id],
+  );
+
+  const clearAiAnchorForLookup = useCallback(() => {
+    setAiError(null);
+    setAiPreview(null);
+    setAiThread(null);
+    aiThreadRef.current = null;
+    setAiThreads([]);
+    setAiAnchor(null);
+    setAiStreamingAssistantId(null);
+    setAiStreamingJobId(null);
+  }, []);
+
+  const openAiForAnchor = useCallback(
+    async (anchor: AiAnchorInput, askIfEmpty: boolean) => {
+      if (aiBusy) return;
+      const seq = ++aiLookupSeqRef.current;
+      clearAiAnchorForLookup();
+      setAiOpen(true);
+      setAiAnchorInput(anchor);
+      aiAnchorInputRef.current = anchor;
+      try {
+        const result = await backend.aiAnchorThreads(paper.id, anchor);
+        if (!mountedRef.current || seq !== aiLookupSeqRef.current) return;
+        setAiAnchor(result.anchor);
+        setAiThreads(result.threads);
+        if (result.latest) {
+          aiThreadRef.current = result.latest;
+          setAiThread(result.latest);
+          setAiPendingModel(null);
+          aiPendingModelRef.current = null;
+        } else if (askIfEmpty) {
+          await runAiAsk({
+            threadId: null,
+            anchor,
+            question: DEFAULT_AI_QUESTION,
+          });
+        }
+      } catch (error: unknown) {
+        if (!mountedRef.current || seq !== aiLookupSeqRef.current) return;
+        setAiError(normalizeError(error));
+      }
+    },
+    [aiBusy, backend, clearAiAnchorForLookup, paper.id, runAiAsk],
+  );
+
+  const closeAiDrawer = useCallback(() => {
+    if (aiActiveJobRef.current) {
+      void backend.aiCancel(aiActiveJobRef.current).catch(() => {});
+      aiActiveJobRef.current = null;
+    }
+    aiRunSeqRef.current += 1;
+    aiLookupSeqRef.current += 1;
+    setAiOpen(false);
+    setAiBusy(false);
+    setAiStreamingAssistantId(null);
+    setAiStreamingJobId(null);
+  }, [backend]);
+
+  const handleToggleAiDrawer = useCallback(() => {
+    if (aiOpen) {
+      closeAiDrawer();
+      return;
+    }
+    const anchor: AiAnchorInput = {
+      kind: "page",
+      pageIndex: progressRef.current?.pageIndex ?? 0,
+    };
+    void openAiForAnchor(anchor, false);
+  }, [aiOpen, closeAiDrawer, openAiForAnchor]);
+
+  const handleAskAiFromSelection = useCallback(
+    (current: PageTextSelection) => {
+      if (aiBusy) return;
+      setSelection(null);
+      setSelectionRejected(null);
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // Selection clearing is best-effort.
+      }
+      const anchor: AiAnchorInput = {
+        kind: "selection",
+        pageIndex: current.pageIndex,
+        quote: current.quoteExact,
+        textStart: current.textStart,
+        textEnd: current.textEnd,
+        quotePrefix: current.quotePrefix ?? null,
+        quoteSuffix: current.quoteSuffix ?? null,
+        rects: current.rects,
+      };
+      void openAiForAnchor(anchor, true);
+    },
+    [aiBusy, openAiForAnchor],
+  );
+
+  const handleAskAiFromHighlight = useCallback(
+    (highlight: Highlight) => {
+      if (aiBusy) return;
+      setActiveHighlightId(null);
+      setAutoFocusNote(false);
+      setAnnotationNotice(null);
+      const anchor: AiAnchorInput = {
+        kind: "highlight",
+        highlightId: highlight.id,
+        pageIndex: highlight.pageIndex,
+      };
+      void openAiForAnchor(anchor, true);
+    },
+    [aiBusy, openAiForAnchor],
+  );
+
+  const handleAskAiFromBlock = useCallback(
+    (block: { id: string; pageIndex: number; text: string }) => {
+      if (aiBusy) return;
+      const anchor: AiAnchorInput = {
+        kind: "text_block",
+        blockId: block.id,
+        pageIndex: block.pageIndex,
+        quote: block.text,
+      };
+      void openAiForAnchor(anchor, true);
+    },
+    [aiBusy, openAiForAnchor],
+  );
+
+  const handleAskAiQuestion = useCallback(
+    (question: string) => {
+      const thread = aiThreadRef.current;
+      if (thread) {
+        void runAiAsk({ threadId: thread.id, question });
+      } else {
+        void runAiAsk({
+          threadId: null,
+          anchor: aiAnchorInputRef.current,
+          question,
+        });
+      }
+    },
+    [runAiAsk],
+  );
+
+  const handleNewAiQuestion = useCallback(async () => {
+    if (aiBusy) return;
+    const anchor = aiAnchorInputRef.current;
+    if (!anchor) return;
+    const pending = aiPendingModelRef.current;
+    if (!pending && aiRouteRef.current && !aiRouteRef.current.configured) {
+      setAiError({
+        kind: "validation",
+        message:
+          aiRouteRef.current.message ??
+          "尚未配置 AI 解释默认；请在设置中选择 Provider 与模型",
+        field: "taskDefaults",
+        action: aiRouteRef.current.action ?? "open_settings:providers",
+      });
+      return;
+    }
+    setAiBusy(true);
+    setAiError(null);
+    setAiPreview(null);
+    try {
+      const detail = await backend.aiCreateThread({
+        paperId: paper.id,
+        anchor,
+        providerId: pending?.providerId ?? null,
+        model: pending?.model ?? null,
+      });
+      if (!mountedRef.current) return;
+      aiThreadRef.current = detail;
+      setAiThread(detail);
+      setAiAnchor(detail.anchor);
+      setAiPreview(null);
+      setAiThreads((previous) => [
+        {
+          id: detail.id,
+          paperId: detail.paperId,
+          anchor: detail.anchor,
+          providerId: detail.providerId,
+          modelId: detail.modelId,
+          messageCount: detail.messages.length,
+          lastQuestionPreview: "",
+          createdAt: detail.createdAt,
+          updatedAt: detail.updatedAt,
+        },
+        ...previous.filter((entry) => entry.id !== detail.id),
+      ]);
+      setAiPendingModel(null);
+      aiPendingModelRef.current = null;
+    } catch (error: unknown) {
+      if (mountedRef.current) {
+        setAiError(normalizeError(error));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setAiBusy(false);
+      }
+    }
+  }, [aiBusy, backend, paper.id]);
+
+  const handleSelectAiThread = useCallback(
+    async (threadId: string) => {
+      if (aiBusy) return;
+      try {
+        const detail = await backend.aiThreadDetail(threadId);
+        if (!mountedRef.current) return;
+        aiThreadRef.current = detail;
+        setAiThread(detail);
+        setAiAnchor(detail.anchor);
+        setAiPreview(null);
+        setAiError(null);
+        setAiPendingModel(null);
+        aiPendingModelRef.current = null;
+      } catch (error: unknown) {
+        if (mountedRef.current) {
+          setAiError(normalizeError(error));
+        }
+      }
+    },
+    [aiBusy, backend],
+  );
+
+  const handleSwitchAiModel = useCallback(
+    async (providerId: string, model: string) => {
+      const thread = aiThreadRef.current;
+      if (!thread) {
+        const pending = { providerId, model };
+        aiPendingModelRef.current = pending;
+        setAiPendingModel(pending);
+        return;
+      }
+      const detail = await backend.aiSetThreadModel({
+        threadId: thread.id,
+        providerId,
+        model,
+      });
+      if (!mountedRef.current) return;
+      aiThreadRef.current = detail;
+      setAiThread(detail);
+      setAiPendingModel(null);
+      aiPendingModelRef.current = null;
+      setAiError(null);
+      refreshAiThreads(aiAnchorInputRef.current);
+    },
+    [backend, refreshAiThreads],
+  );
+
+  const handleStopAi = useCallback(() => {
+    const jobId = aiActiveJobRef.current;
+    if (!jobId) return;
+    void backend.aiCancel(jobId).catch(() => {});
+  }, [backend]);
+
   const handleCancelDisclosure = () => {
     if (disclosureBusy) return;
     setDisclosureOpen(false);
@@ -1116,6 +1757,21 @@ export function ReaderPage({
         translationRouteRef.current = refreshed;
         setTranslationRoute(refreshed);
       }
+      await refreshAiRoute();
+      await refreshAiProviders();
+      if (aiThreadRef.current) {
+        try {
+          const refreshedThread = await backend.aiThreadDetail(
+            aiThreadRef.current.id,
+          );
+          if (mountedRef.current) {
+            aiThreadRef.current = refreshedThread;
+            setAiThread(refreshedThread);
+          }
+        } catch {
+          // The next run still re-checks privacy server-side.
+        }
+      }
       const pending = pendingAfterDisclosureRef.current;
       pendingAfterDisclosureRef.current = null;
       setDisclosureOpen(false);
@@ -1129,8 +1785,10 @@ export function ReaderPage({
           );
         } else if (pending.kind === "whole") {
           void startWholePaper();
-        } else {
+        } else if (pending.kind === "selection") {
           void runSelectionTranslation(pending.text);
+        } else {
+          pending.run();
         }
       }
     } catch (error) {
@@ -1213,6 +1871,20 @@ export function ReaderPage({
       setAutoFocusNote(false);
     }
   }, [activeHighlightId, annotations]);
+
+  useEffect(() => {
+    if (
+      aiAnchor?.kind === "highlight" &&
+      aiAnchor.highlightId &&
+      annotations &&
+      !annotations.highlights.some((item) => item.id === aiAnchor.highlightId)
+    ) {
+      closeAiDrawer();
+      clearAiAnchorForLookup();
+      setAiAnchorInput(null);
+      aiAnchorInputRef.current = null;
+    }
+  }, [aiAnchor, annotations, clearAiAnchorForLookup, closeAiDrawer]);
 
   const handleCreateHighlight = useCallback(
     async (colorKey: HighlightColorKey, attachNote: boolean) => {
@@ -1432,6 +2104,10 @@ export function ReaderPage({
         setAnnotationNotice(null);
         return;
       }
+      if (event.key === "Escape" && aiOpen) {
+        closeAiDrawer();
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (event.key.toLowerCase() !== "z") return;
       if (
@@ -1445,7 +2121,7 @@ export function ReaderPage({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeHighlightId, runAnnotationHistory]);
+  }, [activeHighlightId, aiOpen, closeAiDrawer, runAnnotationHistory]);
 
   const currentMode = progress?.viewMode ?? "bilingual";
   const currentZoom = zoomFromProgress(progress?.zoom ?? null);
@@ -1622,6 +2298,14 @@ export function ReaderPage({
           onClick={() => beginEditMetadata(paper)}
         >
           论文信息
+        </button>
+        <button
+          type="button"
+          className="secondary-button ai-toggle-button"
+          aria-pressed={aiOpen}
+          onClick={handleToggleAiDrawer}
+        >
+          AI 解释
         </button>
         {onOpenSettings ? (
           <button
@@ -1800,6 +2484,14 @@ export function ReaderPage({
             </button>
             <button
               type="button"
+              disabled={aiBusy}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => handleAskAiFromSelection(selection)}
+            >
+              问 AI
+            </button>
+            <button
+              type="button"
               disabled={annotationBusy}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => void handleCreateHighlight("yellow", true)}
@@ -1844,6 +2536,35 @@ export function ReaderPage({
           }
           onDelete={(highlightId) => void handleDeleteHighlight(highlightId)}
           onCopyPageLink={(highlight) => void handleCopyPageLink(highlight)}
+          onAskAi={(highlight) => void handleAskAiFromHighlight(highlight)}
+        />
+      ) : null}
+
+      {aiOpen ? (
+        <AiDrawer
+          anchor={aiAnchor}
+          thread={aiThread}
+          threads={aiThreads}
+          routeInfo={aiRoute}
+          pendingModel={aiPendingModel}
+          providers={aiProviders}
+          busy={aiBusy}
+          streaming={Boolean(aiStreamingAssistantId)}
+          streamingAssistantId={aiStreamingAssistantId}
+          streamingJobId={aiStreamingJobId}
+          error={aiError ?? aiRouteError}
+          preview={aiPreview}
+          onClose={closeAiDrawer}
+          onNewQuestion={() => void handleNewAiQuestion()}
+          onSelectThread={(threadId) => void handleSelectAiThread(threadId)}
+          onAsk={handleAskAiQuestion}
+          onStop={handleStopAi}
+          onRegenerate={(assistantMessageId) =>
+            void runAiRegenerate(assistantMessageId)
+          }
+          onSwitchModel={handleSwitchAiModel}
+          onOpenSettings={onOpenSettings}
+          onOpenModelSwitcher={() => void refreshAiProviders()}
         />
       ) : null}
 
@@ -1968,6 +2689,13 @@ export function ReaderPage({
             translationStates={translationStates}
             onRetryBlock={handleRetryBlock}
             onToggleBlockExpanded={handleToggleBlockExpanded}
+            onAskAiBlock={(block, pageIndex) =>
+              handleAskAiFromBlock({
+                id: block.id,
+                pageIndex,
+                text: block.text,
+              })
+            }
             highlights={annotations?.highlights ?? []}
             onSelectHighlight={handleSelectHighlight}
             rotation={pageRotation}
@@ -2012,6 +2740,14 @@ export function ReaderPage({
                                 ? "未翻译"
                                 : "已跳过"}
                           </span>
+                          <button
+                            type="button"
+                            className="sidebar-ask-ai"
+                            disabled={aiBusy}
+                            onClick={() => handleAskAiFromBlock(block)}
+                          >
+                            问 AI
+                          </button>
                         </div>
                         <p className="sidebar-source">{block.text}</p>
                         {state?.status === "translated" ? (

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-anchor-threads"
+description = "Enables the ai_anchor_threads command without any pre-configured scope."
+commands.allow = ["ai_anchor_threads"]
+
+[[permission]]
+identifier = "deny-ai-anchor-threads"
+description = "Denies the ai_anchor_threads command without any pre-configured scope."
+commands.deny = ["ai_anchor_threads"]

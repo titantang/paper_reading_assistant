@@ -12,6 +12,7 @@ interface TranslationOverlayProps {
   rotation?: number;
   onRetryBlock?: (blockId: string) => void;
   onToggleExpanded?: (blockId: string) => void;
+  onAskAiBlock?: (block: TextBlock, pageIndex: number) => void;
 }
 
 const LONG_TRANSLATION_CHARS = 140;
@@ -39,6 +40,7 @@ function TranslationBlockOverlay({
   rotation,
   onRetryBlock,
   onToggleExpanded,
+  onAskAiBlock,
 }: {
   block: TextBlock;
   state: BlockTranslationState;
@@ -47,6 +49,7 @@ function TranslationBlockOverlay({
   rotation?: number;
   onRetryBlock?: (blockId: string) => void;
   onToggleExpanded?: (blockId: string) => void;
+  onAskAiBlock?: (block: TextBlock, pageIndex: number) => void;
 }) {
   const box = projectNormalizedRect(block.bbox, pageWidth, pageHeight, rotation ?? 0);
   const left = box.left;
@@ -123,6 +126,18 @@ function TranslationBlockOverlay({
           </button>
         </div>
       ) : null}
+      {onAskAiBlock ? (
+        <button
+          type="button"
+          className="translation-ask-ai"
+          onClick={(event) => {
+            event.stopPropagation();
+            onAskAiBlock(block, block.pageIndex);
+          }}
+        >
+          问 AI
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -141,6 +156,7 @@ export function TranslationOverlay({
   rotation = 0,
   onRetryBlock,
   onToggleExpanded,
+  onAskAiBlock,
 }: TranslationOverlayProps) {
   if (viewMode === "original") {
     return null;
@@ -188,6 +204,7 @@ export function TranslationOverlay({
                 rotation={rotation}
                 onRetryBlock={onRetryBlock}
                 onToggleExpanded={onToggleExpanded}
+                onAskAiBlock={onAskAiBlock}
               />
             ))}
           </div>

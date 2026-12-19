@@ -502,6 +502,93 @@ describe("tauriBackend", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("annotations_redo", { paperId });
   });
 
+  it("invokes allowlisted AI commands and wires the streaming Channel", async () => {
+    const paperId = "0193b1a0-0000-7000-8000-000000000001";
+    const threadId = "0193b1a0-0000-7000-8000-000000000201";
+    invokeMock.mockResolvedValue({ configured: true, providerId: null });
+    await tauriBackend.aiRouteInfo(paperId);
+    expect(invokeMock).toHaveBeenLastCalledWith("ai_route_info", { paperId });
+
+    const anchor = {
+      kind: "selection" as const,
+      pageIndex: 0,
+      quote: "quote",
+      textStart: 0,
+      textEnd: 5,
+    };
+    await tauriBackend.aiAnchorThreads(paperId, anchor);
+    expect(invokeMock).toHaveBeenLastCalledWith("ai_anchor_threads", {
+      paperId,
+      anchor,
+    });
+
+    await tauriBackend.aiThreadDetail(threadId);
+    expect(invokeMock).toHaveBeenLastCalledWith("ai_thread_detail", {
+      threadId,
+    });
+
+    const createThreadRequest = {
+      paperId,
+      anchor,
+      providerId: null,
+      model: null,
+    };
+    await tauriBackend.aiCreateThread(createThreadRequest);
+    expect(invokeMock).toHaveBeenLastCalledWith("ai_create_thread", {
+      request: createThreadRequest,
+    });
+
+    const onAskEvent = vi.fn();
+    const askRequest = {
+      paperId,
+      threadId: null,
+      anchor,
+      question: "请解释",
+      providerId: null,
+      model: null,
+    };
+    await tauriBackend.aiAsk(askRequest, onAskEvent);
+    const [askCommand, askArgs] = invokeMock.mock.calls.at(-1)!;
+    expect(askCommand).toBe("ai_ask");
+    expect(askArgs.request).toEqual(askRequest);
+    const askChannel = askArgs.onEvent as {
+      onmessage: ((event: unknown) => void) | null;
+    };
+    expect(askChannel).toBeInstanceOf(MockChannel);
+    expect(askChannel.onmessage).toBe(onAskEvent);
+
+    const onRegenerateEvent = vi.fn();
+    const regenerateRequest = {
+      paperId,
+      assistantMessageId: "0193b1a0-0000-7000-8000-000000000302",
+    };
+    await tauriBackend.aiRegenerate(regenerateRequest, onRegenerateEvent);
+    const [regenCommand, regenArgs] = invokeMock.mock.calls.at(-1)!;
+    expect(regenCommand).toBe("ai_regenerate");
+    expect(regenArgs.request).toEqual(regenerateRequest);
+    const regenChannel = regenArgs.onEvent as {
+      onmessage: ((event: unknown) => void) | null;
+    };
+    expect(regenChannel).toBeInstanceOf(MockChannel);
+    expect(regenChannel.onmessage).toBe(onRegenerateEvent);
+
+    invokeMock.mockResolvedValue(true);
+    await tauriBackend.aiCancel("0193b1a0-0000-7000-8000-000000000401");
+    expect(invokeMock).toHaveBeenLastCalledWith("ai_cancel", {
+      jobId: "0193b1a0-0000-7000-8000-000000000401",
+    });
+
+    const setModelRequest = {
+      threadId,
+      providerId: "openai",
+      model: "gpt-strong",
+    };
+    await tauriBackend.aiSetThreadModel(setModelRequest);
+    expect(invokeMock).toHaveBeenLastCalledWith("ai_set_thread_model", {
+      request: setModelRequest,
+    });
+  });
+
   it("updates metadata through the allowlisted command", async () => {
     const request = {
       paperId: "0193b1a0-0000-7000-8000-000000000001",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-create-thread"
+description = "Enables the ai_create_thread command without any pre-configured scope."
+commands.allow = ["ai_create_thread"]
+
+[[permission]]
+identifier = "deny-ai-create-thread"
+description = "Denies the ai_create_thread command without any pre-configured scope."
+commands.deny = ["ai_create_thread"]

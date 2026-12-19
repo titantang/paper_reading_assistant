@@ -19,6 +19,18 @@ import type {
   SetHighlightNoteRequest,
   UpdateHighlightColorRequest,
 } from "../features/reader/annotations/types";
+import type {
+  AiAnchorInput,
+  AiAnchorThreads,
+  AiAskRequest,
+  AiCreateThreadRequest,
+  AiEvent,
+  AiRegenerateRequest,
+  AiRouteInfo,
+  AiRunResult,
+  AiSetThreadModelRequest,
+  AiThreadDetail,
+} from "../features/reader/ai/types";
 import type { DocumentTextModel } from "../features/reader/text/types";
 import type {
   CachedPageTranslations,
@@ -119,6 +131,23 @@ export interface Backend {
   ): Promise<AnnotationSnapshot>;
   annotationsUndo(paperId: string): Promise<AnnotationSnapshot>;
   annotationsRedo(paperId: string): Promise<AnnotationSnapshot>;
+  aiRouteInfo(paperId: string): Promise<AiRouteInfo>;
+  aiAnchorThreads(
+    paperId: string,
+    anchor: AiAnchorInput,
+  ): Promise<AiAnchorThreads>;
+  aiThreadDetail(threadId: string): Promise<AiThreadDetail>;
+  aiCreateThread(request: AiCreateThreadRequest): Promise<AiThreadDetail>;
+  aiAsk(
+    request: AiAskRequest,
+    onEvent: (event: AiEvent) => void,
+  ): Promise<AiRunResult>;
+  aiRegenerate(
+    request: AiRegenerateRequest,
+    onEvent: (event: AiEvent) => void,
+  ): Promise<AiRunResult>;
+  aiCancel(jobId: string): Promise<boolean>;
+  aiSetThreadModel(request: AiSetThreadModelRequest): Promise<AiThreadDetail>;
 }
 
 export const tauriBackend: Backend = {
@@ -229,4 +258,27 @@ export const tauriBackend: Backend = {
     invoke<AnnotationSnapshot>("annotations_undo", { paperId }),
   annotationsRedo: (paperId) =>
     invoke<AnnotationSnapshot>("annotations_redo", { paperId }),
+  aiRouteInfo: (paperId) => invoke<AiRouteInfo>("ai_route_info", { paperId }),
+  aiAnchorThreads: (paperId, anchor) =>
+    invoke<AiAnchorThreads>("ai_anchor_threads", { paperId, anchor }),
+  aiThreadDetail: (threadId) =>
+    invoke<AiThreadDetail>("ai_thread_detail", { threadId }),
+  aiCreateThread: (request) =>
+    invoke<AiThreadDetail>("ai_create_thread", { request }),
+  aiAsk: (request, onEvent) => {
+    const channel = new Channel<AiEvent>();
+    channel.onmessage = onEvent;
+    return invoke<AiRunResult>("ai_ask", { request, onEvent: channel });
+  },
+  aiRegenerate: (request, onEvent) => {
+    const channel = new Channel<AiEvent>();
+    channel.onmessage = onEvent;
+    return invoke<AiRunResult>("ai_regenerate", {
+      request,
+      onEvent: channel,
+    });
+  },
+  aiCancel: (jobId) => invoke<boolean>("ai_cancel", { jobId }),
+  aiSetThreadModel: (request) =>
+    invoke<AiThreadDetail>("ai_set_thread_model", { request }),
 };
