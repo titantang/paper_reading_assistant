@@ -8,6 +8,14 @@ A local macOS tool for reading academic PDFs with immersive translation, highlig
 An imported PDF document with a stable identity, metadata, and reading state in the local library.
 _Avoid_: Document, file
 
+**Library**:
+The app-managed local collection of imported **Papers** and their copied PDF files.
+_Avoid_: Vault, folder
+
+**Reading Progress**:
+The saved reading position and view state of a **Paper**.
+_Avoid_: Bookmark, scroll position
+
 **Text Block**:
 A paragraph-level, reading-order unit extracted from one PDF page, with a stable identity, kind, position, and confidence; it is the unit of translation, overlay positioning, and annotation anchoring.
 _Avoid_: Paragraph, segment, chunk
@@ -35,6 +43,10 @@ _Avoid_: Marker, bookmark
 **Highlight Note**:
 The user's own Markdown note attached to a single **Highlight**; at most one per **Highlight**.
 _Avoid_: Comment, annotation note
+
+**Orphaned Highlight**:
+A **Highlight** whose anchor can no longer be matched to source text after its **Paper**'s PDF file is replaced.
+_Avoid_: Broken highlight, deleted highlight
 
 **AI Excerpt**:
 A saved AI explanation explicitly attached to a **Highlight**, **Selection**, or page, recording its question, answer, provider/model, and time; distinct from chat history.
