@@ -5,7 +5,7 @@ A local macOS tool for reading academic PDFs with immersive translation, highlig
 ## Language
 
 **Paper**:
-An imported PDF document with a stable identity, metadata, and reading state in the local library.
+An imported PDF document with a stable identity, metadata, and reading state in the local **Library**.
 _Avoid_: Document, file
 
 **Library**:
@@ -49,11 +49,11 @@ A **Highlight** whose anchor can no longer be matched to source text after its *
 _Avoid_: Broken highlight, deleted highlight
 
 **AI Excerpt**:
-A saved AI explanation explicitly attached to a **Highlight**, **Selection**, or page, recording its question, answer, provider/model, and time; distinct from chat history.
+A saved AI explanation explicitly attached to a **Highlight**, **Selection**, **Text Block**, page, or **Paper**, recording its question, answer, provider/model, and time; distinct from chat history.
 _Avoid_: AI note, explanation
 
 **AI Thread**:
-A persisted conversation within one **Paper**, anchored to a single **Highlight**, Selection, Text Block, page, or the **Paper** itself, containing questions and AI answers; separate from any **AI Excerpts** saved from it.
+A persisted conversation within one **Paper**, anchored to a single **Highlight**, **Selection**, **Text Block**, page, or the **Paper** itself, containing questions and AI answers; separate from any **AI Excerpts** saved from it.
 _Avoid_: Chat, session, conversation history
 
 **Paper Note**:
