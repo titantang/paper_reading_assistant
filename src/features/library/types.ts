@@ -1,3 +1,5 @@
+export type { AppErrorEnvelope } from "../../lib/errors";
+
 export interface PaperSummary {
   id: string;
   title: string;
@@ -17,14 +19,4 @@ export interface PaperSummary {
 
 export interface LibraryState {
   papers: PaperSummary[];
-}
-
-export interface AppErrorEnvelope {
-  kind: string;
-  message: string;
-  retryable?: boolean;
-  retryAfterSec?: number;
-  provider?: string;
-  field?: string;
-  action?: string;
 }

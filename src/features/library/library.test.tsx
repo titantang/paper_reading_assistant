@@ -2,10 +2,11 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import type { Backend } from "../../lib/backend";
+import { makeBackend } from "../../test/backendFixtures";
 import { useLibraryStore } from "./libraryStore";
 
 function backendWith(listLibrary: Backend["listLibrary"]): Backend {
-  return { listLibrary };
+  return makeBackend({ listLibrary });
 }
 
 describe("Library startup", () => {

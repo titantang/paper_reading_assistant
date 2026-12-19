@@ -8,6 +8,17 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "allow-library-list",
-    "allow-job-cancel"
+    "allow-job-cancel",
+    "allow-providers-snapshot",
+    "allow-provider-save-config",
+    "allow-provider-save-key",
+    "allow-provider-delete-key",
+    "allow-provider-delete",
+    "allow-provider-test-connection",
+    "allow-provider-refresh-models",
+    "allow-provider-ollama-probe",
+    "allow-settings-set-task-default",
+    "allow-settings-privacy-acknowledge",
+    "allow-settings-privacy-revoke"
   ]
 }

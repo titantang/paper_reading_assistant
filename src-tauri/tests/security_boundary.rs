@@ -97,6 +97,17 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "dialog:allow-save",
             "allow-library-list",
             "allow-job-cancel",
+            "allow-providers-snapshot",
+            "allow-provider-save-config",
+            "allow-provider-save-key",
+            "allow-provider-delete-key",
+            "allow-provider-delete",
+            "allow-provider-test-connection",
+            "allow-provider-refresh-models",
+            "allow-provider-ollama-probe",
+            "allow-settings-set-task-default",
+            "allow-settings-privacy-acknowledge",
+            "allow-settings-privacy-revoke",
         ]
     );
     let forbidden = [
@@ -149,11 +160,33 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(cargo_toml.contains("tauri = "));
 
     let build_rs = std::fs::read_to_string(manifest_dir().join("build.rs")).unwrap();
+    let lib_rs = std::fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
     assert!(build_rs.contains("tauri_build::AppManifest::new().commands("));
     assert!(build_rs.contains("\"library_list\""));
     assert!(build_rs.contains("\"job_cancel\""));
+    for command in [
+        "providers_snapshot",
+        "provider_save_config",
+        "provider_save_key",
+        "provider_delete_key",
+        "provider_delete",
+        "provider_test_connection",
+        "provider_refresh_models",
+        "provider_ollama_probe",
+        "settings_set_task_default",
+        "settings_privacy_acknowledge",
+        "settings_privacy_revoke",
+    ] {
+        assert!(
+            build_rs.contains(&format!("\"{command}\"")),
+            "missing allowlisted command {command}"
+        );
+        assert!(
+            lib_rs.contains(&format!("commands::providers::{command}")),
+            "missing invoke handler {command}"
+        );
+    }
 
-    let lib_rs = std::fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
     assert_eq!(lib_rs.matches(".plugin(").count(), 2);
     assert!(lib_rs.contains("tauri_plugin_dialog::init()"));
     assert!(lib_rs.contains("logging::log_plugin()"));

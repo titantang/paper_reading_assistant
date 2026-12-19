@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-providers-snapshot"
+description = "Enables the providers_snapshot command without any pre-configured scope."
+commands.allow = ["providers_snapshot"]
+
+[[permission]]
+identifier = "deny-providers-snapshot"
+description = "Denies the providers_snapshot command without any pre-configured scope."
+commands.deny = ["providers_snapshot"]

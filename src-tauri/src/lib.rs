@@ -11,6 +11,7 @@ pub mod logging;
 pub mod obsidian;
 pub mod platform;
 pub mod providers;
+pub mod settings;
 pub mod state;
 
 use crate::error::AppError;
@@ -48,6 +49,17 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::library::library_list,
             commands::jobs::job_cancel,
+            commands::providers::providers_snapshot,
+            commands::providers::provider_save_config,
+            commands::providers::provider_save_key,
+            commands::providers::provider_delete_key,
+            commands::providers::provider_delete,
+            commands::providers::provider_test_connection,
+            commands::providers::provider_refresh_models,
+            commands::providers::provider_ollama_probe,
+            commands::providers::settings_set_task_default,
+            commands::providers::settings_privacy_acknowledge,
+            commands::providers::settings_privacy_revoke,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

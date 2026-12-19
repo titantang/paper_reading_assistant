@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-provider-refresh-models"
+description = "Enables the provider_refresh_models command without any pre-configured scope."
+commands.allow = ["provider_refresh_models"]
+
+[[permission]]
+identifier = "deny-provider-refresh-models"
+description = "Denies the provider_refresh_models command without any pre-configured scope."
+commands.deny = ["provider_refresh_models"]
