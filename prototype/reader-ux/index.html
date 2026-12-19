@@ -1,0 +1,1264 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway UI exploration for ticket 06 (Reader, translation & AI panel UX).
+  Three structurally different variants of the reader experience, switchable via ?variant=A|B|C
+  or the floating switcher (← / → keys).
+
+  Run:
+    python3 -m http.server 4173 --directory prototype/reader-ux
+    open http://localhost:4173/
+
+  Variants:
+    A — Overlay Desk: PDF page + in-place bilingual blocks + right AI drawer + floating toolbar
+    B — Split Workspace: icon rail + PDF pane + translation/annotation feed + AI overlay column
+    C — Focus Column: reflowed bilingual reading sheet + margin notes + AI slide-over sheet
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PROTOTYPE · Paper Reading Assistant — Reader UX</title>
+<style>
+  :root {
+    --ink: #1c1917;
+    --muted: #78716c;
+    --line: #e5e0d8;
+    --paper: #fffdf8;
+    --desk: #e9e4da;
+    --accent: #b45309;
+    --accent-2: #d97706;
+    --sync: #15803d;
+    --err: #b91c1c;
+    --blue: #2563eb;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --serif: "Iowan Old Style", Georgia, "Times New Roman", "Songti SC", serif;
+    --shadow: 0 18px 50px rgba(41, 37, 36, .18);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    color: var(--ink);
+    background: var(--desk);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  input, textarea { font: inherit; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* ── shared atoms ───────────────────────────────────────────── */
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .sync-pill { background: #ecfdf3; color: var(--sync); border: 1px solid #bbf7d0; }
+  .sync-pill.saving { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+  .sync-pill.error { background: #fef2f2; color: var(--err); border-color: #fecaca; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .mode-seg {
+    display: inline-flex; padding: 3px; border-radius: 10px;
+    background: #f1ede4; border: 1px solid #e2dcd1;
+  }
+  .mode-seg button {
+    border: 0; background: transparent; padding: 5px 12px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 600; color: #6b665d;
+  }
+  .mode-seg button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line);
+    background: #fff; font-size: 12.5px; font-weight: 600;
+  }
+  .btn:hover { background: #faf7f0; }
+  .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .btn.primary:hover { background: #292524; }
+  .btn.ghost { border-color: transparent; background: transparent; }
+  .btn.small { height: 26px; padding: 0 9px; font-size: 11.5px; border-radius: 7px; }
+  .icon-btn {
+    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 9px; border: 0; background: transparent; font-size: 15px;
+  }
+  .icon-btn:hover { background: rgba(28,25,23,.07); }
+
+  .state-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10.5px; font-weight: 700; letter-spacing: .01em;
+    padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+  }
+  .state-badge.loading { background: #eff6ff; color: #1d4ed8; }
+  .state-badge.queued { background: #f5f5f4; color: #57534e; }
+  .state-badge.error { background: #fef2f2; color: var(--err); }
+  .state-badge.skipped { background: #f5f5f4; color: #78716c; }
+  .state-badge.translated { background: #f0fdf4; color: #15803d; }
+  .spinner {
+    width: 9px; height: 9px; border-radius: 50%;
+    border: 1.5px solid currentColor; border-top-color: transparent;
+    display: inline-block; animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .shimmer {
+    height: 10px; border-radius: 6px; margin: 7px 0;
+    background: linear-gradient(90deg, #ece8df 20%, #f8f5ee 40%, #ece8df 60%);
+    background-size: 220% 100%; animation: shimmer 1.4s infinite linear;
+  }
+  @keyframes shimmer { to { background-position: -220% 0; } }
+
+  .hl-yellow { background: linear-gradient(transparent 58%, rgba(253, 224, 71, .65) 58%); }
+  .hl-green  { background: linear-gradient(transparent 58%, rgba(134, 239, 172, .6) 58%); }
+  .hl-blue   { background: linear-gradient(transparent 58%, rgba(147, 197, 253, .6) 58%); }
+  .hl-pink   { background: linear-gradient(transparent 58%, rgba(249, 168, 212, .6) 58%); }
+  .hl-purple { background: linear-gradient(transparent 58%, rgba(196, 181, 253, .62) 58%); }
+
+  /* ── switcher (prototype chrome, never part of the app design) ── */
+  .proto-switcher {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    z-index: 9000; display: flex; align-items: center; gap: 4px;
+    background: #111827; color: #f9fafb; border: 1px solid #374151;
+    border-radius: 999px; padding: 5px 6px; box-shadow: 0 14px 40px rgba(0,0,0,.35);
+    font-size: 12.5px; user-select: none;
+  }
+  .proto-switcher button {
+    width: 30px; height: 30px; border-radius: 50%; border: 0; background: transparent; color: #e5e7eb;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 15px;
+  }
+  .proto-switcher button:hover { background: #1f2937; }
+  .proto-switcher .label { min-width: 238px; text-align: center; padding: 0 4px; font-weight: 600; letter-spacing: .01em; }
+  .proto-switcher .tag { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #fbbf24; margin-right: 6px; font-weight: 800; }
+
+  /* ── popovers / overlays ─────────────────────────────────────── */
+  #overlays { position: relative; z-index: 8000; }
+  .sel-pop {
+    position: fixed; z-index: 8100; width: 320px;
+    background: #1c1917; color: #fafaf9; border-radius: 12px; padding: 10px;
+    box-shadow: 0 16px 44px rgba(0,0,0,.34); font-size: 12px;
+  }
+  .sel-pop .sel-quote {
+    font-family: var(--serif); font-size: 11.5px; line-height: 1.45; color: #d6d3d1;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    margin-bottom: 8px;
+  }
+  .sel-pop .sel-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .sel-dot {
+    width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); padding: 0;
+  }
+  .sel-dot.yellow { background: #facc15; } .sel-dot.green { background: #4ade80; }
+  .sel-dot.blue { background: #60a5fa; } .sel-dot.pink { background: #f472b6; }
+  .sel-dot.purple { background: #a78bfa; }
+  .sel-divider { width: 1px; height: 18px; background: #44403c; margin: 0 2px; }
+  .sel-pop .sel-act {
+    border: 1px solid #44403c; background: #292524; color: #fafaf9;
+    border-radius: 7px; padding: 4px 8px; font-size: 11.5px; font-weight: 600;
+  }
+  .sel-pop .sel-act:hover { background: #44403c; }
+  .sel-pop .sel-zh {
+    margin-top: 8px; padding: 8px 9px; background: #292524; border-radius: 8px;
+    line-height: 1.5; border-left: 2px solid #fbbf24;
+  }
+  .sel-pop input.note-input {
+    margin-top: 8px; width: 100%; height: 32px; border-radius: 8px; border: 1px solid #44403c;
+    background: #292524; color: #fff; padding: 0 9px; font-size: 12px; outline: none;
+  }
+  .sel-pop .note-row { display: flex; gap: 6px; margin-top: 6px; }
+
+  .sync-pop {
+    position: fixed; z-index: 8200; width: 318px; background: #fff; border: 1px solid var(--line);
+    border-radius: 12px; box-shadow: var(--shadow); padding: 14px; font-size: 12px; color: #44403c;
+  }
+  .sync-pop h4 { margin: 0 0 8px; font-size: 12.5px; color: var(--ink); }
+  .sync-pop .kv { display: grid; grid-template-columns: 64px 1fr; gap: 5px 8px; line-height: 1.45; }
+  .sync-pop .kv span:first-child { color: var(--muted); }
+  .sync-pop code { font-size: 11px; background: #f5f5f4; padding: 1px 4px; border-radius: 4px; word-break: break-all; }
+  .sync-pop .row { display: flex; gap: 8px; margin-top: 12px; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 8300; background: rgba(28,25,23,.48);
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+    backdrop-filter: blur(3px);
+  }
+  .lib-modal {
+    width: min(660px, 100%); background: #fffdf8; border-radius: 18px;
+    box-shadow: var(--shadow); border: 1px solid #ded8cd; overflow: hidden;
+  }
+  .lib-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+  .lib-head h2 { margin: 0; font-size: 15px; }
+  .lib-body { padding: 18px; display: grid; gap: 16px; }
+  .dropzone {
+    border: 1.5px dashed #c8bfb0; border-radius: 14px; background: #faf7f0;
+    padding: 26px 18px; text-align: center; display: grid; gap: 8px; place-items: center;
+  }
+  .dropzone .dz-icon { font-size: 28px; }
+  .dropzone .dz-title { font-weight: 700; font-size: 14px; }
+  .dropzone .dz-sub { font-size: 12px; color: var(--muted); }
+  .recent-title { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+  .recent-list { display: grid; gap: 8px; }
+  .recent-item {
+    display: flex; align-items: center; gap: 11px; padding: 10px; border-radius: 11px;
+    border: 1px solid var(--line); background: #fff; text-align: left; width: 100%;
+  }
+  .recent-item:hover { border-color: #c8bfb0; background: #fdfbf6; }
+  .recent-thumb {
+    width: 32px; height: 42px; border-radius: 5px; background: #f3efe6; border: 1px solid #e0d9cd;
+    display: grid; place-items: center; font-size: 13px; flex: none;
+  }
+  .recent-item .ri-title { font-weight: 650; font-size: 12.5px; }
+  .recent-item .ri-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .recent-item .ri-right { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%);
+    background: #1c1917; color: #fff; padding: 9px 15px; border-radius: 999px;
+    z-index: 8500; font-size: 12.5px; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    animation: toastIn .18s ease-out;
+  }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 6px); } }
+
+  /* ── AI panel content (shared data, different shells per variant) ── */
+  .ai-head {
+    display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line);
+  }
+  .ai-head .ai-title { font-weight: 750; font-size: 13.5px; }
+  .ai-head .model-chip { font-size: 10.5px; color: #57534e; background: #f5f5f4; border: 1px solid var(--line); padding: 2px 7px; border-radius: 999px; }
+  .ai-head .spacer { flex: 1; }
+  .ai-messages { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .ai-empty { color: var(--muted); font-size: 12.5px; line-height: 1.6; padding: 10px 2px; }
+  .ai-sugg { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  .ai-sugg button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 10px; font-size: 11.5px; color: #44403c; }
+  .ai-sugg button:hover { background: #faf7f0; }
+  .ai-msg { font-size: 12.5px; line-height: 1.62; }
+  .ai-msg .q {
+    background: #f5f1e8; border-left: 2px solid #b45309; padding: 8px 10px; border-radius: 0 8px 8px 0;
+    color: #44403c; margin-bottom: 8px; font-size: 12px;
+  }
+  .ai-msg.user .bubble { background: #1c1917; color: #fff; padding: 8px 11px; border-radius: 11px 11px 3px 11px; display: inline-block; }
+  .ai-msg.assistant .bubble { background: #fff; border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; white-space: pre-wrap; color: #292524; }
+  .ai-msg .ai-actions { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .ai-input-row {
+    border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; align-items: center; background: #fffdf8;
+  }
+  .ai-input-row input {
+    flex: 1; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: #fff;
+    padding: 0 10px; font-size: 12.5px; outline: none;
+  }
+  .ai-input-row input:focus { border-color: #b45309; }
+
+  /* ══════════════════════════════════════════════════════════════
+     VARIANT A — Overlay Desk
+     ══════════════════════════════════════════════════════════════ */
+  .va { height: 100vh; display: flex; flex-direction: column; background: var(--desk); overflow: hidden; }
+  .va-top {
+    height: 54px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 14px;
+    background: rgba(255,253,248,.92); border-bottom: 1px solid #dbd4c7; backdrop-filter: blur(10px);
+  }
+  .va-doc { min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .va-doc .va-doc-title { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+  .va-top .spacer { flex: 1; }
+  .va-body { flex: 1; display: flex; min-height: 0; }
+  .va-desk { flex: 1; overflow: auto; padding: 28px 28px 90px; min-width: 0; }
+  .va-page-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .va-page-label { font-size: 11px; color: #8a8175; letter-spacing: .03em; }
+  .va-page {
+    width: 840px; max-width: 100%; background: var(--paper); border-radius: 3px;
+    box-shadow: 0 2px 5px rgba(0,0,0,.1), 0 24px 60px rgba(60,50,35,.18);
+    padding: 46px 54px 54px; font-family: var(--serif); color: #1f1b16;
+  }
+  .va-page h1 { font-size: 25px; line-height: 1.18; margin: 0 0 10px; font-weight: 700; text-align: center; letter-spacing: -.01em; }
+  .va-authors { text-align: center; font-size: 11.5px; color: #57534e; margin-bottom: 4px; }
+  .va-venue { text-align: center; font-size: 10px; color: #8a8175; margin-bottom: 22px; letter-spacing: .03em; }
+  .va-block { position: relative; border-radius: 4px; padding: 2px 0; cursor: text; }
+  .va-block:hover { outline: 1px dashed #d6cbbb; outline-offset: 4px; }
+  .va-block .va-src { font-size: 12px; line-height: 1.56; text-align: justify; color: #2b2620; }
+  .va-block.is-title .va-src { font-size: 23px; line-height: 1.2; font-weight: 700; text-align: center; }
+  .va-block.is-abstract .va-src { font-size: 11px; line-height: 1.5; padding: 0 18px; color: #3a342d; }
+  .va-block.is-abstract { padding-bottom: 14px; border-bottom: 1px solid #e7e1d5; margin-bottom: 16px; }
+  .va-block.is-heading .va-src { font-size: 13px; font-weight: 700; margin: 6px 0 2px; }
+  .va-block.is-eq .va-src { font-family: var(--serif); font-style: italic; text-align: center; font-size: 12px; padding: 10px 0; background: #faf7f0; border-radius: 6px; }
+  .va-block.is-caption .va-src { font-size: 10.5px; line-height: 1.45; color: #4b443c; }
+  .va-block.is-footnote .va-src { font-size: 9.5px; line-height: 1.45; color: #6b645b; border-top: 1px solid #e7e1d5; padding-top: 8px; margin-top: 12px; }
+  .va-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; align-items: start; }
+  .va-col { display: flex; flex-direction: column; gap: 11px; }
+  .va-fig {
+    border: 1px solid #e3dcd0; border-radius: 6px; padding: 12px; background: #fcfaf4; margin-bottom: 8px;
+  }
+  .va-fig .chart { height: 92px; display: flex; align-items: flex-end; gap: 9px; padding: 6px 10px 0; border-left: 1px solid #b8ae9e; border-bottom: 1px solid #b8ae9e; }
+  .va-fig .bar { flex: 1; background: #d8d0c2; border-radius: 3px 3px 0 0; }
+  .va-fig .bar.hot { background: #dc2626; }
+  .va-trans {
+    margin-top: 5px; border-left: 2px solid #d97706; background: #fff9ec;
+    padding: 6px 9px 7px; border-radius: 0 6px 6px 0;
+    font-family: var(--sans); font-size: calc(11.5px * var(--font-scale, 1)); line-height: 1.62; color: #3f3a33;
+  }
+  .va-block.mode-translated .va-src { display: none; }
+  .va-block.mode-translated .va-trans { background: #fff; border: 1px solid #eadfce; border-left: 2px solid #d97706; font-size: calc(12.5px * var(--font-scale, 1)); }
+  .va-trans .trans-meta { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-bottom: 3px; font-size: 10px; color: #8a8175; }
+  .va-trans .trans-clip.clippable:not(.expanded) { max-height: 74px; overflow: hidden; position: relative; }
+  .va-trans .trans-clip.expanded { max-height: none; }
+  .va-trans .trans-clip.clippable:not(.expanded)::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 26px;
+    background: linear-gradient(transparent, #fff9ec);
+  }
+  .va-block.mode-translated .trans-clip.clippable:not(.expanded)::after { background: linear-gradient(transparent, #fff); }
+  .va-trans-actions { display: flex; justify-content: flex-end; margin-top: 3px; }
+  .va-trans-actions button { border: 0; background: transparent; color: #b45309; font-size: 10.5px; font-weight: 700; padding: 1px 3px; }
+  .va-loading { padding: 2px 0 3px; }
+  .va-error, .va-skipped, .va-queued {
+    margin-top: 5px; border-radius: 6px; padding: 6px 9px; font-family: var(--sans);
+    font-size: 11px; line-height: 1.4; display: flex; align-items: center; gap: 7px;
+  }
+  .va-error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+  .va-error button { margin-left: auto; border: 1px solid #fca5a5; background: #fff; color: #991b1b; border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 700; }
+  .va-skipped { background: #f7f5f1; color: #78716c; border: 1px dashed #d6d0c6; justify-content: center; }
+  .va-queued { background: #faf7f0; color: #78716c; border: 1px solid #e7e1d5; }
+  .va-note {
+    margin-top: 5px; font-family: var(--sans); font-size: 11px; line-height: 1.45; color: #78350f;
+    background: #fef3c7; border: 1px solid #fde68a; border-radius: 6px; padding: 5px 8px;
+  }
+  .va-block.hl { border-radius: 4px; box-shadow: inset 3px 0 0 #f59e0b; padding-left: 8px; background: rgba(253, 230, 138, .16); }
+  .va-block.hl-green { box-shadow: inset 3px 0 0 #22c55e; background: rgba(134, 239, 172, .14); }
+  .va-block.hl-blue { box-shadow: inset 3px 0 0 #3b82f6; background: rgba(147, 197, 253, .14); }
+  .va-block.hl-pink { box-shadow: inset 3px 0 0 #ec4899; background: rgba(249, 168, 212, .14); }
+  .va-block.hl-purple { box-shadow: inset 3px 0 0 #8b5cf6; background: rgba(196, 181, 253, .14); }
+  .va-ai {
+    width: 372px; flex: none; background: #fffdf8; border-left: 1px solid #dbd4c7;
+    display: flex; flex-direction: column; min-height: 0; box-shadow: -12px 0 30px rgba(60,50,35,.06);
+  }
+  .va-ai.closed { display: none; }
+
+  /* ══════════════════════════════════════════════════════════════
+     VARIANT B — Split Workspace
+     ══════════════════════════════════════════════════════════════ */
+  .vb { height: 100vh; display: grid; grid-template-columns: 54px minmax(0, 1fr) 440px; background: #f3f0ea; overflow: hidden; }
+  .vb-rail {
+    background: #201d19; color: #d6d3d1; display: flex; flex-direction: column; align-items: center;
+    padding: 10px 0; gap: 4px;
+  }
+  .vb-rail .rail-logo { width: 30px; height: 30px; border-radius: 9px; background: #b45309; color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 13px; margin-bottom: 10px; }
+  .vb-rail button.rail-btn {
+    width: 36px; height: 36px; border-radius: 10px; border: 0; background: transparent; color: #a8a29e;
+    display: grid; place-items: center; font-size: 15px; position: relative;
+  }
+  .vb-rail button.rail-btn:hover { background: rgba(255,255,255,.09); color: #fff; }
+  .vb-rail button.rail-btn.active { background: rgba(255,255,255,.14); color: #fff; }
+  .vb-rail .rail-spacer { flex: 1; }
+  .vb-rail .rail-sync { width: 9px; height: 9px; border-radius: 50%; background: #4ade80; margin-bottom: 14px; box-shadow: 0 0 0 3px rgba(74,222,128,.18); }
+  .vb-pdf-pane { overflow: auto; padding: 22px 24px 90px; background: #e7e2d8; min-width: 0; }
+  .vb-pdf-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 11.5px; color: #6b645b; }
+  .vb-pdf-head .vb-zoom { margin-left: auto; display: inline-flex; gap: 4px; }
+  .vb-page {
+    width: 620px; max-width: 100%; margin: 0 auto; background: var(--paper); padding: 34px 38px 40px;
+    box-shadow: 0 14px 40px rgba(60,50,35,.17); border-radius: 2px; font-family: var(--serif);
+  }
+  .vb-page h1 { font-size: 19px; line-height: 1.2; text-align: center; margin: 0 0 8px; }
+  .vb-page .vb-authors { text-align: center; font-size: 10px; color: #6b645b; margin-bottom: 18px; }
+  .vb-page .vb-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .vb-pblock { cursor: text; border-radius: 3px; padding: 2px 3px; margin-bottom: 7px; transition: background .12s; }
+  .vb-pblock:hover { background: #faf6ee; }
+  .vb-pblock.active { outline: 2px solid #f59e0b; outline-offset: 2px; background: #fffbeb; }
+  .vb-pblock .src { font-size: 10.5px; line-height: 1.5; color: #2b2620; text-align: justify; }
+  .vb-pblock.is-title .src { font-size: 18px; font-weight: 700; text-align: center; }
+  .vb-pblock.is-title { grid-column: 1 / -1; order: -2; }
+  .vb-pblock.is-abstract { grid-column: 1 / -1; padding: 0 12px 12px; border-bottom: 1px solid #e7e1d5; margin-bottom: 12px; }
+  .vb-pblock.is-abstract .src { font-size: 10px; color: #3f3a33; }
+  .vb-pblock.is-eq .src { font-style: italic; text-align: center; background: #faf7f0; padding: 8px; border-radius: 5px; font-size: 10.5px; }
+  .vb-pblock.hl { box-shadow: inset 3px 0 0 #f59e0b; background: rgba(253, 230, 138, .22); }
+  .vb-pblock.hl-green { box-shadow: inset 3px 0 0 #22c55e; background: rgba(134, 239, 172, .2); }
+  .vb-pblock.hl-blue { box-shadow: inset 3px 0 0 #3b82f6; background: rgba(147, 197, 253, .2); }
+  .vb-pblock.hl-pink { box-shadow: inset 3px 0 0 #ec4899; background: rgba(249, 168, 212, .2); }
+  .vb-pblock.hl-purple { box-shadow: inset 3px 0 0 #8b5cf6; background: rgba(196, 181, 253, .2); }
+  .vb-pblock .vb-mini-state { display: inline-flex; margin-top: 3px; font-family: var(--sans); }
+  .vb-workspace { background: #fffdf8; border-left: 1px solid #ddd6ca; display: flex; flex-direction: column; min-height: 0; position: relative; }
+  .vb-ws-top { padding: 14px 16px 11px; border-bottom: 1px solid var(--line); display: grid; gap: 9px; }
+  .vb-ws-top .ws-title-row { display: flex; align-items: center; gap: 8px; }
+  .vb-ws-top .ws-title { font-size: 13px; font-weight: 750; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vb-ws-top .ws-sub { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
+  .vb-ws-top .ws-sub .provider { background: #f5f1e8; border: 1px solid #e7e1d5; padding: 1px 6px; border-radius: 999px; font-size: 10px; color: #57534e; }
+  .vb-feed { flex: 1; overflow: auto; padding: 14px 14px 90px; display: flex; flex-direction: column; gap: 9px; }
+  .vb-card {
+    border: 1px solid var(--line); border-radius: 11px; background: #fff; padding: 10px 11px;
+    cursor: pointer; transition: border-color .12s, box-shadow .12s;
+  }
+  .vb-card:hover { border-color: #cdbfa9; }
+  .vb-card.active { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,.16); }
+  .vb-card .vc-meta { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); margin-bottom: 5px; }
+  .vb-card .vc-meta .vc-id { font-weight: 800; letter-spacing: .04em; color: #a8a29e; }
+  .vb-card .vc-meta .vc-right { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+  .vb-card .vc-src { font-family: var(--serif); font-size: 11px; line-height: 1.45; color: #6b645b; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 7px; }
+  .vb-card .vc-zh { font-size: calc(12.5px * var(--font-scale, 1)); line-height: 1.62; color: #292524; white-space: pre-wrap; }
+  .vb-card.overflowing .vc-zh { max-height: 76px; overflow: hidden; position: relative; }
+  .vb-card .vc-expand { margin-top: 4px; border: 0; background: transparent; color: var(--accent); font-size: 11px; font-weight: 700; padding: 0; }
+  .vb-card .vc-note { margin-top: 7px; background: #fef3c7; border: 1px solid #fde68a; border-radius: 7px; padding: 5px 8px; font-size: 11px; color: #78350f; line-height: 1.45; }
+  .vb-card .vc-actions { display: flex; gap: 5px; margin-top: 8px; }
+  .vb-card .vc-actions button { border: 1px solid var(--line); background: #fffdf8; border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600; color: #57534e; }
+  .vb-card .vc-actions button:hover { background: #f5f1e8; }
+  .vb-card.state-skipped-card { background: #faf8f4; }
+  .vb-loading-lines { padding: 2px 0; }
+  .vb-error-box { font-size: 11.5px; color: #991b1b; display: flex; align-items: center; gap: 7px; }
+  .vb-error-box button { margin-left: auto; border: 1px solid #fca5a5; background: #fff; color: #991b1b; border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 700; }
+  .vb-ai-col {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 370px; max-width: 86%;
+    background: #fffdf8; border-left: 1px solid #ddd6ca; box-shadow: -18px 0 46px rgba(60,50,35,.18);
+    display: flex; flex-direction: column; z-index: 20;
+  }
+  .vb-ai-col.closed { display: none; }
+  .vb-ws-foot { padding: 8px 14px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+
+  /* ══════════════════════════════════════════════════════════════
+     VARIANT C — Focus Column
+     ══════════════════════════════════════════════════════════════ */
+  .vc { height: 100vh; display: flex; flex-direction: column; background: #f6f2e9; overflow: hidden; }
+  .vc-top {
+    height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 18px;
+    border-bottom: 1px solid #e3dccf; background: #fbf8f1;
+  }
+  .vc-top .vc-title { font-size: 12px; font-weight: 700; color: #57534e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+  .vc-top .spacer { flex: 1; }
+  .vc-scroll { flex: 1; overflow: auto; padding: 38px 24px 110px; }
+  .vc-sheet { max-width: 1080px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 720px) 300px; gap: 42px; align-items: start; }
+  .vc-article { min-width: 0; }
+  .vc-article h1 { font-family: var(--serif); font-size: 34px; line-height: 1.16; letter-spacing: -.015em; margin: 0 0 12px; }
+  .vc-byline { font-size: 12.5px; color: #78716c; margin-bottom: 4px; }
+  .vc-venue { font-size: 11.5px; color: #a8a29e; margin-bottom: 26px; }
+  .vc-block { position: relative; margin-bottom: 22px; padding: 4px 6px 4px 2px; border-radius: 6px; cursor: text; }
+  .vc-block:hover { background: rgba(255,255,255,.5); }
+  .vc-block .vc-src {
+    font-family: var(--serif); font-size: 16.5px; line-height: 1.68; color: #292524; text-align: left;
+  }
+  .vc-block.is-title { display: none; }
+  .vc-block.is-title .vc-src { display: none; }
+  .vc-block.is-abstract .vc-src { font-size: 15.5px; color: #44403c; padding-left: 16px; border-left: 3px solid #d6cbbb; }
+  .vc-block.is-heading { margin-top: 30px; margin-bottom: 14px; }
+  .vc-block.is-heading .vc-src { font-family: var(--sans); font-size: 14px; font-weight: 800; letter-spacing: .02em; }
+  .vc-block.is-eq .vc-src { font-family: var(--serif); font-style: italic; text-align: center; font-size: 15px; background: #fff; border: 1px solid #e7e1d5; border-radius: 10px; padding: 14px; }
+  .vc-block.is-caption .vc-src { font-size: 12.5px; color: #57534e; line-height: 1.55; }
+  .vc-block.is-footnote .vc-src { font-size: 11.5px; color: #78716c; border-top: 1px solid #e3dccf; padding-top: 12px; }
+  .vc-trans {
+    margin-top: 9px; padding: 9px 12px 10px; border-left: 2px solid #d97706; background: rgba(255, 249, 236, .8);
+    border-radius: 0 9px 9px 0; font-size: calc(14.5px * var(--font-scale, 1)); line-height: 1.78; color: #3f3a33;
+  }
+  .vc-block.mode-translated .vc-src { display: none; }
+  .vc-block.mode-original .vc-trans { display: none; }
+  .vc-trans .vc-trans-meta { font-size: 10px; color: #a8a29e; margin-bottom: 3px; display: flex; justify-content: flex-end; }
+  .vc-note-inline { margin-top: 8px; font-size: 12.5px; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 9px; padding: 7px 10px; display: none; }
+  .vc-inline-state { margin-top: 8px; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+  .vc-inline-state.error { color: #991b1b; background: #fef2f2; border: 1px solid #fecaca; padding: 7px 10px; border-radius: 9px; }
+  .vc-inline-state.error button { margin-left: auto; border: 1px solid #fca5a5; background: #fff; color: #991b1b; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 700; }
+  .vc-inline-state.skipped { background: #f1ede4; border: 1px dashed #d6d0c6; padding: 7px 10px; border-radius: 9px; justify-content: center; }
+  .vc-block.hl .vc-src { background: linear-gradient(transparent 60%, rgba(253, 224, 71, .6) 60%); box-shadow: inset 3px 0 0 #f59e0b; padding-left: 8px; }
+  .vc-block.hl-green .vc-src { background: linear-gradient(transparent 60%, rgba(134, 239, 172, .55) 60%); box-shadow: inset 3px 0 0 #22c55e; padding-left: 8px; }
+  .vc-block.hl-blue .vc-src { background: linear-gradient(transparent 60%, rgba(147, 197, 253, .55) 60%); box-shadow: inset 3px 0 0 #3b82f6; padding-left: 8px; }
+  .vc-block.hl-pink .vc-src { background: linear-gradient(transparent 60%, rgba(249, 168, 212, .55) 60%); box-shadow: inset 3px 0 0 #ec4899; padding-left: 8px; }
+  .vc-block.hl-purple .vc-src { background: linear-gradient(transparent 60%, rgba(196, 181, 253, .58) 60%); box-shadow: inset 3px 0 0 #8b5cf6; padding-left: 8px; }
+  .vc-gutter { position: sticky; top: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 58px; }
+  .vc-gutter-label { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #a8a29e; }
+  .vc-margin-note {
+    background: #fffdf6; border: 1px solid #fde68a; border-left: 3px solid #f59e0b; border-radius: 0 10px 10px 0;
+    padding: 10px 11px; font-size: 12px; line-height: 1.55; color: #57534e; box-shadow: 0 6px 18px rgba(120,90,30,.06);
+  }
+  .vc-margin-note .mn-page { font-size: 10px; font-weight: 700; color: #b45309; margin-bottom: 3px; }
+  .vc-margin-empty { font-size: 12px; color: #a8a29e; line-height: 1.6; border-left: 1px dashed #d6d0c6; padding-left: 12px; }
+  .vc-ai-sheet {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 92vw; z-index: 40;
+    background: #fffdf8; border-left: 1px solid #ddd6ca; box-shadow: -22px 0 60px rgba(60,50,35,.2);
+    display: flex; flex-direction: column;
+  }
+  .vc-ai-sheet.closed { display: none; }
+  .vc-ai-backdrop { position: fixed; inset: 0; z-index: 39; background: rgba(28,25,23,.16); }
+  .vc-ai-backdrop.closed { display: none; }
+
+  @media (max-width: 1050px) {
+    .va-ai { width: 320px; }
+    .vb { grid-template-columns: 54px minmax(0, 1fr) 360px; }
+    .vc-sheet { grid-template-columns: minmax(0, 1fr); }
+    .vc-gutter { position: static; padding-top: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="overlays"></div>
+<div id="switcher-root"></div>
+
+<script>
+/* ══════════════════════════════════════════════════════════════════
+   PROTOTYPE STATE — in-memory only, no persistence
+   ══════════════════════════════════════════════════════════════════ */
+const PAPER = {
+  title: "Sparse Mixture Routing for Efficient Document Understanding",
+  authors: "Maya Chen · Daniel Ortiz · Priya Raman",
+  venue: "Preprint · arXiv:2612.04127 · Document Intelligence Lab"
+};
+
+const INITIAL_BLOCKS = [
+  { id: "title", kind: "title", label: "标题", state: "translated",
+    src: PAPER.title,
+    zh: "面向高效文档理解的稀疏混合路由" },
+  { id: "abstract", kind: "abstract", label: "摘要", state: "translated",
+    src: "We introduce Sparse Mixture Routing (SMR), a lightweight routing layer that activates only a small subset of document experts per token. Across six benchmarks, SMR matches dense baselines while reducing inference FLOPs by 41% and memory traffic by 28%. Ablations show that routing entropy is a strong predictor of downstream accuracy.",
+    zh: "我们提出稀疏混合路由（SMR）——一种轻量路由层，每个 token 仅激活少量文档专家。在六个基准上，SMR 达到与稠密基线相当的效果，同时将推理 FLOPs 降低 41%、内存流量降低 28%。消融实验表明，路由熵是下游准确率的强预测指标。" },
+  { id: "intro1", kind: "paragraph", label: "正文", state: "translated",
+    src: "Academic papers are long, dense, and full of domain-specific notation. Reading them efficiently requires both rapid triage and careful attention to method details. In this work we ask whether a single routing layer can serve paragraphs, tables, and equations without task-specific heads.",
+    zh: "学术论文篇幅长、信息密集，且充满领域特定记号。高效阅读既需要快速筛选，也需要对方法细节保持专注。本文探讨单个路由层能否同时服务段落、表格与公式，而无需任务专用头。" },
+  { id: "intro2", kind: "paragraph", label: "正文", state: "translated", overflow: true,
+    src: "Our approach starts from a simple observation: most tokens in a scientific document are predictable from local context, while a small fraction of tokens carry the majority of the semantic load. By assigning experts sparsely, we can devote capacity to equations, citations, and named entities. The router is trained end-to-end with a load-balancing penalty and requires no additional supervision beyond the language-modeling objective. We evaluate on six public benchmarks spanning classification, question answering, and summarization.",
+    zh: "我们的方法源于一个简单观察：科学文档中的大多数 token 可由局部上下文预测，而少数 token 承载了大部分语义负载。通过稀疏地分配专家，我们可以把容量集中到公式、引用与命名实体上。路由器以负载均衡惩罚项端到端训练，无需语言建模目标之外的额外监督。我们在涵盖分类、问答与摘要的六个公开基准上评估，在参数量匹配的稠密基线之上观察到一致收益，尤其在低资源评测设置以及注意力开销占主导的长上下文输入中更为明显。" },
+  { id: "methodHeading", kind: "heading", label: "小标题", state: "translated",
+    src: "3. Method", zh: "3. 方法" },
+  { id: "method1", kind: "paragraph", label: "正文", state: "loading",
+    src: "3.1 Sparse routing. Let x_i denote the hidden state at position i and let E = {e_1, ..., e_n} be the set of document experts. A gating network g(x_i) produces scores over experts; only the top-k experts are evaluated, weighted by renormalized gate probabilities.",
+    zh: "3.1 稀疏路由。令 x_i 表示位置 i 的隐状态，E = {e_1, ..., e_n} 为文档专家集合。门控网络 g(x_i) 在专家上产生分数；仅计算 top-k 个专家，并以重新归一化的门控概率加权。" },
+  { id: "equation", kind: "equation", label: "公式", state: "skipped",
+    src: "g(x) = softmax(W_g x + b_g),   y = Σ_{j∈TopK(g(x))} g_j(x) · e_j(x)",
+    zh: "", skippedReason: "公式块 · 已跳过翻译，避免破坏记号" },
+  { id: "method2", kind: "paragraph", label: "正文", state: "error",
+    src: "The router uses a load-balancing loss to prevent expert collapse. We found that a temperature of 0.8 stabilizes training early and avoids routing to a single expert.",
+    zh: "路由器使用负载均衡损失来防止专家坍缩。我们发现温度系数 0.8 能在训练早期稳定收敛，并避免所有 token 都路由到单一专家。",
+    error: "429 请求过于频繁（已自动退避 1 次）" },
+  { id: "figure", kind: "caption", label: "图注", state: "translated",
+    src: "Figure 1: FLOPs vs. accuracy across six benchmarks. SMR (red) dominates the dense frontier.",
+    zh: "图 1：六个基准上的 FLOPs 与准确率对比。SMR（红）在稠密基线上方占据帕累托前沿。" },
+  { id: "footnote", kind: "footnote", label: "脚注", state: "queued",
+    src: "* Work done while at the Document Intelligence Lab. Code and checkpoints will be released upon publication.",
+    zh: "* 本工作完成于文档智能实验室。代码与检查点将于论文发表后公开。" }
+];
+
+function getVariantFromURL() {
+  const q = new URLSearchParams(location.search).get("variant");
+  if (["A", "B", "C"].includes(q)) return q;
+  const h = (location.hash || "").replace("#", "").toUpperCase();
+  if (["A", "B", "C"].includes(h)) return h;
+  return "A";
+}
+
+const state = {
+  variant: getVariantFromURL(),
+  mode: "bilingual",          // original | bilingual | translated
+  fontScale: 1,
+  aiOpen: false,
+  aiDraft: "",
+  aiMessages: [],
+  aiStreaming: false,
+  libraryOpen: false,
+  syncOpen: false,
+  sync: "synced",             // synced | saving
+  selection: null,            // { blockId, x, y, quote, zh, showZh?, noteDraft? }
+  activeBlock: null,
+  expanded: {},
+  highlighted: {},            // blockId -> color key
+  notes: {},                  // blockId -> note text
+  toast: null,
+  blocks: INITIAL_BLOCKS.map(b => ({ ...b }))
+};
+
+let syncTimer = null;
+let toastTimer = null;
+let streamTimer = null;
+
+/* ── helpers ─────────────────────────────────────────────────── */
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const blockById = (id) => state.blocks.find(b => b.id === id);
+const syncText = () => state.sync === "saving" ? "保存中…" : "已同步 Obsidian · 刚刚";
+const hlClass = (b) => state.highlighted[b.id] ? ` hl ${state.highlighted[b.id] === "yellow" ? "" : "hl-" + state.highlighted[b.id]}` : "";
+
+function toast(msg) {
+  state.toast = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { state.toast = null; render(); }, 1900);
+  render();
+}
+
+function touchSync(message) {
+  state.sync = "saving";
+  clearTimeout(syncTimer);
+  render();
+  syncTimer = setTimeout(() => {
+    state.sync = "synced";
+    render();
+    if (message) toast(message);
+  }, 850);
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  state.selection = null;
+  render();
+}
+
+function translatePage() {
+  const changed = state.blocks.filter(b => b.state === "queued" || b.state === "error");
+  if (!changed.length) { toast("本页已全部翻译完成"); return; }
+  changed.forEach(b => { b.state = "loading"; });
+  render();
+  setTimeout(() => {
+    changed.forEach(b => { if (b.state === "loading") b.state = "translated"; });
+    render();
+    toast("本页翻译完成 · 已缓存 4 个段落");
+  }, 1200);
+}
+
+function retryBlock(id) {
+  const b = blockById(id);
+  if (!b) return;
+  b.state = "loading";
+  render();
+  setTimeout(() => { b.state = "translated"; render(); toast("段落重译完成"); }, 800);
+}
+
+function selectBlock(id, x, y) {
+  const b = blockById(id);
+  if (!b) return;
+  state.selection = {
+    blockId: id,
+    x, y,
+    quote: b.src.length > 110 ? b.src.slice(0, 110) + "…" : b.src,
+    zh: b.zh || "",
+    showZh: false,
+    noteDraft: false
+  };
+  render();
+}
+
+function showSelectionFor(id) {
+  const el = document.querySelector(`[data-select="${id}"]`);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const x = Math.max(24, Math.min(window.innerWidth - 344, r.left + Math.min(r.width * 0.45, 220)));
+  const y = Math.max(24, Math.min(window.innerHeight - 220, r.top + 28));
+  selectBlock(id, x, y);
+}
+
+function applyHighlight(color) {
+  if (!state.selection) return;
+  const id = state.selection.blockId;
+  state.highlighted[id] = color;
+  state.selection = null;
+  touchSync("已高亮并写入 Obsidian 笔记");
+}
+
+function saveNoteFromSelection() {
+  const input = document.querySelector("#sel-note-input");
+  const text = (input ? input.value : "").trim();
+  if (!state.selection) return;
+  const id = state.selection.blockId;
+  if (text) state.notes[id] = text;
+  state.selection = null;
+  touchSync(text ? "笔记已附加到高亮" : "已关闭");
+}
+
+function buildAnswer(quote) {
+  return `这段话的核心意思可以拆成三层：\n\n1. 它先给出一个反直觉的观察——文档中大多数 token 的预测难度很低，真正需要模型容量的是少数公式、引用与命名实体。\n2. 因此作者用一个稀疏门控只激活 top-k 专家，把计算预算集中到高信息密度的 token 上。\n3. 为了避免路由坍缩，训练时加入负载均衡损失，并配合温度系数 0.8 让早期训练更稳定。\n\n结合你选中的内容：「${quote.slice(0, 62)}${quote.length > 62 ? "…" : ""}」\n如果你需要，我可以继续解释它与 Mixture-of-Experts 的区别。`;
+}
+
+function askAI(question, quote) {
+  state.aiOpen = true;
+  state.selection = null;
+  state.aiMessages.push({ role: "user", text: question, quote: quote || "" });
+  const answer = buildAnswer(quote || question);
+  const msg = { role: "assistant", text: "", streaming: true, saved: false };
+  state.aiMessages.push(msg);
+  state.aiStreaming = true;
+  render();
+  clearInterval(streamTimer);
+  let i = 0;
+  streamTimer = setInterval(() => {
+    i += 3;
+    msg.text = answer.slice(0, i);
+    if (i >= answer.length) {
+      msg.streaming = false;
+      msg.text = answer;
+      state.aiStreaming = false;
+      clearInterval(streamTimer);
+    }
+    render();
+  }, 22);
+}
+
+function submitAI() {
+  const input = document.querySelector("#ai-input");
+  const text = (input ? input.value : state.aiDraft).trim();
+  if (!text) return;
+  state.aiDraft = "";
+  askAI(text, "");
+}
+
+function saveAnswer(idx) {
+  const msg = state.aiMessages[idx];
+  if (!msg || msg.saved) return;
+  msg.saved = true;
+  touchSync("AI 解释已保存为 Obsidian 摘录");
+}
+
+/* ── AI panel markup (shared across shells) ────────────────────── */
+function renderAIContent() {
+  const msgs = state.aiMessages.map((m, i) => {
+    if (m.role === "user") {
+      return `<div class="ai-msg user">
+        ${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ""}
+        <div><span class="bubble">${esc(m.text)}</span></div>
+      </div>`;
+    }
+    return `<div class="ai-msg assistant">
+      <div class="bubble">${esc(m.text)}${m.streaming ? `<span style="opacity:.45">▍</span>` : ""}</div>
+      ${!m.streaming ? `<div class="ai-actions">
+        <button class="btn small" data-action="${m.saved ? "noop" : "save-answer"}" data-index="${i}">${m.saved ? "已保存到 Obsidian ✓" : "保存到 Obsidian"}</button>
+        <button class="btn small ghost" data-action="noop">定位 p. 1</button>
+      </div>` : ""}
+    </div>`;
+  }).join("");
+
+  return `
+    <div class="ai-head">
+      <span class="ai-title">✦ AI 解释</span>
+      <span class="model-chip">OpenAI · gpt-4.1</span>
+      <span class="spacer"></span>
+      <button class="icon-btn" data-action="close-ai" title="关闭">✕</button>
+    </div>
+    <div class="ai-messages">
+      ${msgs || `<div class="ai-empty">
+        选中正文里的任意段落，然后点击「问 AI」；或者直接在这里提问。上下文只会发送选中文字、所在段落与论文元数据。
+        <div class="ai-sugg">
+          <button data-action="suggest" data-q="用三句话解释这篇论文的方法">用三句话解释方法</button>
+          <button data-action="suggest" data-q="这篇论文的局限性是什么？">论文局限性</button>
+        </div>
+      </div>`}
+    </div>
+    <div class="ai-input-row">
+      <input id="ai-input" placeholder="就这篇论文继续提问…" value="${esc(state.aiDraft)}" />
+      <button class="btn primary" data-action="send-ai">发送</button>
+    </div>`;
+}
+
+/* ── selection popup ───────────────────────────────────────────── */
+function renderSelectionPopup() {
+  const s = state.selection;
+  if (!s) return "";
+  const left = Math.max(12, Math.min(window.innerWidth - 332, s.x - 150));
+  const top = s.y > window.innerHeight - 290 ? Math.max(12, s.y - 210) : s.y + 12;
+  return `<div class="sel-pop" id="selection-popup" style="left:${left}px; top:${top}px">
+    <div class="sel-quote">“${esc(s.quote)}”</div>
+    <div class="sel-row">
+      <button class="sel-dot yellow" data-action="highlight" data-color="yellow" title="黄色高亮"></button>
+      <button class="sel-dot green" data-action="highlight" data-color="green" title="绿色高亮"></button>
+      <button class="sel-dot blue" data-action="highlight" data-color="blue" title="蓝色高亮"></button>
+      <button class="sel-dot pink" data-action="highlight" data-color="pink" title="粉色高亮"></button>
+      <button class="sel-dot purple" data-action="highlight" data-color="purple" title="紫色高亮"></button>
+      <span class="sel-divider"></span>
+      <button class="sel-act" data-action="sel-translate">翻译</button>
+      <button class="sel-act" data-action="ask-ai-selection">问 AI</button>
+      <button class="sel-act" data-action="note-toggle">笔记</button>
+    </div>
+    ${s.showZh ? `<div class="sel-zh">${esc(s.zh || "（此块未翻译）")}</div>` : ""}
+    ${s.noteDraft ? `<input id="sel-note-input" class="note-input" placeholder="给这段高亮写一条笔记…" />
+      <div class="note-row">
+        <button class="sel-act" data-action="note-save">保存笔记</button>
+        <button class="sel-act" data-action="note-cancel">取消</button>
+      </div>` : ""}
+  </div>`;
+}
+
+/* ── sync popover ──────────────────────────────────────────────── */
+function renderSyncPopover() {
+  if (!state.syncOpen) return "";
+  return `<div class="sync-pop" style="right:18px; top:56px;">
+    <h4>Obsidian 同步</h4>
+    <div class="kv">
+      <span>Vault</span><span><code>titan</code> (iCloud)</span>
+      <span>文件夹</span><span><code>3.Resources/Papers</code></span>
+      <span>笔记</span><span><code>2026 - Sparse Mixture Routing.md</code></span>
+      <span>状态</span><span>${state.sync === "saving" ? "正在写入（debounce 1.2s）…" : "已保存 · 刚刚 · 无冲突"}</span>
+      <span>PDF</span><span><code>attachments/papers/sparse-mixture-routing.pdf</code></span>
+    </div>
+    <div class="row">
+      <button class="btn small" data-action="noop">在 Obsidian 中打开 ↗</button>
+      <button class="btn small ghost" data-action="close-sync">关闭</button>
+    </div>
+  </div>`;
+}
+
+/* ── library / import modal ────────────────────────────────────── */
+function renderLibraryModal() {
+  if (!state.libraryOpen) return "";
+  return `<div class="modal-backdrop" data-action="close-library-backdrop">
+    <div class="lib-modal" role="dialog" aria-label="导入 PDF">
+      <div class="lib-head">
+        <h2>导入 PDF 开始阅读</h2>
+        <button class="icon-btn" data-action="close-library">✕</button>
+      </div>
+      <div class="lib-body">
+        <div class="dropzone">
+          <div class="dz-icon">⇪</div>
+          <div class="dz-title">把论文 PDF 拖到这里</div>
+          <div class="dz-sub">文件会复制到本机文库 · 高亮与缓存在本地 SQLite · 所有 AI 调用使用你配置的 Provider</div>
+          <button class="btn primary" data-action="import-pdf" style="margin-top:6px">选择 PDF 文件…</button>
+        </div>
+        <div>
+          <div class="recent-title">最近阅读</div>
+          <div class="recent-list" style="margin-top:8px">
+            <button class="recent-item" data-action="open-paper">
+              <span class="recent-thumb">PDF</span>
+              <span>
+                <div class="ri-title">${PAPER.title}</div>
+                <div class="ri-meta">${PAPER.authors} · ${PAPER.venue}</div>
+              </span>
+              <span class="ri-right">已读 3 / 8 页<br>● 已同步</span>
+            </button>
+            <button class="recent-item" data-action="import-pdf">
+              <span class="recent-thumb">＋</span>
+              <span>
+                <div class="ri-title">导入另一篇论文</div>
+                <div class="ri-meta">原型示意 · 点击模拟选择 PDF 文件</div>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ── variant A: Overlay Desk ───────────────────────────────────── */
+function blockATranslation(b) {
+  if (b.state === "skipped") {
+    return `<div class="va-skipped">${esc(b.skippedReason || "已跳过翻译")}</div>`;
+  }
+  if (b.state === "queued") {
+    return `<div class="va-queued">排队等待翻译…</div>`;
+  }
+  if (b.state === "loading") {
+    return `<div class="va-loading">
+      <div class="shimmer" style="width:94%"></div>
+      <div class="shimmer" style="width:78%"></div>
+      <div class="shimmer" style="width:86%"></div>
+    </div>`;
+  }
+  if (b.state === "error") {
+    return `<div class="va-error">⚠ ${esc(b.error)} <button data-action="retry-block" data-id="${b.id}">重试</button></div>`;
+  }
+  const expanded = !!state.expanded[b.id];
+  const clip = b.overflow && !expanded;
+  return `<div class="va-trans">
+    <div class="trans-meta"><span class="state-badge translated">译</span></div>
+    <div class="trans-clip ${b.overflow ? "clippable" : ""} ${expanded ? "expanded" : ""}">${esc(b.zh)}</div>
+    ${b.overflow ? `<div class="va-trans-actions"><button data-action="expand-block" data-id="${b.id}">${expanded ? "收起译文 ▴" : "展开全部译文 ▾"}</button></div>` : ""}
+  </div>`;
+}
+
+function renderVariantA() {
+  const modeCls = state.mode === "original" ? "mode-original" : state.mode === "translated" ? "mode-translated" : "mode-bilingual";
+  const showTrans = state.mode !== "original";
+  const card = (b) => {
+    const cls = b.kind === "title" ? "is-title" : b.kind === "abstract" ? "is-abstract" : b.kind === "heading" ? "is-heading" : b.kind === "equation" ? "is-eq" : b.kind === "caption" ? "is-caption" : b.kind === "footnote" ? "is-footnote" : "";
+    return `<div class="va-block ${cls} ${modeCls}${hlClass(b)}" data-select="${b.id}">
+      <div class="va-src">${esc(b.src)}</div>
+      ${showTrans ? blockATranslation(b) : ""}
+      ${state.notes[b.id] ? `<div class="va-note">✎ ${esc(state.notes[b.id])}</div>` : ""}
+    </div>`;
+  };
+  // two mock columns: left column (intro + method + equation), right column (figure + method2 + footnote)
+  const leftIds = ["intro1", "intro2", "methodHeading", "method1", "equation"];
+  const rightIds = ["method2", "figure", "footnote"];
+  const byId = (id) => blockById(id);
+
+  return `<div class="va" style="--font-scale:${state.fontScale}">
+    <div class="va-top">
+      <button class="btn" data-action="open-library">▤ 文库</button>
+      <div class="va-doc">
+        <span class="va-doc-title">${PAPER.title}</span>
+        <button class="sync-pill ${state.sync === "saving" ? "saving" : ""}" data-action="sync-popover" title="同步状态">
+          <span class="dot"></span>${state.sync === "saving" ? "保存中…" : "已同步"}
+        </button>
+      </div>
+      <span class="spacer"></span>
+      <div class="mode-seg" aria-label="翻译视图切换">
+        <button class="${state.mode === "original" ? "on" : ""}" data-action="mode" data-mode="original">原文</button>
+        <button class="${state.mode === "bilingual" ? "on" : ""}" data-action="mode" data-mode="bilingual">双语</button>
+        <button class="${state.mode === "translated" ? "on" : ""}" data-action="mode" data-mode="translated">译文</button>
+      </div>
+      <button class="btn small" data-action="font-dec" title="缩小译文">A−</button>
+      <button class="btn small" data-action="font-inc" title="放大译文">A＋</button>
+      <button class="btn primary" data-action="translate-page">翻译本页</button>
+      <button class="btn" data-action="toggle-ai">✦ AI</button>
+    </div>
+    <div class="va-body">
+      <div class="va-desk">
+        <div class="va-page-wrap">
+          <div class="va-page-label">第 1 页 / 共 8 页 · 双击段落或选中文字查看操作栏</div>
+          <div class="va-page">
+            <div data-select="title">${card(byId("title"))}</div>
+            <div class="va-authors">${PAPER.authors}</div>
+            <div class="va-venue">${PAPER.venue}</div>
+            ${card(byId("abstract"))}
+            <div class="va-cols">
+              <div class="va-col">
+                ${leftIds.map(id => card(byId(id))).join("")}
+              </div>
+              <div class="va-col">
+                <div class="va-fig" aria-hidden="true">
+                  <div class="chart">
+                    <div class="bar" style="height:34%"></div>
+                    <div class="bar" style="height:52%"></div>
+                    <div class="bar" style="height:44%"></div>
+                    <div class="bar hot" style="height:74%"></div>
+                    <div class="bar" style="height:61%"></div>
+                    <div class="bar hot" style="height:88%"></div>
+                  </div>
+                </div>
+                ${rightIds.map(id => card(byId(id))).join("")}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="va-ai ${state.aiOpen ? "" : "closed"}">${renderAIContent()}</aside>
+    </div>
+  </div>`;
+}
+
+/* ── variant B: Split Workspace ────────────────────────────────── */
+function renderVariantB() {
+  const showTrans = state.mode !== "original";
+  const leftPdfBlock = (b) => {
+    const cls = b.kind === "title" ? "is-title" : b.kind === "abstract" ? "is-abstract" : b.kind === "equation" ? "is-eq" : "";
+    return `<div class="vb-pblock ${cls}${state.activeBlock === b.id ? " active" : ""}${hlClass(b)}" data-select="${b.id}">
+      <div class="src">${esc(b.src)}</div>
+    </div>`;
+  };
+  const byId = (id) => blockById(id);
+  const pdfOrder = ["title", "abstract", "intro1", "intro2", "methodHeading", "method1", "equation", "method2", "figure", "footnote"];
+  const feed = state.blocks.map((b, i) => {
+    const active = state.activeBlock === b.id;
+    let body = "";
+    if (b.state === "skipped") {
+      body = `<div class="state-badge skipped">已跳过 · ${esc(b.skippedReason || "非文本块")}</div>`;
+    } else if (b.state === "queued") {
+      body = `<div style="font-size:11.5px;color:#78716c">排队等待翻译…</div>`;
+    } else if (b.state === "loading") {
+      body = `<div class="vb-loading-lines"><div class="shimmer" style="width:92%"></div><div class="shimmer" style="width:72%"></div></div>`;
+    } else if (b.state === "error") {
+      body = `<div class="vb-error-box">⚠ ${esc(b.error)} <button data-action="retry-block" data-id="${b.id}">重试</button></div>`;
+    } else {
+      const expanded = !!state.expanded[b.id];
+      body = `<div class="vc-zh">${esc(b.zh)}</div>
+        ${b.overflow ? `<button class="vc-expand" data-action="expand-block" data-id="${b.id}">${expanded ? "收起译文 ▴" : "展开全文并回退到译文栏 ▾"}</button>` : ""}`;
+    }
+    return `<div class="vb-card ${active ? "active" : ""} ${b.state === "skipped" ? "state-skipped-card" : ""} ${b.overflow && !state.expanded[b.id] && b.state === "translated" ? "overflowing" : ""}" data-action="focus-block" data-id="${b.id}" data-select="${b.id}">
+      <div class="vc-meta">
+        <span class="vc-id">P1 · ¶${String(i + 1).padStart(2, "0")}</span>
+        <span>${esc(b.label)}</span>
+        <span class="vc-right">${b.state === "translated" ? `<span class="state-badge translated">译</span>` : b.state === "loading" ? `<span class="state-badge loading"><span class="spinner"></span>翻译中</span>` : b.state === "error" ? `<span class="state-badge error">失败</span>` : b.state === "queued" ? `<span class="state-badge queued">排队</span>` : `<span class="state-badge skipped">跳过</span>`}</span>
+      </div>
+      ${state.mode !== "translated" ? `<div class="vc-src">${esc(b.src)}</div>` : ""}
+      ${showTrans ? body : `<div style="font-size:11.5px;color:#a8a29e">原文模式 · 切换为双语或译文查看翻译</div>`}
+      ${state.notes[b.id] ? `<div class="vc-note">✎ ${esc(state.notes[b.id])}</div>` : ""}
+      <div class="vc-actions">
+        <button data-action="block-ask-ai" data-id="${b.id}">✦ 问 AI</button>
+        <button data-action="block-copy-link" data-id="${b.id}">🔗 复制页码链接</button>
+        <button data-action="block-note" data-id="${b.id}">✎ 记笔记</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  return `<div class="vb" style="--font-scale:${state.fontScale}">
+    <nav class="vb-rail" aria-label="主导航">
+      <div class="rail-logo">P</div>
+      <button class="rail-btn" data-action="open-library" title="文库">▤</button>
+      <button class="rail-btn active" title="阅读 / 翻译">文</button>
+      <button class="rail-btn" title="高亮与笔记">✎</button>
+      <button class="rail-btn" data-action="toggle-ai" title="AI 解释">✦</button>
+      <span class="rail-spacer"></span>
+      <div class="rail-sync" title="Obsidian 已同步"></div>
+      <button class="rail-btn" data-action="sync-popover" title="同步详情">⚙</button>
+    </nav>
+    <section class="vb-pdf-pane">
+      <div class="vb-pdf-head">
+        <span>第 1 页 / 共 8 页</span>
+        <span>·</span>
+        <span>点击左侧段落可与右侧译文流联动</span>
+        <span class="vb-zoom">
+          <button class="btn small" data-action="font-dec">A−</button>
+          <button class="btn small" data-action="font-inc">A＋</button>
+        </span>
+      </div>
+      <div class="vb-page">
+        <div class="vb-cols">
+          ${pdfOrder.map(id => leftPdfBlock(byId(id))).join("")}
+          <div class="vb-authors" style="grid-column:1/-1; order:-1">${PAPER.authors} · ${PAPER.venue}</div>
+        </div>
+      </div>
+    </section>
+    <section class="vb-workspace">
+      <div class="vb-ws-top">
+        <div class="ws-title-row">
+          <span class="ws-title">译文与标注</span>
+          <button class="sync-pill ${state.sync === "saving" ? "saving" : ""}" data-action="sync-popover"><span class="dot"></span>${state.sync === "saving" ? "保存中…" : "已同步"}</button>
+        </div>
+        <div class="ws-sub">
+          <div class="mode-seg">
+            <button class="${state.mode === "original" ? "on" : ""}" data-action="mode" data-mode="original">原文</button>
+            <button class="${state.mode === "bilingual" ? "on" : ""}" data-action="mode" data-mode="bilingual">双语</button>
+            <button class="${state.mode === "translated" ? "on" : ""}" data-action="mode" data-mode="translated">译文</button>
+          </div>
+          <span class="provider">OpenAI · gpt-4.1-mini</span>
+          <span style="margin-left:auto"></span>
+          <button class="btn small primary" data-action="translate-page">翻译本页</button>
+        </div>
+      </div>
+      <div class="vb-feed">
+        ${feed}
+      </div>
+      <div class="vb-ws-foot">
+        <span>规则：双语 / 译文只切换视图，不重复触发翻译</span>
+        <span style="margin-left:auto">显示：${state.mode === "original" ? "原文" : state.mode === "bilingual" ? "原文 + 译文" : "仅译文"}</span>
+      </div>
+      <aside class="vb-ai-col ${state.aiOpen ? "" : "closed"}">${renderAIContent()}</aside>
+    </section>
+  </div>`;
+}
+
+/* ── variant C: Focus Column ───────────────────────────────────── */
+function renderVariantC() {
+  const showTrans = state.mode !== "original";
+  const noteCards = Object.entries(state.notes).map(([id, note]) => {
+    const b = blockById(id);
+    return `<div class="vc-margin-note">
+      <div class="mn-page">P.1 · ${esc(b ? b.label : "笔记")}</div>
+      <div>${esc(note)}</div>
+    </div>`;
+  }).join("");
+
+  const blocks = state.blocks.filter(b => b.kind !== "title").map((b) => {
+    const cls = b.kind === "abstract" ? "is-abstract" : b.kind === "heading" ? "is-heading" : b.kind === "equation" ? "is-eq" : b.kind === "caption" ? "is-caption" : b.kind === "footnote" ? "is-footnote" : "";
+    let trans = "";
+    if (showTrans && b.kind !== "equation") {
+      if (b.state === "skipped") {
+        trans = `<div class="vc-inline-state skipped">公式块 · 已跳过翻译，保留原记号</div>`;
+      } else if (b.state === "queued") {
+        trans = `<div class="vc-inline-state">排队等待翻译…</div>`;
+      } else if (b.state === "loading") {
+        trans = `<div class="vc-loading-lines"><div class="shimmer" style="width:92%"></div><div class="shimmer" style="width:74%"></div></div>`;
+      } else if (b.state === "error") {
+        trans = `<div class="vc-inline-state error">⚠ ${esc(b.error)} <button data-action="retry-block" data-id="${b.id}">重试</button></div>`;
+      } else {
+        trans = `<div class="vc-trans"><div class="vc-trans-meta">SMR · 逐段翻译</div>${esc(b.zh)}</div>`;
+      }
+    } else if (showTrans && b.kind === "equation") {
+      trans = `<div class="vc-inline-state skipped">公式块 · 已跳过翻译</div>`;
+    }
+    return `<div class="vc-block ${cls} mode-${state.mode}${hlClass(b)}" data-select="${b.id}">
+      <div class="vc-src">${esc(b.src)}</div>
+      ${trans}
+      ${state.notes[b.id] ? `<div class="vc-note-inline" style="display:block">✎ ${esc(state.notes[b.id])}</div>` : ""}
+    </div>`;
+  }).join("");
+
+  return `<div class="vc" style="--font-scale:${state.fontScale}">
+    <header class="vc-top">
+      <button class="btn small" data-action="open-library">← 文库</button>
+      <span class="vc-title">${PAPER.title}</span>
+      <span class="spacer"></span>
+      <div class="mode-seg">
+        <button class="${state.mode === "original" ? "on" : ""}" data-action="mode" data-mode="original">原文</button>
+        <button class="${state.mode === "bilingual" ? "on" : ""}" data-action="mode" data-mode="bilingual">双语</button>
+        <button class="${state.mode === "translated" ? "on" : ""}" data-action="mode" data-mode="translated">译文</button>
+      </div>
+      <button class="btn small" data-action="font-dec">A−</button>
+      <button class="btn small" data-action="font-inc">A＋</button>
+      <button class="btn small primary" data-action="translate-page">翻译本页</button>
+      <button class="sync-pill ${state.sync === "saving" ? "saving" : ""}" data-action="sync-popover"><span class="dot"></span>${state.sync === "saving" ? "保存中…" : "已同步"}</button>
+      <button class="btn" data-action="toggle-ai">✦ 问 AI</button>
+    </header>
+    <div class="vc-scroll">
+      <div class="vc-sheet">
+        <article class="vc-article">
+          <h1>${PAPER.title}</h1>
+          <div class="vc-byline">${PAPER.authors}</div>
+          <div class="vc-venue">${PAPER.venue}</div>
+          ${blocks}
+        </article>
+        <aside class="vc-gutter">
+          <div class="vc-gutter-label">我的笔记 · 页边</div>
+          ${noteCards || `<div class="vc-margin-empty">高亮任意段落后写一条笔记，它会出现在这里，并同步到 Obsidian 笔记的对应页码下。<br><br>本视图中译文自动重排，没有溢出遮挡问题。</div>`}
+          <div class="vc-margin-note" style="border-left-color:#0ea5e9; background:#f0f9ff; border-color:#bae6fd;">
+            <div class="mn-page" style="color:#0369a1">Obsidian</div>
+            <div><code>3.Resources/Papers/2026 - Sparse Mixture Routing.md</code><br><span style="color:#a8a29e;font-size:11px">高亮与笔记实时写入 · 页面链接指向 vault 内 PDF</span></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <div class="vc-ai-backdrop ${state.aiOpen ? "" : "closed"}" data-action="close-ai"></div>
+    <aside class="vc-ai-sheet ${state.aiOpen ? "" : "closed"}">${renderAIContent()}</aside>
+  </div>`;
+}
+
+/* ── switcher ──────────────────────────────────────────────────── */
+const VARIANT_NAMES = {
+  A: "Overlay Desk · 页内覆盖",
+  B: "Split Workspace · 双栏工作台",
+  C: "Focus Column · 沉浸阅读栏"
+};
+
+function renderSwitcher() {
+  const root = $("#switcher-root");
+  root.innerHTML = `<div class="proto-switcher" role="group" aria-label="Prototype variant switcher">
+    <button data-action="variant-prev" title="上一个变体 (←)">‹</button>
+    <div class="label"><span class="tag">Prototype</span>${state.variant} — ${VARIANT_NAMES[state.variant]}</div>
+    <button data-action="variant-next" title="下一个变体 (→)">›</button>
+  </div>`;
+}
+
+function setVariant(v) {
+  state.variant = v;
+  state.selection = null;
+  state.syncOpen = false;
+  try {
+    const url = new URL(location.href);
+    url.searchParams.set("variant", v);
+    history.replaceState(null, "", url);
+  } catch (e) {
+    location.hash = v;
+  }
+  render();
+}
+
+function cycleVariant(dir) {
+  const order = ["A", "B", "C"];
+  const i = order.indexOf(state.variant);
+  setVariant(order[(i + dir + order.length) % order.length]);
+}
+
+/* ── render root ───────────────────────────────────────────────── */
+function render() {
+  const app = $("#app");
+  app.innerHTML = state.variant === "A" ? renderVariantA() : state.variant === "B" ? renderVariantB() : renderVariantC();
+  $("#overlays").innerHTML = renderSelectionPopup() + renderSyncPopover() + renderLibraryModal() +
+    (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : "");
+  renderSwitcher();
+  requestAnimationFrame(() => {
+    const m = $(".ai-messages");
+    if (m) m.scrollTop = m.scrollHeight;
+  });
+}
+
+/* ── events ────────────────────────────────────────────────────── */
+document.addEventListener("click", (e) => {
+  const actionEl = e.target.closest("[data-action]");
+  const action = actionEl ? actionEl.dataset.action : null;
+
+  if (action === "variant-prev") { cycleVariant(-1); return; }
+  if (action === "variant-next") { cycleVariant(1); return; }
+
+  if (action) {
+    switch (action) {
+      case "mode": setMode(actionEl.dataset.mode); return;
+      case "font-dec": state.fontScale = Math.max(0.82, +(state.fontScale - 0.08).toFixed(2)); render(); return;
+      case "font-inc": state.fontScale = Math.min(1.3, +(state.fontScale + 0.08).toFixed(2)); render(); return;
+      case "translate-page": translatePage(); return;
+      case "retry-block": e.stopPropagation(); retryBlock(actionEl.dataset.id); return;
+      case "expand-block": e.stopPropagation(); { const id = actionEl.dataset.id; state.expanded[id] = !state.expanded[id]; render(); } return;
+      case "toggle-ai": state.aiOpen = !state.aiOpen; render(); return;
+      case "close-ai": state.aiOpen = false; render(); return;
+      case "suggest": askAI(actionEl.dataset.q, ""); return;
+      case "send-ai": submitAI(); return;
+      case "save-answer": e.stopPropagation(); saveAnswer(Number(actionEl.dataset.index)); return;
+      case "open-library": state.libraryOpen = true; render(); return;
+      case "close-library": state.libraryOpen = false; render(); return;
+      case "close-library-backdrop":
+        if (e.target.classList.contains("modal-backdrop")) { state.libraryOpen = false; render(); }
+        return;
+      case "import-pdf": state.libraryOpen = false; toast("原型：已选择 demo-paper.pdf → 开始阅读"); return;
+      case "open-paper": state.libraryOpen = false; render(); return;
+      case "sync-popover": state.syncOpen = !state.syncOpen; render(); return;
+      case "close-sync": state.syncOpen = false; render(); return;
+      case "highlight": applyHighlight(actionEl.dataset.color); return;
+      case "sel-translate": if (state.selection) { state.selection.showZh = !state.selection.showZh; render(); } return;
+      case "ask-ai-selection": if (state.selection) { const s = state.selection; askAI("请解释这段内容", s.quote); } return;
+      case "note-toggle": if (state.selection) { state.selection.noteDraft = true; render(); } return;
+      case "note-save": saveNoteFromSelection(); return;
+      case "note-cancel": if (state.selection) { state.selection.noteDraft = false; render(); } return;
+      case "focus-block": {
+        e.stopPropagation();
+        state.activeBlock = actionEl.dataset.id;
+        render();
+        return;
+      }
+      case "block-ask-ai": {
+        e.stopPropagation();
+        const b = blockById(actionEl.dataset.id);
+        if (b) askAI("请解释这段内容", b.src.slice(0, 120));
+        return;
+      }
+      case "block-copy-link": {
+        e.stopPropagation();
+        const b = blockById(actionEl.dataset.id);
+        toast(`已复制 [[attachments/papers/sparse-mixture-routing.pdf#page=1|p. 1]]${b ? " · " + b.label : ""}`);
+        return;
+      }
+      case "block-note": {
+        e.stopPropagation();
+        showSelectionFor(actionEl.dataset.id);
+        if (state.selection) { state.selection.noteDraft = true; render(); }
+        return;
+      }
+      case "noop": return;
+      default: break;
+    }
+  }
+
+  // click-to-select on paragraph blocks (not on a button/action already handled)
+  const selEl = e.target.closest("[data-select]");
+  if (selEl && !e.target.closest("button")) {
+    e.stopPropagation();
+    const id = selEl.dataset.select;
+    if (state.variant === "B") state.activeBlock = id;
+    const r = selEl.getBoundingClientRect();
+    const x = Math.max(24, Math.min(window.innerWidth - 344, (e.clientX || r.left + 120)));
+    const y = Math.max(24, Math.min(window.innerHeight - 240, (e.clientY || r.top + 30)));
+    selectBlock(id, x, y);
+    return;
+  }
+
+  // clicking empty space closes selection popover
+  if (state.selection && !e.target.closest("#selection-popup")) {
+    state.selection = null;
+    render();
+  }
+});
+
+document.addEventListener("submit", (e) => {
+  if (e.target.id === "ai-form") { e.preventDefault(); submitAI(); }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "ai-input") state.aiDraft = e.target.value;
+});
+
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+  if (!typing && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();
+    cycleVariant(e.key === "ArrowRight" ? 1 : -1);
+    return;
+  }
+  if (e.key === "Escape") {
+    if (state.selection) { state.selection = null; render(); }
+    else if (state.libraryOpen) { state.libraryOpen = false; render(); }
+    else if (state.syncOpen) { state.syncOpen = false; render(); }
+    return;
+  }
+  if (e.key === "Enter" && t && t.id === "ai-input") {
+    e.preventDefault();
+    submitAI();
+    return;
+  }
+  if (e.key === "Enter" && t && t.id === "sel-note-input") {
+    e.preventDefault();
+    saveNoteFromSelection();
+  }
+});
+
+render();
+</script>
+</body>
+</html>
