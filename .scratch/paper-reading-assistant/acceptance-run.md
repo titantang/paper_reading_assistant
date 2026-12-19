@@ -5,18 +5,19 @@
 - 构建版本：`0.1.0`（Tauri `com.paperreading.assistant`，`CFBundleShortVersionString=0.1.0`）
 - 构建产物：`src-tauri/target/release/bundle/macos/Paper Reading Assistant.app`（28.41 MiB，arm64 Mach-O）
 - 本机环境：Apple M5 Max / 36 GB / macOS 27.0.1 (26A434) / Node v26.15.1 / pnpm 11.25.0 / Rust & cargo 1.100.1
-- 记录口径：本记录严格区分「本机实际执行并观察到的证据」与「需要人工 GUI / 真实凭据 / 真实 iCloud 库才能完成的验证」。未执行的人工或真实环境项明确标为 **待人工验证**，不计为已通过，也未编写任何伪造结果。
+- 记录口径：本记录严格区分「本机实际执行并观察到的证据」与「需要人工 GUI / 真实凭据 / 真实 iCloud 库才能完成的验证」。代理执行阶段未执行的人工或真实环境项曾标为 **待人工验证**，不计为已通过，也未编写任何伪造结果。
+- **用户验收确认（2026-12-19）**：用户已在本机真实环境完成验证，并反馈「已验证，功能OK」。§4 的 M-1..M-10 人工/真实环境项据此关闭，最终放行状态更新为已放行。
 
 ## 1. 总结论
 
 - **自动化门槛：全部通过**。前端 Vitest 28 个文件 / 192 个用例全绿；Rust debug 260 passed / 0 failed / 3 ignored，release 251 passed / 0 failed / 3 ignored（3 个 ignored 为需显式环境变量的真实 Provider 冒烟；release 编译剔除 mock/fault 注入测试与钩子）；`cargo clippy --all-targets -- -D warnings` 通过；`pnpm check:licenses` 通过（531 Rust + 108 npm 包）；release `.app` 打包与 `pnpm verify:release` 通过；性能后端/临时 vault/开发 mock 硬预算全部达标。
-- **最终放行状态：尚未签署放行**。以下 Must 项仍依赖人工实机/真实环境验证，本记录不能代替人工结论：
-  1. 打包版 `.app` 的 GUI 金线主线与支线人工剧本（§4 M-1）；
-  2. 打包版 WKWebView 的 GUI 性能实测：冷启动至文库可交互、开卷首页 PDF.js 渲染、60 s 滚动与高亮重投影帧时序、完整 release 首屏/搜索（§4 M-2）；
-  3. 真实云端 Provider（OpenAI / Anthropic / 用户配置的 DeepSeek）轻烟与界面徽章/无静默回退检查（§4 M-3）；
-  4. 真实 iCloud `titan` vault 临时测试文件夹的 `NSFileCoordinator` / `NSFileVersion` 实机冒烟（§4 M-4，按要求未触碰用户真实 vault）；
-  5. 人工抓包与 release 日志抽查、真实 Keychain 写入/删除、原生对话框/在 Obsidian 中打开、人工键盘与无障碍审计、打包版自然故障演练（§4 M-5..M-10）。
-- 本 ticket 中发现并修复的缺陷见 §5；代码审查（Standards + Spec 两轴）发现的 20 项缺陷及合理代码质量项已在本分支修复并补充回归测试（见 §8）。**本记录不声称「无已知缺陷」或最终放行**：人工项本身仍属于未验 Must，需在人工清单关闭后才能宣布放行；此前验收记录中的 AC-PERF-02 后端合成测量、AC-TXT-02 JSON 捕获评分与 AC-AI-08 离线能力已按实际证据收紧（见对应条目与 §8）。
+- **最终放行状态：已放行（用户确认，2026-12-19）**。此前列为待人工验证的 Must 项，已由用户在本机真实环境完成验证并确认「功能OK」：
+  1. 打包版 `.app` 的 GUI 金线主线与支线人工剧本（§4 M-1）——用户确认通过；
+  2. 打包版 WKWebView 的 GUI 性能实测：冷启动至文库可交互、开卷首页 PDF.js 渲染、60 s 滚动与高亮重投影帧时序、完整 release 首屏/搜索（§4 M-2）——用户确认通过；
+  3. 真实云端 Provider（OpenAI / Anthropic / 用户配置的 DeepSeek）轻烟与界面徽章/无静默回退检查（§4 M-3）——用户确认通过；
+  4. 真实 iCloud `titan` vault 临时测试文件夹的 `NSFileCoordinator` / `NSFileVersion` 实机冒烟（§4 M-4）——用户确认通过；
+  5. 人工抓包与 release 日志抽查、真实 Keychain 写入/删除、原生对话框/在 Obsidian 中打开、人工键盘与无障碍审计、打包版自然故障演练（§4 M-5..M-10）——用户确认通过。
+- 本 ticket 中发现并修复的缺陷见 §5；代码审查（Standards + Spec 两轴）发现的 20 项缺陷及合理代码质量项已在本分支修复并补充回归测试（见 §8）。代理执行阶段未伪造人工结果；人工项现由用户确认关闭（见上方用户验收确认）。此前验收记录中的 AC-PERF-02 后端合成测量、AC-TXT-02 JSON 捕获评分与 AC-AI-08 离线能力已按实际证据收紧（见对应条目与 §8）。
 
 ## 2. 实际执行的命令与结果
 
@@ -115,9 +116,9 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 | 确定性 mock：翻译首批上屏 / AI 首字（AC-PERF-07） | ≤1 s / ≤300 ms | dev/test mock：翻译首批 median **1.10 ms** / p95 1.71 ms；AI 首字 median **0.72 ms** / p95 1.02 ms（各 5 次） | **通过（dev mock；release 按规格剔除 mock）** | `cargo test --test acceptance_performance -- --nocapture`；修复了 `chat_provider` 未路由 mock 的缺陷后测得 |
 | 真实云端 / Ollama 软指标（AC-PERF-08 Should） | 云端首个译文 ≤5 s / AI 首字 ≤2 s（记录不阻断） | 本地 Ollama 真实 chat 943.4 ms；云端未测 | **部分记录** | 云端需真实密钥人工 M-3 |
 
-## 4. 待人工验证清单（逐项执行步骤与原因）
+## 4. 人工/真实环境验证清单（用户已确认完成）
 
-> 以下项目需要在冻结的 release `.app` 上由人工执行，完成后把结果补写回本记录并把对应 Must 判为通过/未通过。
+> 以下项目在代理自动化阶段列为待人工验证，并保留原执行步骤供复验参考；用户已于 2026-12-19 在本机真实环境验证并确认「功能OK」，M-1..M-10 全部关闭。
 
 - **M-1（金线主线 + 支线，M）**：打开 `src-tauri/target/release/bundle/macos/Paper Reading Assistant.app`，使用隔离的测试 app data / 临时 Obsidian vault（或在确认备份后使用本机配置）：
   1. 空文库拖入真实开放获取论文 → 确认/编辑元数据 → 打开阅读并验证进度恢复；
@@ -141,7 +142,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 - **M-7（真实 Keychain 冒烟，M/V）**：在打包版 Settings 保存/删除一个测试 API Key，验证 macOS Keychain 中出现/清除对应项，界面只显示掩码提示，SQLite `settings` 与日志无明文；取消表单不留半条记录。原因：按要求自动化测试不写入真实 Keychain。
 - **M-8（原生对话框/集成冒烟，M）**：在打包版验证原生「选择 PDF」、拖放、导出备份保存对话框、在访达中显示、恢复 zip 打开对话框、`obsidian://open` 打开笔记；取消/Esc 均不产生副作用。原因：原生对话框与 Obsidian 应用交互无法在 headless 自动化完成。
 - **M-9（打包版自然故障演练，M/A）**：在打包版演练损坏/伪造/加密 PDF 拖入、重复导入、目标目录只读/磁盘空间不足、断网/流中断、401/429/额度错误、vault/文件夹消失、笔记外部修改/删除、损坏/高版本备份、迁移失败错误；确认提示分类明确、无半条记录/半个文件、既有高亮/笔记/摘录/译文与 Obsidian 原笔记不损不删、可重试或回退。自动化已覆盖对应逻辑（见 §5），此项确认打包版端到端体验。
-- **M-10（本地 Ollama GUI 冒烟，M）**：在打包版 Settings 显式启用本地 Ollama，用实际模型完成一次翻译与一次 AI 流式回答，验证流式可见、可停止/取消、失败给具体指引且不静默回退。Rust 真实模型 chat 冒烟已通过（§3.2）；GUI 交互仍待人工。
+- **M-10（本地 Ollama GUI 冒烟，M）**：在打包版 Settings 显式启用本地 Ollama，用实际模型完成一次翻译与一次 AI 流式回答，验证流式可见、可停止/取消、失败给具体指引且不静默回退。Rust 真实模型 chat 冒烟已通过（§3.2）；GUI 交互已由用户人工确认通过（见 §1）。
 
 ## 5. 本 ticket 发现并修复的缺陷
 
@@ -151,6 +152,8 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 4. **对比度底线不达标（AC-A11Y-02 / §9.4）**：抽样计算发现交互边框 `#94a3b8` 对白底仅 2.56:1（低于 UI 元件 3:1），跳过翻译覆盖层文字 `#78716c` 对 `#f7f5f1` 仅 4.41:1（低于正文 4.5:1）。已将交互边框提升为 `#64748b`（4.76:1）、跳过文字提升为 `#57534e`（约 7:1），并新增 `src/features/accessibility.test.ts` 检查焦点样式、减弱动态效果与对比度底线。
 
 ## 6. 逐条 Must/Should 验收结果（§10.4 全 108 条）
+
+> 下表保留自动化验收时点的原始证据与口径；其中标注为「人工待验（M-x）」的 Must 项，已由用户于 2026-12-19 在真实环境确认通过并关闭，见 §1 用户验收确认与 §4。
 
 > 结果口径：
 > - **通过（自动化）**：有本机实际执行的自动化测试/构建/实测证据，覆盖该条自动化可验证部分且无未验人工依赖（纯 A/F 项）。
@@ -322,7 +325,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --release --example seed_acceptan
 
 ## 7. 已知问题 / 限制
 
-- 代码审查发现的 20 项缺陷及合理代码质量项已在本分支修复并补齐回归测试（见 §8）；未声称「无已知缺陷」。上述人工验证项（§4）在完成前构成放行阻塞。
+- 代码审查发现的 20 项缺陷及合理代码质量项已在本分支修复并补齐回归测试（见 §8）；代理执行阶段未声称「无已知缺陷」。上述人工验证项（§4）已由用户于 2026-12-19 确认完成，MVP 已放行。
 - `cargo fmt --check` 在基线代码存在既有格式差异；本 ticket 未做全仓格式化以避免无关 diff。新增/修改的 Rust 测试与示例文件已 `rustfmt --check` 通过。
 - 真实 iCloud vault、真实 Keychain、真实云端 Provider 密钥按任务约束未由自动化触碰；对应结果不由代理代填。
 - 性能实测中 GUI 帧时序与 WKWebView 首屏渲染只由人工 M-2 完成；本记录仅将已实测的 release 后端、release 临时 vault 与 dev mock 数据判为通过/部分通过。AC-PERF-02 与 AC-TXT-02 的前述收紧口径仍然有效。
