@@ -1014,6 +1014,7 @@ describe("Reader AI Thread workflow", () => {
         "尚未配置 AI 解释默认；请在设置中选择 Provider 与模型",
       ),
     ).toBeInTheDocument();
+    useNavigationStore.getState().setSettingsSection("general");
     const openSettings = within(drawer).getByRole("button", {
       name: "打开设置",
     });
@@ -1021,6 +1022,9 @@ describe("Reader AI Thread workflow", () => {
     expect(
       await screen.findByRole("heading", { name: "设置" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "供应商与模型" }),
+    ).toHaveAttribute("aria-current", "page");
   });
 
   it("switches the current thread model for the next turn without calling a Provider", async () => {

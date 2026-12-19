@@ -121,6 +121,8 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-settings-privacy-revoke",
             "allow-settings-get-general",
             "allow-settings-update-general",
+            "allow-settings-get-onboarding",
+            "allow-settings-update-onboarding",
             "allow-cache-usage",
             "allow-cache-clear-extraction",
             "allow-cache-clear-translation",
@@ -317,6 +319,8 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::library::library_update_paper_info"));
     assert!(lib_rs.contains("commands::settings::settings_get_general"));
     assert!(lib_rs.contains("commands::settings::settings_update_general"));
+    assert!(lib_rs.contains("commands::settings::settings_get_onboarding"));
+    assert!(lib_rs.contains("commands::settings::settings_update_onboarding"));
     assert!(lib_rs.contains("commands::cache::cache_usage"));
     assert!(lib_rs.contains("commands::cache::cache_clear_extraction"));
     assert!(lib_rs.contains("commands::cache::cache_clear_translation"));

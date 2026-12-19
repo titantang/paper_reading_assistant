@@ -33,6 +33,8 @@
     "allow-settings-privacy-revoke",
     "allow-settings-get-general",
     "allow-settings-update-general",
+    "allow-settings-get-onboarding",
+    "allow-settings-update-onboarding",
     "allow-cache-usage",
     "allow-cache-clear-extraction",
     "allow-cache-clear-translation",

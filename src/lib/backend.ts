@@ -65,6 +65,7 @@ import type {
   DeleteProviderResult,
   ExtractionCacheCleanupResult,
   GeneralSettings,
+  OnboardingState,
   TranslationCacheCleanupResult,
   OllamaProbeResult,
   ProviderConfigInput,
@@ -77,6 +78,7 @@ import type {
   TaskDefaults,
   TestConnectionResult,
   UpdateGeneralSettingsInput,
+  UpdateOnboardingInput,
 } from "../features/settings/types";
 
 /**
@@ -115,6 +117,10 @@ export interface Backend {
   settingsUpdateGeneral(
     input: UpdateGeneralSettingsInput,
   ): Promise<GeneralSettings>;
+  settingsGetOnboarding(): Promise<OnboardingState>;
+  settingsUpdateOnboarding(
+    input: UpdateOnboardingInput,
+  ): Promise<OnboardingState>;
   cacheUsage(): Promise<CacheDataUsage>;
   cacheClearExtraction(): Promise<ExtractionCacheCleanupResult>;
   cacheClearTranslation(): Promise<TranslationCacheCleanupResult>;
@@ -256,6 +262,10 @@ export const tauriBackend: Backend = {
   settingsGetGeneral: () => invoke<GeneralSettings>("settings_get_general"),
   settingsUpdateGeneral: (input) =>
     invoke<GeneralSettings>("settings_update_general", { input }),
+  settingsGetOnboarding: () =>
+    invoke<OnboardingState>("settings_get_onboarding"),
+  settingsUpdateOnboarding: (input) =>
+    invoke<OnboardingState>("settings_update_onboarding", { input }),
   cacheUsage: () => invoke<CacheDataUsage>("cache_usage"),
   cacheClearExtraction: () =>
     invoke<ExtractionCacheCleanupResult>("cache_clear_extraction"),

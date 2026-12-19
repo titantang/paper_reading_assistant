@@ -5,6 +5,7 @@ import {
   useNavigationStore,
   type SettingsSectionDefinition,
 } from "./navigationStore";
+import { useOnboardingStore } from "../onboarding/onboardingStore";
 import { ObsidianSection } from "../obsidian/ObsidianSection";
 import { CacheDataSection } from "./CacheDataSection";
 import { GeneralSection } from "./GeneralSection";
@@ -29,6 +30,7 @@ export function SettingsView({ backend }: SettingsViewProps) {
   const section = useNavigationStore((state) => state.settingsSection);
   const setSection = useNavigationStore((state) => state.setSettingsSection);
   const closeSettings = useNavigationStore((state) => state.closeSettings);
+  const reopenWizard = useOnboardingStore((state) => state.reopenWizard);
   const status = useSettingsStore((state) => state.status);
   const error = useSettingsStore((state) => state.error);
   const load = useSettingsStore((state) => state.load);
@@ -50,9 +52,14 @@ export function SettingsView({ backend }: SettingsViewProps) {
           <p className="eyebrow">Paper Reading Assistant</p>
           <h1>设置</h1>
         </div>
-        <button type="button" onClick={closeSettings}>
-          返回
-        </button>
+        <div className="header-actions">
+          <button type="button" onClick={reopenWizard}>
+            重新运行引导
+          </button>
+          <button type="button" onClick={closeSettings}>
+            返回
+          </button>
+        </div>
       </header>
 
       <div className="settings-layout">

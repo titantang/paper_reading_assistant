@@ -5,6 +5,7 @@
 //! must never be written to this table.
 
 pub mod general;
+pub mod onboarding;
 
 use crate::clock::now_utc_millis;
 use crate::error::AppError;
