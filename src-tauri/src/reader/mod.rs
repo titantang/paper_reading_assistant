@@ -253,7 +253,7 @@ pub fn read_pdf_bytes(
     })
 }
 
-fn resolve_stored_pdf_path(paths: &AppPaths, relative_path: &str) -> Result<PathBuf, AppError> {
+pub(crate) fn resolve_stored_pdf_path(paths: &AppPaths, relative_path: &str) -> Result<PathBuf, AppError> {
     let relative = Path::new(relative_path);
     if relative_path.is_empty()
         || relative.is_absolute()
@@ -278,4 +278,48 @@ fn resolve_stored_pdf_path(paths: &AppPaths, relative_path: &str) -> Result<Path
         return Err(AppError::validation("存储的 PDF 路径越出文库目录").with_field("paperId"));
     }
     Ok(canonical_candidate)
+}
+
+/// Resolve a stored library-relative PDF path for deletion/replacement even
+/// when the target file is currently missing. Still rejects absolute paths,
+/// parent traversal, and symlink escape outside the app data directory.
+pub(crate) fn resolve_stored_pdf_path_allow_missing(
+    paths: &AppPaths,
+    relative_path: &str,
+) -> Result<PathBuf, AppError> {
+    let relative = Path::new(relative_path);
+    if relative_path.is_empty()
+        || relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(AppError::validation("存储的 PDF 相对路径无效").with_field("paperId"));
+    }
+    let canonical_root = std::fs::canonicalize(&paths.data_dir)
+        .map_err(|e| AppError::from_io("无法解析文库目录", &e))?;
+    let candidate = paths.data_dir.join(relative);
+    match std::fs::canonicalize(&candidate) {
+        Ok(canonical) => {
+            if !canonical.starts_with(&canonical_root) {
+                return Err(AppError::validation("存储的 PDF 路径越出文库目录").with_field("paperId"));
+            }
+            Ok(canonical)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let parent = candidate
+                .parent()
+                .ok_or_else(|| AppError::validation("存储的 PDF 相对路径无效").with_field("paperId"))?;
+            let canonical_parent = std::fs::canonicalize(parent)
+                .map_err(|e| AppError::from_io("无法访问论文 PDF 目录", &e))?;
+            if !canonical_parent.starts_with(&canonical_root) {
+                return Err(AppError::validation("存储的 PDF 路径越出文库目录").with_field("paperId"));
+            }
+            let file_name = candidate
+                .file_name()
+                .ok_or_else(|| AppError::validation("存储的 PDF 相对路径无效").with_field("paperId"))?;
+            Ok(canonical_parent.join(file_name))
+        }
+        Err(err) => Err(AppError::from_io("无法访问论文 PDF 文件", &err)),
+    }
 }

@@ -2,9 +2,18 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
-import type { ImportDraft, PaperSummary } from "./types";
+import type { ImportDraft, PaperSummary, ReplacementDraft } from "./types";
+import type { DocumentTextModel } from "../reader/text/types";
 import { useLibraryStore } from "./libraryStore";
 import { makeBackend } from "../../test/backendFixtures";
+
+const { extractReplacementArtifacts } = vi.hoisted(() => ({
+  extractReplacementArtifacts: vi.fn(),
+}));
+
+vi.mock("./replacementExtraction", () => ({
+  extractReplacementArtifacts,
+}));
 
 vi.mock("../reader/PdfViewer", () => ({
   PdfViewer: () => null,
@@ -281,6 +290,209 @@ describe("Library startup and list", () => {
 
     await user.click(screen.getByRole("button", { name: "文库" }));
     expect(await screen.findByRole("heading", { name: "文库", level: 1 })).toBeInTheDocument();
+  });
+});
+
+describe("Library replace PDF and delete Paper", () => {
+  const token = "0193b1a0-0000-7000-8000-000000000777";
+  const replacementModel: DocumentTextModel = {
+    schemaVersion: 1,
+    pipelineVersion: "text-blocks-v1",
+    scannedPages: [],
+    pages: [
+      {
+        pageIndex: 0,
+        isScanned: false,
+        width: 612,
+        height: 792,
+        blocks: [],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    useLibraryStore.getState().reset();
+    extractReplacementArtifacts.mockReset();
+  });
+
+  it("replaces a Paper PDF through staging, extraction, and atomic commit", async () => {
+    const user = userEvent.setup();
+    const original = makePaper();
+    const replaced = { ...original, pageCount: null };
+    const draft: ReplacementDraft = {
+      token,
+      paperId: original.id,
+      sha256: "new-sha",
+      byteSize: 2048,
+      pageCount: 2,
+      originalFilename: "replacement.pdf",
+    };
+    const pickPdf = vi.fn().mockResolvedValue("/tmp/replacement.pdf");
+    const stagePdfReplacement = vi.fn().mockResolvedValue(draft);
+    const loadStagedPdfBytes = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const commitPdfReplacement = vi.fn().mockResolvedValue({
+      paper: replaced,
+      reanchoredHighlights: 2,
+      orphanedHighlights: 1,
+      deletedTranslationEntries: 4,
+      cancelledJobs: 1,
+      message:
+        "已替换 PDF；1 条高亮无法重锚，已标记为 Orphaned Highlight（孤立高亮），可在阅读器中检查或手动删除",
+    });
+    const saveThumbnail = vi.fn().mockResolvedValue(undefined);
+    extractReplacementArtifacts.mockResolvedValue({
+      model: replacementModel,
+      thumbnail: new Uint8Array([9, 9]),
+    });
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [original] }),
+      pickPdf,
+      stagePdfReplacement,
+      loadStagedPdfBytes,
+      commitPdfReplacement,
+      saveThumbnail,
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    await user.click(
+      screen.getByRole("button", { name: "替换《Attention Is All You Need》的 PDF" }),
+    );
+
+    await waitFor(() =>
+      expect(commitPdfReplacement).toHaveBeenCalledWith({
+        paperId: original.id,
+        token,
+        textModel: replacementModel,
+      }),
+    );
+    expect(pickPdf).toHaveBeenCalledOnce();
+    expect(stagePdfReplacement).toHaveBeenCalledWith({
+      paperId: original.id,
+      sourcePath: "/tmp/replacement.pdf",
+    });
+    expect(loadStagedPdfBytes).toHaveBeenCalledWith(token);
+    expect(extractReplacementArtifacts).toHaveBeenCalledOnce();
+    expect(saveThumbnail).toHaveBeenCalledWith(original.id, new Uint8Array([9, 9]));
+    expect(await screen.findByText(/Orphaned Highlight/)).toBeInTheDocument();
+    expect(screen.queryByText("正在替换…")).not.toBeInTheDocument();
+  });
+
+  it("cancels a staged replacement and preserves the Paper when extraction fails", async () => {
+    const user = userEvent.setup();
+    const original = makePaper();
+    const draft: ReplacementDraft = {
+      token,
+      paperId: original.id,
+      sha256: "new-sha",
+      byteSize: 2048,
+      pageCount: 2,
+      originalFilename: "broken.pdf",
+    };
+    const cancelPdfReplacement = vi.fn().mockResolvedValue(true);
+    const commitPdfReplacement = vi.fn();
+    extractReplacementArtifacts.mockRejectedValue(new Error("PDF.js 提取失败"));
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [original] }),
+      pickPdf: vi.fn().mockResolvedValue("/tmp/broken.pdf"),
+      stagePdfReplacement: vi.fn().mockResolvedValue(draft),
+      loadStagedPdfBytes: vi.fn().mockResolvedValue(new Uint8Array([1])),
+      commitPdfReplacement,
+      cancelPdfReplacement,
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    await user.click(
+      screen.getByRole("button", { name: "替换《Attention Is All You Need》的 PDF" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("PDF.js 提取失败");
+    expect(cancelPdfReplacement).toHaveBeenCalledWith(token);
+    expect(commitPdfReplacement).not.toHaveBeenCalled();
+    expect(screen.getByText("1 篇论文")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "替换《Attention Is All You Need》的 PDF" }),
+    ).toBeEnabled();
+  });
+
+  it("requires confirmation before deleting a Paper and reports job cancellation and Obsidian preservation", async () => {
+    const user = userEvent.setup();
+    const original = makePaper();
+    const deletePaper = vi.fn().mockResolvedValue({
+      paperId: original.id,
+      cancelledJobs: 2,
+      cancelledJobIds: ["job-1", "job-2"],
+      deletedTranslationEntries: 3,
+      message:
+        "已删除论文《Attention Is All You Need》及其本地应用数据；已取消 2 个进行中的任务；Obsidian 中的 Paper Note 未被删除",
+    });
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [original] }),
+      deletePaper,
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    await user.click(
+      screen.getByRole("button", { name: "删除《Attention Is All You Need》" }),
+    );
+    let dialog = await screen.findByRole("dialog", { name: "删除论文？" });
+    expect(dialog).toHaveTextContent("Obsidian 中的 Paper Note 不会被删除");
+    expect(dialog).toHaveTextContent("不会进入标注撤销栈");
+    expect(deletePaper).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(
+      screen.queryByRole("dialog", { name: "删除论文？" }),
+    ).not.toBeInTheDocument();
+    expect(deletePaper).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "删除《Attention Is All You Need》" }),
+    );
+    dialog = await screen.findByRole("dialog", { name: "删除论文？" });
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+    await waitFor(() => expect(deletePaper).toHaveBeenCalledWith(original.id));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "删除论文？" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Attention Is All You Need")).not.toBeInTheDocument();
+    expect(screen.getByText("0 篇论文")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("已取消 2 个进行中的任务");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Obsidian 中的 Paper Note 未被删除",
+    );
+  });
+
+  it("keeps the confirmation dialog open and surfaces failure when deletion fails", async () => {
+    const user = userEvent.setup();
+    const original = makePaper();
+    const deletePaper = vi.fn().mockRejectedValue({
+      kind: "permission",
+      message: "无法删除文库 PDF：Permission denied",
+    });
+    const backend = makeBackend({
+      listLibrary: vi.fn().mockResolvedValue({ papers: [original] }),
+      deletePaper,
+    });
+    render(<App backend={backend} />);
+    await screen.findByText("1 篇论文");
+
+    await user.click(
+      screen.getByRole("button", { name: "删除《Attention Is All You Need》" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "删除论文？" });
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "无法删除文库 PDF：Permission denied（permission）",
+    );
+    expect(screen.getByText("1 篇论文")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "确认删除" })).toBeEnabled();
   });
 });
 

@@ -63,10 +63,17 @@ export function LibraryPage({ backend }: { backend: Backend }) {
   const draft = useLibraryStore((state) => state.draft);
   const importError = useLibraryStore((state) => state.importError);
   const editingPaper = useLibraryStore((state) => state.editingPaper);
+  const paperAction = useLibraryStore((state) => state.paperAction);
+  const paperActionError = useLibraryStore((state) => state.paperActionError);
   const load = useLibraryStore((state) => state.load);
   const pickAndPrepare = useLibraryStore((state) => state.pickAndPrepare);
   const openPaper = useLibraryStore((state) => state.openPaper);
   const beginEditMetadata = useLibraryStore((state) => state.beginEditMetadata);
+  const replacePdf = useLibraryStore((state) => state.replacePdf);
+  const deletePaper = useLibraryStore((state) => state.deletePaper);
+  const clearPaperActionError = useLibraryStore(
+    (state) => state.clearPaperActionError,
+  );
   const openSettings = useNavigationStore((state) => state.openSettings);
   const errorSettingsSection = error ? parseSettingsAction(error.action) : null;
   const providerSnapshot = useSettingsStore((state) => state.snapshot);
@@ -83,6 +90,23 @@ export function LibraryPage({ backend }: { backend: Backend }) {
   const [search, setSearch] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [dragOver, setDragOver] = useState(false);
+  const [deletingPaper, setDeletingPaper] = useState<PaperSummary | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!deletingPaper) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !paperAction) {
+        setDeletingPaper(null);
+        clearPaperActionError();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deletingPaper, paperAction, clearPaperActionError]);
 
   const filteredSorted = useMemo(
     () =>
@@ -117,6 +141,22 @@ export function LibraryPage({ backend }: { backend: Backend }) {
 
   const showImportError =
     importError !== null && draft === null && editingPaper === null;
+  const replacingPaperId =
+    paperAction?.kind === "replace" ? paperAction.paperId : null;
+  const deletingPaperId =
+    paperAction?.kind === "delete" ? paperAction.paperId : null;
+  const showPaperActionError =
+    paperActionError !== null && deletingPaper === null;
+
+  const handleConfirmDelete = async () => {
+    if (!deletingPaper) {
+      return;
+    }
+    const deleted = await deletePaper(deletingPaper.id, backend);
+    if (deleted) {
+      setDeletingPaper(null);
+    }
+  };
 
   const checklistItems = [
     {
@@ -211,6 +251,15 @@ export function LibraryPage({ backend }: { backend: Backend }) {
           <p>{importError.message}</p>
           <p className="error-kind">
             错误类型：<span>{importError.kind}</span>
+          </p>
+        </section>
+      ) : null}
+
+      {showPaperActionError && paperActionError ? (
+        <section className="import-error" role="alert">
+          <p>{paperActionError.message}</p>
+          <p className="error-kind">
+            错误类型：<span>{paperActionError.kind}</span>
           </p>
         </section>
       ) : null}
@@ -314,14 +363,37 @@ export function LibraryPage({ backend }: { backend: Backend }) {
                   <span className="paper-title">{paper.title}</span>
                   <span className="paper-meta">{paperMeta(paper)}</span>
                 </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  aria-label={`编辑《${paper.title}》的元数据`}
-                  onClick={() => beginEditMetadata(paper)}
-                >
-                  编辑元数据
-                </button>
+                <div className="paper-item-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    aria-label={`编辑《${paper.title}》的元数据`}
+                    onClick={() => beginEditMetadata(paper)}
+                  >
+                    编辑元数据
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    aria-label={`替换《${paper.title}》的 PDF`}
+                    disabled={paperAction !== null}
+                    onClick={() => void replacePdf(paper, backend)}
+                  >
+                    {replacingPaperId === paper.id ? "正在替换…" : "替换 PDF"}
+                  </button>
+                  <button
+                    type="button"
+                    className="danger-button"
+                    aria-label={`删除《${paper.title}》`}
+                    disabled={paperAction !== null}
+                    onClick={() => {
+                      clearPaperActionError();
+                      setDeletingPaper(paper);
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -329,6 +401,55 @@ export function LibraryPage({ backend }: { backend: Backend }) {
             <p className="no-results">没有匹配的论文</p>
           ) : null}
         </>
+      ) : null}
+
+      {deletingPaper ? (
+        <div className="dialog-backdrop">
+          <div
+            className="metadata-dialog confirm-delete-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-paper-dialog-title"
+          >
+            <h2 id="delete-paper-dialog-title">删除论文？</h2>
+            <p>
+              将永久删除「{deletingPaper.title}
+              」的本地应用数据：数据库记录（含标注、Highlight Note、AI
+              Threads/Excerpts、Translation
+              Entry、阅读进度）、文库 PDF、提取/缩略图缓存，以及 Paper Note
+              同步状态。
+            </p>
+            <p>
+              <strong>Obsidian 中的 Paper Note 不会被删除。</strong>
+              此操作不会进入标注撤销栈，且删除后无法撤销；备份是安全网。
+            </p>
+            {paperActionError ? (
+              <p className="form-error" role="alert">
+                {paperActionError.message}（{paperActionError.kind}）
+              </p>
+            ) : null}
+            <div className="dialog-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeletingPaper(null);
+                  clearPaperActionError();
+                }}
+                disabled={paperAction !== null}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                onClick={() => void handleConfirmDelete()}
+                disabled={paperAction !== null}
+              >
+                {deletingPaperId === deletingPaper.id ? "删除中…" : "确认删除"}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </main>
   );

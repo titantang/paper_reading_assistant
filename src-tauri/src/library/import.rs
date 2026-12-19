@@ -86,13 +86,13 @@ pub struct UpdatePaperInfoRequest {
     pub target_language: Option<String>,
 }
 
-struct InspectedPdf {
-    source_path: PathBuf,
-    original_filename: String,
-    sha256: String,
-    byte_size: u64,
-    page_count: u32,
-    metadata: PaperMetadata,
+pub(crate) struct InspectedPdf {
+    pub(crate) source_path: PathBuf,
+    pub(crate) original_filename: String,
+    pub(crate) sha256: String,
+    pub(crate) byte_size: u64,
+    pub(crate) page_count: u32,
+    pub(crate) metadata: PaperMetadata,
 }
 
 /// Validate a PDF and return either a prefilled draft or an existing duplicate.
@@ -388,7 +388,7 @@ fn validate_metadata(raw: &PaperMetadata) -> Result<PaperMetadata, AppError> {
     })
 }
 
-fn inspect_pdf(source_path: &Path) -> Result<InspectedPdf, AppError> {
+pub(crate) fn inspect_pdf(source_path: &Path) -> Result<InspectedPdf, AppError> {
     let fs_metadata = std::fs::symlink_metadata(source_path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             AppError::not_found("找不到要导入的 PDF 文件").with_field("sourcePath")
@@ -485,7 +485,7 @@ fn verify_pdf_header(source_path: &Path, byte_size: u64) -> Result<(), AppError>
     Ok(())
 }
 
-fn sha256_file(source_path: &Path) -> Result<String, AppError> {
+pub(crate) fn sha256_file(source_path: &Path) -> Result<String, AppError> {
     let mut file = File::open(source_path)
         .map_err(|err| AppError::from_io("无法打开 PDF 文件", &err).with_field("sourcePath"))?;
     file.seek(SeekFrom::Start(0))

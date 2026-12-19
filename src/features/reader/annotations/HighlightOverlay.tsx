@@ -81,16 +81,26 @@ export function HighlightOverlay({
                   rotation,
                 );
                 const isLastRect = rectIndex === highlight.rects.length - 1;
+                const orphaned = highlight.anchorStatus === "orphaned";
                 return (
                   <button
                     key={`${highlight.id}-${rectIndex}`}
                     type="button"
-                    className={`highlight-mark highlight-${highlight.colorKey}`}
+                    className={`highlight-mark highlight-${highlight.colorKey}${orphaned ? " highlight-orphaned" : ""}`}
                     data-highlight-id={highlight.id}
                     data-color-key={highlight.colorKey}
                     data-rect-index={rectIndex}
-                    aria-label={`高亮：${highlight.quoteExact.slice(0, 48)}`}
-                    title={highlight.quoteExact}
+                    data-anchor-status={highlight.anchorStatus}
+                    aria-label={
+                      orphaned
+                        ? `孤立高亮（Orphaned Highlight，无法重锚，请检查）：${highlight.quoteExact.slice(0, 48)}`
+                        : `高亮：${highlight.quoteExact.slice(0, 48)}`
+                    }
+                    title={
+                      orphaned
+                        ? `孤立高亮（Orphaned Highlight）：${highlight.quoteExact}`
+                        : highlight.quoteExact
+                    }
                     style={{
                       left: `${box.left}px`,
                       top: `${box.top}px`,
@@ -104,7 +114,16 @@ export function HighlightOverlay({
                         : `highlight-${highlight.id}-${rectIndex}`
                     }
                     data-topmost={isLastRect ? "true" : undefined}
-                  />
+                  >
+                    {orphaned ? (
+                      <span
+                        className="highlight-orphan-badge"
+                        aria-hidden="true"
+                      >
+                        !
+                      </span>
+                    ) : null}
+                  </button>
                 );
               }),
             )}

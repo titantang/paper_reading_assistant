@@ -50,7 +50,7 @@ fn validate_paper_id(paper_id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn is_sha256_hex(raw: &str) -> bool {
+pub(crate) fn is_sha256_hex(raw: &str) -> bool {
     raw.len() == 64 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -102,7 +102,7 @@ fn validate_rect(value: &Value, field: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn validate_text_model(model: &Value) -> Result<(), AppError> {
+pub(crate) fn validate_text_model(model: &Value) -> Result<(), AppError> {
     let object = model
         .as_object()
         .ok_or_else(|| AppError::validation("文本块模型必须是 JSON 对象").with_field("model"))?;

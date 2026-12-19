@@ -146,6 +146,12 @@ export function HighlightPopover({
           关闭
         </button>
       </header>
+      {highlight.anchorStatus === "orphaned" ? (
+        <p className="orphan-warning" role="alert">
+          孤立高亮（Orphaned
+          Highlight）：替换 PDF 后无法在新文本中定位此高亮。它不会被自动删除，你可以在此手动删除。
+        </p>
+      ) : null}
       <blockquote className="highlight-popover-quote">
         {highlight.quoteExact}
       </blockquote>

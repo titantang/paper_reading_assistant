@@ -55,8 +55,22 @@ describe("PDF.js integration and viewer isolation", () => {
       read(file).includes("pdfjs-dist"),
     );
     expect(pdfjsImporters.sort()).toEqual([
+      "src/features/library/replacementExtraction.ts",
       "src/features/reader/PdfViewer.tsx",
     ]);
+
+    // Replacement extraction is a non-React imperative helper that owns its
+    // loading task/worker lifecycle and never puts PDF.js objects in state.
+    const extraction = read("src/features/library/replacementExtraction.ts");
+    expect(extraction).toContain("pdfjs-dist/legacy/build/pdf.mjs");
+    expect(extraction).toContain("legacy/build/pdf.worker.min.mjs?worker");
+    expect(extraction).toContain("GlobalWorkerOptions.workerPort");
+    expect(extraction).toContain("disableRange: true");
+    expect(extraction).toContain("disableStream: true");
+    expect(extraction).toContain("canvasMaxAreaInBytes");
+    expect(extraction).toContain("destroy()");
+    expect(extraction).toContain("workerPort.terminate()");
+    expect(extraction).not.toContain("useState");
 
     const viewer = read("src/features/reader/PdfViewer.tsx");
     expect(viewer).toContain('pdfjs-dist/legacy/build/pdf.mjs');

@@ -2123,6 +2123,15 @@ impl ObsidianService {
         Ok(ObsidianOpenResult { url, opened: true })
     }
 
+    /// Forget in-memory debounce/status bookkeeping for a Paper that is being
+    /// deleted. Never touches any file in the Obsidian vault.
+    pub fn forget_paper(&self, paper_id: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(paper_id);
+    }
+
     /// Flush all pending/saving papers. Used on application exit.
     pub fn flush_all(&self) {
         let mut ids: HashSet<String> = self

@@ -1,10 +1,15 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  CommitReplacementRequest,
+  DeletePaperOutcome,
   ImportOutcome,
   ImportPaperRequest,
   ImportPreparation,
   LibraryState,
   PaperSummary,
+  ReplacementDraft,
+  ReplacementOutcome,
+  StageReplacementRequest,
   UpdatePaperMetadataRequest,
 } from "../features/library/types";
 import type {
@@ -101,6 +106,13 @@ export interface Backend {
   prepareImport(sourcePath: string): Promise<ImportPreparation>;
   importPaper(request: ImportPaperRequest): Promise<ImportOutcome>;
   updatePaperMetadata(request: UpdatePaperMetadataRequest): Promise<PaperSummary>;
+  stagePdfReplacement(request: StageReplacementRequest): Promise<ReplacementDraft>;
+  loadStagedPdfBytes(token: string): Promise<Uint8Array>;
+  commitPdfReplacement(
+    request: CommitReplacementRequest,
+  ): Promise<ReplacementOutcome>;
+  cancelPdfReplacement(token: string): Promise<boolean>;
+  deletePaper(paperId: string): Promise<DeletePaperOutcome>;
   openPaper(paperId: string): Promise<ReaderOpen>;
   saveReadingProgress(
     request: SaveReadingProgressRequest,
@@ -250,6 +262,21 @@ export const tauriBackend: Backend = {
     "targetLanguage" in request
       ? invoke<PaperSummary>("library_update_paper_info", { request })
       : invoke<PaperSummary>("library_update_metadata", { request }),
+  stagePdfReplacement: (request) =>
+    invoke<ReplacementDraft>("library_stage_pdf_replacement", { request }),
+  loadStagedPdfBytes: async (token) => {
+    const raw = await invoke<ArrayBuffer | Uint8Array>(
+      "library_staged_pdf_bytes",
+      { token },
+    );
+    return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  },
+  commitPdfReplacement: (request) =>
+    invoke<ReplacementOutcome>("library_commit_pdf_replacement", { request }),
+  cancelPdfReplacement: (token) =>
+    invoke<boolean>("library_cancel_pdf_replacement", { token }),
+  deletePaper: (paperId) =>
+    invoke<DeletePaperOutcome>("library_delete_paper", { paperId }),
   openPaper: (paperId) => invoke<ReaderOpen>("reader_open_paper", { paperId }),
   saveReadingProgress: (request) =>
     invoke<ReadingProgress>("reader_save_progress", { request }),

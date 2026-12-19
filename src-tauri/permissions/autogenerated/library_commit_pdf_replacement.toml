@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-commit-pdf-replacement"
+description = "Enables the library_commit_pdf_replacement command without any pre-configured scope."
+commands.allow = ["library_commit_pdf_replacement"]
+
+[[permission]]
+identifier = "deny-library-commit-pdf-replacement"
+description = "Denies the library_commit_pdf_replacement command without any pre-configured scope."
+commands.deny = ["library_commit_pdf_replacement"]

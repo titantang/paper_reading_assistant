@@ -59,6 +59,12 @@ impl AppPaths {
         self.data_dir.join("library").join("pdfs")
     }
 
+    /// `<appDataDir>/library/replacements/` — staged replacement PDFs and
+    /// metadata awaiting webview extraction and atomic commit.
+    pub fn replacements_dir(&self) -> PathBuf {
+        self.data_dir.join("library").join("replacements")
+    }
+
     /// `<appCacheDir>/text/`
     pub fn text_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("text")
@@ -77,6 +83,7 @@ impl AppPaths {
             &self.log_dir,
             &self.backups_dir(),
             &self.pdfs_dir(),
+            &self.replacements_dir(),
             &self.text_cache_dir(),
             &self.thumbs_cache_dir(),
         ] {

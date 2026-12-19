@@ -1,9 +1,14 @@
 import type { Backend } from "../lib/backend";
 import type {
+  CommitReplacementRequest,
+  DeletePaperOutcome,
   ImportOutcome,
   ImportPaperRequest,
   ImportPreparation,
   PaperSummary,
+  ReplacementDraft,
+  ReplacementOutcome,
+  StageReplacementRequest,
   UpdatePaperMetadataRequest,
 } from "../features/library/types";
 import type {
@@ -868,6 +873,25 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
     ): Promise<PaperSummary> => {
       throw { kind: "internal", message: "updatePaperMetadata not mocked" };
     },
+    stagePdfReplacement: async (
+      _request: StageReplacementRequest,
+    ): Promise<ReplacementDraft> => {
+      throw { kind: "internal", message: "stagePdfReplacement not mocked" };
+    },
+    loadStagedPdfBytes: async () => new Uint8Array(),
+    commitPdfReplacement: async (
+      _request: CommitReplacementRequest,
+    ): Promise<ReplacementOutcome> => {
+      throw { kind: "internal", message: "commitPdfReplacement not mocked" };
+    },
+    cancelPdfReplacement: async () => true,
+    deletePaper: async (paperId: string): Promise<DeletePaperOutcome> => ({
+      paperId,
+      cancelledJobs: 0,
+      cancelledJobIds: [],
+      deletedTranslationEntries: 0,
+      message: `已删除论文及其本地应用数据；Obsidian 中的 Paper Note 未被删除`,
+    }),
     openPaper: async (paperId: string): Promise<ReaderOpen> => ({
       paper: {
         id: paperId,

@@ -2121,6 +2121,14 @@ export function ReaderPage({
     [activeHighlightId, annotations],
   );
 
+  const orphanedHighlightCount = useMemo(
+    () =>
+      annotations?.highlights.filter(
+        (item) => item.anchorStatus === "orphaned",
+      ).length ?? 0,
+    [annotations],
+  );
+
   useEffect(() => {
     if (
       activeHighlightId &&
@@ -2781,6 +2789,13 @@ export function ReaderPage({
       {selectionRejected ? (
         <p className="selection-rejection" role="alert">
           {selectionRejected}
+        </p>
+      ) : null}
+
+      {orphanedHighlightCount > 0 ? (
+        <p className="orphaned-highlight-notice" role="alert">
+          有 {orphanedHighlightCount} 条孤立高亮（Orphaned
+          Highlight）在替换 PDF 后无法重新定位；它们未被删除，请点击带警告标记的高亮检查或手动删除。
         </p>
       ) : null}
 

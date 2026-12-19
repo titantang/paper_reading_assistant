@@ -1,3 +1,5 @@
+import type { DocumentTextModel } from "../reader/text/types";
+
 export type { AppErrorEnvelope } from "../../lib/errors";
 
 export interface PaperSummary {
@@ -60,4 +62,42 @@ export interface UpdatePaperMetadataRequest {
    * follow global; omitted leaves the existing override untouched.
    */
   targetLanguage?: string | null;
+}
+
+export interface ReplacementDraft {
+  token: string;
+  paperId: string;
+  sha256: string;
+  byteSize: number;
+  pageCount: number;
+  originalFilename: string;
+}
+
+export interface StageReplacementRequest {
+  paperId: string;
+  sourcePath: string;
+  expectedSha256?: string | null;
+}
+
+export interface CommitReplacementRequest {
+  paperId: string;
+  token: string;
+  textModel: DocumentTextModel;
+}
+
+export interface ReplacementOutcome {
+  paper: PaperSummary;
+  reanchoredHighlights: number;
+  orphanedHighlights: number;
+  deletedTranslationEntries: number;
+  cancelledJobs: number;
+  message: string;
+}
+
+export interface DeletePaperOutcome {
+  paperId: string;
+  cancelledJobs: number;
+  cancelledJobIds: string[];
+  deletedTranslationEntries: number;
+  message: string;
 }
