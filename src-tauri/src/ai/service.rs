@@ -2,9 +2,9 @@
 //! execution, stop/regenerate, and thread model switching.
 
 use crate::ai::context::{
-    assemble_context, compute_anchor_key, find_block, load_cached_pages, validate_question,
-    AiAnchorInput, AiAnchorKind, AiAnchorSnapshot, AiContextMetadata, AiPayloadPreview, HistoryTurn,
-    PaperMetadata, MAX_ANCHOR_QUOTE_CHARS,
+    assemble_context_with_options, compute_anchor_key, find_block, load_cached_pages,
+    validate_question, AiAnchorInput, AiAnchorKind, AiAnchorSnapshot, AiContextMetadata,
+    AiContextOptions, AiPayloadPreview, HistoryTurn, PaperMetadata, MAX_ANCHOR_QUOTE_CHARS,
 };
 use crate::db::Database;
 use crate::error::{AppError, ErrorKind};
@@ -148,6 +148,66 @@ pub struct AiAskRequest {
     pub model: Option<String>,
 }
 
+/// IPC request envelope for `ai_ask`, adding explicit optional context
+/// options without changing the persisted `AiAskRequest` shape.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAskCommandRequest {
+    pub paper_id: String,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub anchor: Option<AiAnchorInput>,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub context_options: AiContextOptions,
+    #[serde(default)]
+    pub current_page_index: Option<i64>,
+}
+
+impl AiAskCommandRequest {
+    pub fn into_request_and_options(self) -> (AiAskRequest, AiContextOptions, Option<i64>) {
+        (
+            AiAskRequest {
+                paper_id: self.paper_id,
+                thread_id: self.thread_id,
+                anchor: self.anchor,
+                question: self.question,
+                provider_id: self.provider_id,
+                model: self.model,
+            },
+            self.context_options,
+            self.current_page_index,
+        )
+    }
+}
+
+/// Read-only preview request for the drawer's pre-send "发送的内容" panel.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPreviewRequest {
+    pub paper_id: String,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub anchor: Option<AiAnchorInput>,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub context_options: AiContextOptions,
+    #[serde(default)]
+    pub current_page_index: Option<i64>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiCreateThreadRequest {
@@ -175,7 +235,11 @@ pub struct AiSetThreadModelRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum AiEvent {
     Started {
         job_id: String,
@@ -273,7 +337,7 @@ fn validate_thread_id(thread_id: &str) -> Result<(), AppError> {
 fn validate_message_id(message_id: &str) -> Result<(), AppError> {
     if !is_uuid_v7(message_id) {
         return Err(
-            AppError::validation("message id 必须是 UUIDv7").with_field("assistantMessageId"),
+            AppError::validation("message id 必须是 UUIDv7").with_field("assistantMessageId")
         );
     }
     Ok(())
@@ -337,8 +401,9 @@ fn validate_rects(rects: &[[f64; 4]]) -> Result<(), AppError> {
             .iter()
             .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
         {
-            return Err(AppError::validation("选区 rect 必须是 0..1 的归一化坐标")
-                .with_field("anchor"));
+            return Err(
+                AppError::validation("选区 rect 必须是 0..1 的归一化坐标").with_field("anchor")
+            );
         }
         if rect[2] <= rect[0] || rect[3] <= rect[1] {
             return Err(
@@ -547,7 +612,8 @@ fn resolve_anchor(
 }
 
 fn parse_anchor_snapshot(raw: &str) -> Result<AiAnchorSnapshot, AppError> {
-    serde_json::from_str(raw).map_err(|_| AppError::database("stored AI anchor snapshot is invalid"))
+    serde_json::from_str(raw)
+        .map_err(|_| AppError::database("stored AI anchor snapshot is invalid"))
 }
 
 fn validate_provider_for_choice(
@@ -574,12 +640,12 @@ fn validate_provider_for_choice(
         }
     })?;
     if is_ollama(&config) && !config.enabled {
-        return Err(AppError::validation(
-            "本地 Ollama 尚未启用；请先在“供应商与模型”中显式开启",
-        )
-        .with_field("providerId")
-        .with_provider(config.id.clone())
-        .with_action("open_settings:providers"));
+        return Err(
+            AppError::validation("本地 Ollama 尚未启用；请先在“供应商与模型”中显式开启")
+                .with_field("providerId")
+                .with_provider(config.id.clone())
+                .with_action("open_settings:providers"),
+        );
     }
     Ok((config, model.to_string()))
 }
@@ -612,9 +678,7 @@ fn resolve_explanation_choice(
             })?;
             validate_provider_for_choice(conn, &config.id, &default.model)
         }
-        _ => Err(
-            AppError::validation("providerId 与 model 必须同时提供").with_field("model")
-        ),
+        _ => Err(AppError::validation("providerId 与 model 必须同时提供").with_field("model")),
     }
 }
 
@@ -629,12 +693,10 @@ fn resolve_thread_execution_choice(
         {
             validate_provider_for_choice(conn, provider_id, model).map_err(|err| {
                 if err.kind == ErrorKind::NotFound {
-                    AppError::not_found(
-                        "当前线程的 Provider 不存在；请在设置中重新选择或切换模型",
-                    )
-                    .with_provider(provider_id.to_string())
-                    .with_field("providerId")
-                    .with_action("open_settings:providers")
+                    AppError::not_found("当前线程的 Provider 不存在；请在设置中重新选择或切换模型")
+                        .with_provider(provider_id.to_string())
+                        .with_field("providerId")
+                        .with_action("open_settings:providers")
                 } else {
                     err
                 }
@@ -865,9 +927,7 @@ fn route_for_thread(
             cloud: false,
             deepseek_risk: false,
             prompt_version,
-            message: Some(
-                "当前线程的 Provider 不存在；请在设置中重新选择或切换模型".to_string(),
-            ),
+            message: Some("当前线程的 Provider 不存在；请在设置中重新选择或切换模型".to_string()),
             action: Some("open_settings:providers".to_string()),
             provider: None,
         }),
@@ -976,9 +1036,16 @@ fn load_messages(conn: &Connection, thread_id: &str) -> Result<Vec<AiMessageView
     Ok(messages)
 }
 
-fn thread_detail_in_conn(conn: &Connection, thread: &ThreadRow) -> Result<AiThreadDetail, AppError> {
+fn thread_detail_in_conn(
+    conn: &Connection,
+    thread: &ThreadRow,
+) -> Result<AiThreadDetail, AppError> {
     let anchor = parse_anchor_snapshot(&thread.anchor_json)?;
-    let route = route_for_thread(conn, thread.provider_id.as_deref(), thread.model_id.as_deref())?;
+    let route = route_for_thread(
+        conn,
+        thread.provider_id.as_deref(),
+        thread.model_id.as_deref(),
+    )?;
     let messages = load_messages(conn, &thread.id)?;
     Ok(AiThreadDetail {
         id: thread.id.clone(),
@@ -993,7 +1060,10 @@ fn thread_detail_in_conn(conn: &Connection, thread: &ThreadRow) -> Result<AiThre
     })
 }
 
-fn thread_summary_in_conn(conn: &Connection, thread: &ThreadRow) -> Result<AiThreadSummary, AppError> {
+fn thread_summary_in_conn(
+    conn: &Connection,
+    thread: &ThreadRow,
+) -> Result<AiThreadSummary, AppError> {
     let anchor = parse_anchor_snapshot(&thread.anchor_json)?;
     let message_count: i64 = conn
         .query_row(
@@ -1110,6 +1180,75 @@ fn route_info_in_conn(conn: &Connection) -> Result<AiRouteInfo, AppError> {
 pub fn thread_detail(db: &Database, thread_id: &str) -> Result<AiThreadDetail, AppError> {
     validate_thread_id(thread_id)?;
     load_thread_detail(db, thread_id)
+}
+
+/// Build the exact payload preview for the next turn without calling any
+/// Provider, reading Keychain secrets, or writing to SQLite. Used by the
+/// drawer's pre-send "发送的内容" panel.
+pub fn preview_context(
+    db: &Database,
+    paths: &AppPaths,
+    request: &AiPreviewRequest,
+) -> Result<AiPayloadPreview, AppError> {
+    validate_paper_id(&request.paper_id)?;
+    if let Some(page_index) = request.current_page_index {
+        if page_index < 0 {
+            return Err(AppError::validation("页码不能为负数").with_field("pageIndex"));
+        }
+    }
+    let pages = load_cached_pages(db, paths, &request.paper_id)?;
+    let question = if request.question.trim().is_empty() {
+        DEFAULT_QUESTION.to_string()
+    } else {
+        validate_question(&request.question)?
+    };
+    db.with_conn(|conn| {
+        ensure_paper_exists(conn, &request.paper_id)?;
+        let paper = load_paper_metadata(conn, &request.paper_id)?;
+        let settings = general::load(conn)?;
+        let prompt = build_explanation_prompt(&settings);
+        let (anchor, history, model) = if let Some(thread_id) = request.thread_id.as_deref() {
+            validate_thread_id(thread_id)?;
+            let thread = load_thread_row(conn, thread_id)?;
+            if thread.paper_id != request.paper_id {
+                return Err(AppError::validation("AI 线程不属于指定论文").with_field("threadId"));
+            }
+            let anchor = parse_anchor_snapshot(&thread.anchor_json)?;
+            let history = load_history(conn, thread_id, None)?;
+            let model = thread
+                .model_id
+                .clone()
+                .or_else(|| request.model.clone())
+                .unwrap_or_default();
+            (anchor, history, model)
+        } else {
+            let anchor_input = request.anchor.as_ref().ok_or_else(|| {
+                AppError::validation("预览上下文需要线程或锚点").with_field("anchor")
+            })?;
+            let anchor = resolve_anchor(conn, &pages, &request.paper_id, anchor_input)?;
+            let model = request.model.clone().unwrap_or_else(|| {
+                service::load_task_defaults(conn)
+                    .ok()
+                    .and_then(|defaults| defaults.explanation)
+                    .map(|default| default.model)
+                    .unwrap_or_default()
+            });
+            (anchor, Vec::new(), model)
+        };
+        let assembled = assemble_context_with_options(
+            &anchor,
+            &paper,
+            &pages,
+            &history,
+            &question,
+            &model,
+            &prompt,
+            &settings,
+            &request.context_options,
+            request.current_page_index,
+        );
+        Ok(assembled.preview)
+    })
 }
 
 pub fn anchor_threads(
@@ -1254,11 +1393,38 @@ pub fn prepare_ask(
     registry: &ProviderRegistry,
     request: &AiAskRequest,
 ) -> Result<PreparedAiRun, AppError> {
+    prepare_ask_with_options(
+        db,
+        paths,
+        secrets,
+        registry,
+        request,
+        &AiContextOptions::default(),
+        None,
+    )
+}
+
+/// Same as [`prepare_ask`], with explicit additive context options for the
+/// current turn (adjacent blocks / current page / whole paper) and an optional
+/// current page for free input anchored to the Paper.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_ask_with_options(
+    db: &Database,
+    paths: &AppPaths,
+    secrets: &dyn SecretStore,
+    registry: &ProviderRegistry,
+    request: &AiAskRequest,
+    context_options: &AiContextOptions,
+    current_page_index: Option<i64>,
+) -> Result<PreparedAiRun, AppError> {
     validate_paper_id(&request.paper_id)?;
+    if let Some(page_index) = current_page_index {
+        if page_index < 0 {
+            return Err(AppError::validation("页码不能为负数").with_field("pageIndex"));
+        }
+    }
     let question = validate_question(&request.question)?;
-    if request.thread_id.is_some()
-        && (request.provider_id.is_some() || request.model.is_some())
-    {
+    if request.thread_id.is_some() && (request.provider_id.is_some() || request.model.is_some()) {
         return Err(
             AppError::validation("已有线程时请通过 ai_set_thread_model 切换模型")
                 .with_field("threadId"),
@@ -1278,12 +1444,7 @@ pub fn prepare_ask(
                 let thread = resolve_thread_anchor_for_input(conn, &request.paper_id, thread_id)?;
                 let user_id = crate::ids::new_uuid_v7();
                 let assistant_id = crate::ids::new_uuid_v7();
-                (
-                    thread.id.clone(),
-                    user_id,
-                    assistant_id,
-                    Some(thread),
-                )
+                (thread.id.clone(), user_id, assistant_id, Some(thread))
             } else {
                 let anchor_input = request.anchor.as_ref().ok_or_else(|| {
                     AppError::validation("新建 AI 线程需要锚点").with_field("anchor")
@@ -1332,7 +1493,7 @@ pub fn prepare_ask(
         } else {
             load_history(conn, &thread_id, None)?
         };
-        let assembled = assemble_context(
+        let assembled = assemble_context_with_options(
             &anchor,
             &paper,
             &pages,
@@ -1341,6 +1502,8 @@ pub fn prepare_ask(
             &model,
             &prompt,
             &settings,
+            context_options,
+            current_page_index,
         );
         let metadata_json = serde_json::to_string(&assembled.metadata)
             .map_err(|_| AppError::validation("无法序列化上下文元数据").with_field("context"))?;
@@ -1474,12 +1637,13 @@ pub fn prepare_regenerate(
             .optional()
             .map_err(|e| AppError::from_sqlite("failed to load AI message", &e))?;
         let Some((thread_id, role, status, _sequence, in_reply_to, _created)) = message_row else {
-            return Err(AppError::not_found("找不到要重新生成的回答").with_field("assistantMessageId"));
+            return Err(
+                AppError::not_found("找不到要重新生成的回答").with_field("assistantMessageId")
+            );
         };
         if role != "assistant" {
-            return Err(
-                AppError::validation("只能重新生成 assistant 回答").with_field("assistantMessageId")
-            );
+            return Err(AppError::validation("只能重新生成 assistant 回答")
+                .with_field("assistantMessageId"));
         }
         if status == "superseded" {
             return Err(AppError::validation("该回答已被取代，请重新生成当前回答")
@@ -1490,25 +1654,23 @@ pub fn prepare_regenerate(
         let user_message_id = in_reply_to.ok_or_else(|| {
             AppError::validation("该回答没有对应的 user 消息").with_field("assistantMessageId")
         })?;
-        let user_message: Option<(String, i64, String)> = conn
+        let user_message: Option<(String, i64, String, Option<String>)> = conn
             .query_row(
-                "SELECT role, sequence_no, content_markdown FROM ai_messages
+                "SELECT role, sequence_no, content_markdown, context_json FROM ai_messages
                  WHERE id = ?1 AND thread_id = ?2",
                 params![user_message_id, thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|e| AppError::from_sqlite("failed to load user message", &e))?;
-        let Some((user_role, user_sequence, question)) = user_message else {
+        let Some((user_role, user_sequence, question, user_context_json)) = user_message else {
             return Err(
                 AppError::validation("找不到对应的 user 消息").with_field("assistantMessageId")
             );
         };
         if user_role != "user" {
-            return Err(
-                AppError::validation("in_reply_to_id 必须指向 user 消息")
-                    .with_field("assistantMessageId"),
-            );
+            return Err(AppError::validation("in_reply_to_id 必须指向 user 消息")
+                .with_field("assistantMessageId"));
         }
 
         let (config, model) = resolve_thread_execution_choice(
@@ -1520,7 +1682,17 @@ pub fn prepare_regenerate(
         registry.preflight_chat(&runtime)?;
 
         let history = load_history(conn, &thread_id, Some(user_sequence))?;
-        let assembled = assemble_context(
+        let original_metadata = user_context_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<AiContextMetadata>(raw).ok());
+        let context_options = original_metadata
+            .as_ref()
+            .map(|metadata| metadata.context_options.clone())
+            .unwrap_or_default();
+        let original_page_index = original_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.page_index);
+        let assembled = assemble_context_with_options(
             &anchor,
             &paper,
             &pages,
@@ -1529,6 +1701,8 @@ pub fn prepare_regenerate(
             &model,
             &prompt,
             &settings,
+            &context_options,
+            original_page_index,
         );
         let metadata_json = serde_json::to_string(&assembled.metadata)
             .map_err(|_| AppError::validation("无法序列化上下文元数据").with_field("context"))?;
@@ -1712,11 +1886,7 @@ pub async fn execute_ai_run(
             } else {
                 outcome.text
             };
-            let usage = success_usage(
-                &outcome.usage,
-                prepared.estimated_input_tokens,
-                &text,
-            );
+            let usage = success_usage(&outcome.usage, prepared.estimated_input_tokens, &text);
             (text, "complete".to_string(), usage, None, false)
         }
         Err(err) if err.kind == ErrorKind::Cancelled => {
@@ -1730,24 +1900,12 @@ pub async fn execute_ai_run(
                 "incomplete"
             };
             let usage = estimated_usage(prepared.estimated_input_tokens, &partial);
-            (
-                partial,
-                status.to_string(),
-                usage,
-                Some(err),
-                false,
-            )
+            (partial, status.to_string(), usage, Some(err), false)
         }
     };
 
-    let finalize_result = finalize_assistant_message(
-        &db,
-        &prepared,
-        &final_text,
-        &status,
-        &usage,
-        error.as_ref(),
-    );
+    let finalize_result =
+        finalize_assistant_message(&db, &prepared, &final_text, &status, &usage, error.as_ref());
     let thread = match finalize_result {
         Ok(()) => {
             let thread_id = prepared.thread_id.clone();
@@ -1792,11 +1950,8 @@ pub fn set_thread_model(
     validate_thread_id(&request.thread_id)?;
     db.with_conn(|conn| {
         let thread = load_thread_row(conn, &request.thread_id)?;
-        let (config, model) = validate_provider_for_choice(
-            conn,
-            &request.provider_id,
-            &request.model,
-        )?;
+        let (config, model) =
+            validate_provider_for_choice(conn, &request.provider_id, &request.model)?;
         let now = crate::clock::now_utc_millis();
         conn.execute(
             "UPDATE ai_threads SET provider_id = ?1, model_id = ?2, updated_at = ?3 WHERE id = ?4",

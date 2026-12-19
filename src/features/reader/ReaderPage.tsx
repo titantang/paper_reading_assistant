@@ -10,8 +10,12 @@ import { AiDrawer, type AiPendingModel } from "./ai/AiDrawer";
 import type {
   AiAnchorInput,
   AiAnchorSnapshot,
+  AiAskRequest,
+  AiContextOptions,
   AiEvent,
+  AiExcerptView,
   AiPayloadPreview,
+  AiPreviewRequest,
   AiRouteInfo,
   AiRunResult,
   AiThreadDetail,
@@ -67,6 +71,25 @@ import type {
 export const PROGRESS_SAVE_DEBOUNCE_MS = 300;
 export const PREFETCH_DELAY_MS = 300;
 const DEFAULT_AI_QUESTION = "请解释这段内容。";
+
+function hasEnabledContextOptions(options?: AiContextOptions | null): boolean {
+  return Boolean(
+    options &&
+      (options.includeAdjacentBlocks ||
+        options.includeCurrentPage ||
+        options.includeFullPaper),
+  );
+}
+
+function normalizeContextOptions(
+  options?: AiContextOptions | null,
+): AiContextOptions {
+  return {
+    includeAdjacentBlocks: Boolean(options?.includeAdjacentBlocks),
+    includeCurrentPage: Boolean(options?.includeCurrentPage),
+    includeFullPaper: Boolean(options?.includeFullPaper),
+  };
+}
 
 const VIEW_MODES: Array<{ key: ViewMode; label: string }> = [
   { key: "original", label: "原文" },
@@ -271,6 +294,10 @@ export function ReaderPage({
   );
   const [aiProviders, setAiProviders] = useState<ProviderSummary[]>([]);
   const [aiProvidersLoaded, setAiProvidersLoaded] = useState(false);
+  const [aiExcerpts, setAiExcerpts] = useState<AiExcerptView[]>([]);
+  const [aiExcerptBusy, setAiExcerptBusy] = useState(false);
+  const [aiExcerptError, setAiExcerptError] =
+    useState<AppErrorEnvelope | null>(null);
 
   const progressRef = useRef<ReadingProgress | null>(null);
   const dirtyRef = useRef(false);
@@ -705,6 +732,9 @@ export function ReaderPage({
     aiPendingModelRef.current = null;
     setAiProviders([]);
     setAiProvidersLoaded(false);
+    setAiExcerpts([]);
+    setAiExcerptBusy(false);
+    setAiExcerptError(null);
     aiRunSeqRef.current += 1;
     aiLookupSeqRef.current += 1;
     if (aiActiveJobRef.current) {
@@ -1223,6 +1253,165 @@ export function ReaderPage({
     }
   }, [backend, paper.id]);
 
+  const refreshAiExcerpts = useCallback(async () => {
+    try {
+      const list = await backend.aiExcerptsList(paper.id);
+      if (!mountedRef.current) return;
+      setAiExcerpts(list);
+    } catch {
+      // Excerpt listing is best-effort; save/edit/delete surface their errors.
+    }
+  }, [backend, paper.id]);
+
+  useEffect(() => {
+    if (!aiOpen) return;
+    void refreshAiExcerpts();
+  }, [aiOpen, refreshAiExcerpts]);
+
+  const handlePreviewAiContext = useCallback(
+    async (
+      question: string,
+      contextOptions: AiContextOptions,
+    ): Promise<AiPayloadPreview | null> => {
+      const thread = aiThreadRef.current;
+      const anchor = aiAnchorInputRef.current;
+      const request: AiPreviewRequest = {
+        paperId: paper.id,
+        threadId: thread?.id ?? null,
+        anchor: thread ? null : anchor,
+        question: question.trim() || DEFAULT_AI_QUESTION,
+        contextOptions: normalizeContextOptions(contextOptions),
+        currentPageIndex: progressRef.current?.pageIndex ?? 0,
+      };
+      if (!request.threadId && !request.anchor) {
+        const fallbackAnchor: AiAnchorInput = {
+          kind: "page",
+          pageIndex: progressRef.current?.pageIndex ?? 0,
+        };
+        request.anchor = fallbackAnchor;
+      }
+      try {
+        const preview = await backend.aiPreviewContext(request);
+        return mountedRef.current ? preview : null;
+      } catch {
+        return null;
+      }
+    },
+    [backend, paper.id],
+  );
+
+  const handleSaveAiExcerpt = useCallback(
+    async (assistantMessageId: string) => {
+      if (aiExcerptBusy) return;
+      setAiExcerptBusy(true);
+      setAiExcerptError(null);
+      try {
+        const result = await backend.aiExcerptSave({
+          paperId: paper.id,
+          assistantMessageId,
+          pageIndex: progressRef.current?.pageIndex ?? null,
+        });
+        if (!mountedRef.current) return;
+        setAiExcerpts((previous) => {
+          const exists = previous.some(
+            (item) => item.id === result.excerpt.id,
+          );
+          return exists
+            ? previous.map((item) =>
+                item.id === result.excerpt.id ? result.excerpt : item,
+              )
+            : [...previous, result.excerpt];
+        });
+      } catch (error: unknown) {
+        if (mountedRef.current) {
+          setAiExcerptError(normalizeError(error));
+        }
+      } finally {
+        if (mountedRef.current) setAiExcerptBusy(false);
+      }
+    },
+    [aiExcerptBusy, backend, paper.id],
+  );
+
+  const handleUpdateAiExcerpt = useCallback(
+    async (excerptId: string, assistantMessageId: string) => {
+      if (aiExcerptBusy) return;
+      setAiExcerptBusy(true);
+      setAiExcerptError(null);
+      try {
+        const updated = await backend.aiExcerptUpdate({
+          paperId: paper.id,
+          excerptId,
+          assistantMessageId,
+        });
+        if (!mountedRef.current) return;
+        setAiExcerpts((previous) =>
+          previous.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      } catch (error: unknown) {
+        if (mountedRef.current) {
+          setAiExcerptError(normalizeError(error));
+        }
+      } finally {
+        if (mountedRef.current) setAiExcerptBusy(false);
+      }
+    },
+    [aiExcerptBusy, backend, paper.id],
+  );
+
+  const handleEditAiExcerpt = useCallback(
+    async (
+      excerptId: string,
+      input: { questionMarkdown?: string; answerMarkdown?: string },
+    ) => {
+      if (aiExcerptBusy) return;
+      setAiExcerptBusy(true);
+      setAiExcerptError(null);
+      try {
+        const updated = await backend.aiExcerptEdit({
+          paperId: paper.id,
+          excerptId,
+          questionMarkdown: input.questionMarkdown ?? null,
+          answerMarkdown: input.answerMarkdown ?? null,
+        });
+        if (!mountedRef.current) return;
+        setAiExcerpts((previous) =>
+          previous.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      } catch (error: unknown) {
+        if (mountedRef.current) {
+          setAiExcerptError(normalizeError(error));
+        }
+        throw error;
+      } finally {
+        if (mountedRef.current) setAiExcerptBusy(false);
+      }
+    },
+    [aiExcerptBusy, backend, paper.id],
+  );
+
+  const handleDeleteAiExcerpt = useCallback(
+    async (excerptId: string) => {
+      if (aiExcerptBusy) return;
+      setAiExcerptBusy(true);
+      setAiExcerptError(null);
+      try {
+        await backend.aiExcerptDelete({ paperId: paper.id, excerptId });
+        if (!mountedRef.current) return;
+        setAiExcerpts((previous) =>
+          previous.filter((item) => item.id !== excerptId),
+        );
+      } catch (error: unknown) {
+        if (mountedRef.current) {
+          setAiExcerptError(normalizeError(error));
+        }
+      } finally {
+        if (mountedRef.current) setAiExcerptBusy(false);
+      }
+    },
+    [aiExcerptBusy, backend, paper.id],
+  );
+
   const aiDisclosureProvider = useCallback((): ProviderSummary | null => {
     const thread = aiThreadRef.current;
     let provider: ProviderSummary | null = thread?.route.provider ?? null;
@@ -1348,6 +1537,8 @@ export function ReaderPage({
       question: string;
       providerId?: string | null;
       model?: string | null;
+      contextOptions?: AiContextOptions | null;
+      currentPageIndex?: number | null;
     }) => {
       const threadId = options.threadId ?? null;
       const anchor = options.anchor ?? null;
@@ -1400,23 +1591,29 @@ export function ReaderPage({
         void runAiAsk(options);
       };
       const pending = aiPendingModelRef.current;
+      const contextOptions = normalizeContextOptions(options.contextOptions);
+      const askRequest: AiAskRequest = {
+        paperId: paper.id,
+        threadId,
+        anchor: threadId ? null : anchor,
+        question: options.question,
+        providerId: threadId
+          ? null
+          : (options.providerId ?? pending?.providerId ?? null),
+        model: threadId ? null : (options.model ?? pending?.model ?? null),
+      };
+      if (hasEnabledContextOptions(contextOptions)) {
+        askRequest.contextOptions = contextOptions;
+      }
+      const targetAnchorKind = thread?.anchor.kind ?? anchor?.kind;
+      if (
+        targetAnchorKind === "paper" &&
+        typeof options.currentPageIndex === "number"
+      ) {
+        askRequest.currentPageIndex = options.currentPageIndex;
+      }
       await executeAiStream(
-        (onEvent) =>
-          backend.aiAsk(
-            {
-              paperId: paper.id,
-              threadId,
-              anchor: threadId ? null : anchor,
-              question: options.question,
-              providerId: threadId
-                ? null
-                : (options.providerId ?? pending?.providerId ?? null),
-              model: threadId
-                ? null
-                : (options.model ?? pending?.model ?? null),
-            },
-            onEvent,
-          ),
+        (onEvent) => backend.aiAsk(askRequest, onEvent),
         retry,
       );
     },
@@ -1591,15 +1788,27 @@ export function ReaderPage({
   );
 
   const handleAskAiQuestion = useCallback(
-    (question: string) => {
+    (question: string, contextOptions?: AiContextOptions) => {
       const thread = aiThreadRef.current;
+      const currentPageIndex = progressRef.current?.pageIndex ?? 0;
+      const anchor = aiAnchorInputRef.current ?? {
+        kind: "page" as const,
+        pageIndex: currentPageIndex,
+      };
       if (thread) {
-        void runAiAsk({ threadId: thread.id, question });
+        void runAiAsk({
+          threadId: thread.id,
+          question,
+          contextOptions,
+          currentPageIndex,
+        });
       } else {
         void runAiAsk({
           threadId: null,
-          anchor: aiAnchorInputRef.current,
+          anchor,
           question,
+          contextOptions,
+          currentPageIndex,
         });
       }
     },
@@ -2554,6 +2763,10 @@ export function ReaderPage({
           streamingJobId={aiStreamingJobId}
           error={aiError ?? aiRouteError}
           preview={aiPreview}
+          excerpts={aiExcerpts}
+          excerptBusy={aiExcerptBusy}
+          excerptError={aiExcerptError}
+          onPreviewContext={handlePreviewAiContext}
           onClose={closeAiDrawer}
           onNewQuestion={() => void handleNewAiQuestion()}
           onSelectThread={(threadId) => void handleSelectAiThread(threadId)}
@@ -2561,6 +2774,16 @@ export function ReaderPage({
           onStop={handleStopAi}
           onRegenerate={(assistantMessageId) =>
             void runAiRegenerate(assistantMessageId)
+          }
+          onSaveExcerpt={(assistantMessageId) =>
+            void handleSaveAiExcerpt(assistantMessageId)
+          }
+          onUpdateExcerpt={(excerptId, assistantMessageId) =>
+            void handleUpdateAiExcerpt(excerptId, assistantMessageId)
+          }
+          onEditExcerpt={handleEditAiExcerpt}
+          onDeleteExcerpt={(excerptId) =>
+            void handleDeleteAiExcerpt(excerptId)
           }
           onSwitchModel={handleSwitchAiModel}
           onOpenSettings={onOpenSettings}

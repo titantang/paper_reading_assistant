@@ -10,6 +10,7 @@ import { App } from "../../App";
 import type { Backend } from "../../lib/backend";
 import {
   makeAiAnchorSnapshot,
+  makeAiExcerpt,
   makeAiMessage,
   makeAiRoute,
   makeAiRouteForThread,
@@ -1136,6 +1137,454 @@ describe("Reader AI Thread workflow", () => {
     expect(aiAsk).not.toHaveBeenCalled();
     await within(drawer).findByText("OpenAI · gpt-strong");
     expect(within(drawer).getByText("云端")).toBeInTheDocument();
+  });
+
+  it("offers suggestion prompts, previews and sends explicit extra context with token warning", async () => {
+    const pageAnchor: AiAnchorInput = { kind: "page", pageIndex: 0 };
+    const aiPreviewContext = vi.fn(
+      async (request: {
+        question?: string;
+        contextOptions?: {
+          includeAdjacentBlocks?: boolean;
+          includeCurrentPage?: boolean;
+          includeFullPaper?: boolean;
+        } | null;
+      }): Promise<AiPayloadPreview> => {
+        const options = request.contextOptions ?? {};
+        const full = Boolean(options.includeFullPaper);
+        const snapshot = makeAiAnchorSnapshot(pageAnchor);
+        return {
+          systemPrompt: "mock system prompt",
+          messages: [
+            {
+              role: "user",
+              content: full
+                ? "送出的内容：整篇全文 SECOND_PAGE"
+                : "送出的内容：当前页 CURRENT_PAGE",
+            },
+          ],
+          metadata: {
+            anchorKind: snapshot.kind,
+            anchorKey: snapshot.anchorKey,
+            highlightId: null,
+            pageIndex: 0,
+            blockId: null,
+            includedBlockIds: full ? ["p0-b0", "p1-b0"] : ["p0-b0"],
+            includedBlockCount: full ? 2 : 1,
+            quoteChars: 0,
+            sourceChars: full ? 12000 : 320,
+            historyMessageCount: 0,
+            language: "zh-CN",
+            paperTitle: "Attention Is All You Need",
+            paperAuthors: ["Vaswani"],
+            paperYear: 2017,
+            estimatedInputTokens: full ? 3000 : 120,
+            promptVersion: "explanation-v1",
+            scope: full ? "whole_paper" : "current_page",
+            contextOptions: options,
+          },
+          estimatedInputTokens: full ? 3000 : 120,
+        };
+      },
+    );
+    const aiAsk = vi.fn(
+      async (request: AiAskRequest, onEvent: (event: AiEvent) => void) => {
+        const anchor = request.anchor as AiAnchorInput;
+        const preview = await aiPreviewContext({
+          question: request.question,
+          contextOptions: request.contextOptions,
+        });
+        const { thread, userMessage, assistantMessage } = makeStreamThread(
+          anchor,
+          {
+            question: request.question,
+            assistantContent: "回答",
+            assistantStatus: "complete",
+          },
+        );
+        onEvent({
+          type: "started",
+          jobId: "0193b1a0-0000-7000-8000-000000000411",
+          thread,
+          userMessageId: userMessage.id,
+          assistantMessageId: assistantMessage.id,
+          preview,
+        });
+        const finalThread = {
+          ...thread,
+          messages: [userMessage, assistantMessage],
+        };
+        onEvent({
+          type: "finished",
+          thread: finalThread,
+          assistantMessage,
+          cancelled: false,
+          error: null,
+        });
+        return {
+          thread: finalThread,
+          assistantMessage,
+          cancelled: false,
+          error: null,
+          preview,
+        };
+      },
+    );
+    const backend = baseBackend({
+      aiAnchorThreads: vi.fn(async (paperId: string, anchor: AiAnchorInput) =>
+        makeAnchorThreads(paperId, anchor),
+      ),
+      aiPreviewContext,
+      aiAsk,
+      annotationsSnapshot: vi.fn(async () => makeSnapshotWith()),
+    });
+    const user = await openReader(backend);
+    await user.click(screen.getByRole("button", { name: "AI 解释" }));
+    const drawer = await screen.findByRole("complementary", {
+      name: "AI 解释",
+    });
+    expect(
+      within(drawer).getByRole("button", { name: "用三句话解释方法" }),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("button", { name: "论文局限性" }),
+    ).toBeInTheDocument();
+
+    // Suggestion click is an explicit ask on the current-page anchor.
+    await user.click(
+      within(drawer).getByRole("button", { name: "用三句话解释方法" }),
+    );
+    await waitFor(() => expect(aiAsk).toHaveBeenCalledTimes(1));
+    expect(aiAsk).toHaveBeenCalledWith(
+      {
+        paperId: PAPER_ID,
+        threadId: null,
+        anchor: pageAnchor,
+        question: "用三句话解释这篇论文的方法",
+        providerId: null,
+        model: null,
+      },
+      expect.any(Function),
+    );
+
+    await within(drawer).findByText("回答");
+    const input = within(drawer).getByRole("textbox", { name: "AI 追问" });
+    await user.type(input, "这一页讲了什么？");
+    await waitFor(() =>
+      expect(within(drawer).getByText(/送出的内容：当前页 CURRENT_PAGE/)).toBeInTheDocument(),
+    );
+    // Pre-send preview reflects the current payload, not the whole paper.
+    expect(
+      within(drawer).queryByText(/整篇文本约/),
+    ).not.toBeInTheDocument();
+    const fullPaper = within(drawer).getByRole("checkbox", {
+      name: /整篇文本/,
+    });
+    await user.click(fullPaper);
+    await waitFor(() =>
+      expect(aiPreviewContext).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          contextOptions: expect.objectContaining({
+            includeFullPaper: true,
+          }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        within(drawer).getByText(/整篇文本约 12000 字符/),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      within(drawer).getAllByText(/约 3000 tokens/).length,
+    ).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(
+        within(drawer).getByText(/送出的内容：整篇全文 SECOND_PAGE/),
+      ).toBeInTheDocument(),
+    );
+    await user.click(within(drawer).getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(aiAsk).toHaveBeenCalledTimes(2));
+    expect(aiAsk).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        paperId: PAPER_ID,
+        question: "这一页讲了什么？",
+        contextOptions: {
+          includeAdjacentBlocks: false,
+          includeCurrentPage: false,
+          includeFullPaper: true,
+        },
+      }),
+      expect.any(Function),
+    );
+  });
+
+  it("only complete answers can be saved to Obsidian, and saved excerpts can be edited/deleted independently", async () => {
+    const anchor: AiAnchorInput = {
+      kind: "selection",
+      pageIndex: 0,
+      quote: "ention is all",
+      textStart: 3,
+      textEnd: 16,
+    };
+    const thread = makeAiThread({
+      id: THREAD_ID,
+      anchor: makeAiAnchorSnapshot(anchor),
+      messages: [
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000301",
+          threadId: THREAD_ID,
+          sequenceNo: 1,
+          role: "user",
+          contentMarkdown: "请解释这段内容。",
+        }),
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000303",
+          threadId: THREAD_ID,
+          sequenceNo: 2,
+          role: "assistant",
+          contentMarkdown: "不完整回答",
+          status: "incomplete",
+          inReplyToId: "0193b1a0-0000-7000-8000-000000000301",
+        }),
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000302",
+          threadId: THREAD_ID,
+          sequenceNo: 3,
+          role: "assistant",
+          contentMarkdown: "完整回答",
+          status: "complete",
+          inReplyToId: "0193b1a0-0000-7000-8000-000000000301",
+          providerId: "mock",
+          modelId: "mock-explain",
+        }),
+      ],
+    });
+    let excerpts = [] as ReturnType<typeof makeAiExcerpt>[];
+    const aiExcerptSave = vi.fn(async (request: { assistantMessageId: string; pageIndex?: number | null }) => {
+      const excerpt = makeAiExcerpt({
+        id: "0193b1a0-0000-7000-8000-000000000501",
+        sourceMessageId: request.assistantMessageId,
+        sourceThreadId: THREAD_ID,
+        sourceQuestionMessageId: "0193b1a0-0000-7000-8000-000000000301",
+        answerMarkdown: "已保存的 AI 回答",
+        pageIndex: request.pageIndex ?? 0,
+      });
+      excerpts = [excerpt];
+      return { excerpt, created: true };
+    });
+    const aiExcerptEdit = vi.fn(async (request: { excerptId: string; answerMarkdown?: string | null }) => {
+      const updated = {
+        ...excerpts[0],
+        answerMarkdown: request.answerMarkdown ?? excerpts[0].answerMarkdown,
+      };
+      excerpts = [updated];
+      return updated;
+    });
+    const aiExcerptDelete = vi.fn(async () => {
+      excerpts = [];
+      return true;
+    });
+    const createHighlight = vi.fn();
+    const backend = baseBackend({
+      aiAnchorThreads: vi.fn(async (paperId: string, anchorInput: AiAnchorInput) =>
+        makeAnchorThreads(paperId, anchorInput, {
+          threads: [makeAiThreadSummary({ id: THREAD_ID })],
+          latest: thread,
+        }),
+      ),
+      aiExcerptsList: vi.fn(async () => excerpts),
+      aiExcerptSave,
+      aiExcerptEdit,
+      aiExcerptDelete,
+      createHighlight,
+      annotationsSnapshot: vi.fn(async () => makeSnapshotWith()),
+    });
+    const user = await openReader(backend);
+    harness.selection = {
+      pageIndex: 0,
+      textStart: 3,
+      textEnd: 16,
+      quoteExact: "ention is all",
+      quotePrefix: "Att",
+      quoteSuffix: " you need.",
+      rects: [[0.1, 0.7, 0.6, 0.75]],
+    };
+    await user.click(screen.getByRole("button", { name: "模拟选区" }));
+    await user.click(
+      within(await screen.findByRole("toolbar", { name: "选区工具" })).getByRole(
+        "button",
+        { name: "问 AI" },
+      ),
+    );
+    const drawer = await screen.findByRole("complementary", {
+      name: "AI 解释",
+    });
+    await within(drawer).findByText("完整回答");
+    const incompleteMessage = within(drawer).getByTestId(
+      "ai-message-0193b1a0-0000-7000-8000-000000000303",
+    );
+    const completeMessage = within(drawer).getByTestId(
+      "ai-message-0193b1a0-0000-7000-8000-000000000302",
+    );
+    expect(
+      within(incompleteMessage).queryByRole("button", {
+        name: "保存到 Obsidian",
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(completeMessage).getByRole("button", {
+        name: "保存到 Obsidian",
+      }),
+    );
+    await waitFor(() => expect(aiExcerptSave).toHaveBeenCalledTimes(1));
+    expect(aiExcerptSave).toHaveBeenCalledWith({
+      paperId: PAPER_ID,
+      assistantMessageId: "0193b1a0-0000-7000-8000-000000000302",
+      pageIndex: 0,
+    });
+    expect(createHighlight).not.toHaveBeenCalled();
+    await within(drawer).findByText("已保存的 AI 回答");
+    expect(within(drawer).getByText("已保存到 Obsidian")).toBeInTheDocument();
+
+    // Edit the saved excerpt independently.
+    await user.click(within(drawer).getByRole("button", { name: "编辑摘录" }));
+    const answerField = within(drawer).getByLabelText("编辑摘录回答");
+    await user.clear(answerField);
+    await user.type(answerField, "编辑后的摘录回答");
+    await user.click(within(drawer).getByRole("button", { name: "保存编辑" }));
+    await waitFor(() => expect(aiExcerptEdit).toHaveBeenCalledTimes(1));
+    expect(aiExcerptEdit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paperId: PAPER_ID,
+        excerptId: "0193b1a0-0000-7000-8000-000000000501",
+        answerMarkdown: "编辑后的摘录回答",
+      }),
+    );
+    await within(drawer).findByText("编辑后的摘录回答");
+
+    // Delete the excerpt without touching the thread message.
+    await user.click(within(drawer).getByRole("button", { name: "删除摘录" }));
+    await waitFor(() => expect(aiExcerptDelete).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(within(drawer).queryByText("编辑后的摘录回答")).toBeNull(),
+    );
+    expect(within(drawer).getByText("完整回答")).toBeInTheDocument();
+    expect(
+      within(completeMessage).getByRole("button", { name: "保存到 Obsidian" }),
+    ).toBeInTheDocument();
+  });
+
+  it("regenerated answers offer explicit 更新已保存摘录 instead of silently overwriting saved excerpts", async () => {
+    const anchor = selectionAnchorInput();
+    const thread = makeAiThread({
+      id: THREAD_ID,
+      anchor: makeAiAnchorSnapshot(anchor),
+      messages: [
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000301",
+          threadId: THREAD_ID,
+          sequenceNo: 1,
+          role: "user",
+          contentMarkdown: "请解释这段内容。",
+        }),
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000302",
+          threadId: THREAD_ID,
+          sequenceNo: 2,
+          role: "assistant",
+          contentMarkdown: "旧回答",
+          status: "superseded",
+          inReplyToId: "0193b1a0-0000-7000-8000-000000000301",
+          providerId: "mock",
+          modelId: "mock-explain",
+        }),
+        makeAiMessage({
+          id: "0193b1a0-0000-7000-8000-000000000305",
+          threadId: THREAD_ID,
+          sequenceNo: 3,
+          role: "assistant",
+          contentMarkdown: "新回答",
+          status: "complete",
+          inReplyToId: "0193b1a0-0000-7000-8000-000000000301",
+          providerId: "mock",
+          modelId: "mock-explain",
+        }),
+      ],
+    });
+    let excerpts = [
+      makeAiExcerpt({
+        id: "0193b1a0-0000-7000-8000-000000000501",
+        sourceThreadId: THREAD_ID,
+        sourceMessageId: "0193b1a0-0000-7000-8000-000000000302",
+        sourceQuestionMessageId: "0193b1a0-0000-7000-8000-000000000301",
+        answerMarkdown: "旧回答",
+      }),
+    ];
+    const aiExcerptUpdate = vi.fn(async (request: { excerptId: string; assistantMessageId: string }) => {
+      const updated = {
+        ...excerpts[0],
+        sourceMessageId: request.assistantMessageId,
+        answerMarkdown: "新回答（已更新摘录）",
+      };
+      excerpts = [updated];
+      return updated;
+    });
+    const aiExcerptSave = vi.fn();
+    const backend = baseBackend({
+      aiAnchorThreads: vi.fn(async (paperId: string, anchorInput: AiAnchorInput) =>
+        makeAnchorThreads(paperId, anchorInput, {
+          threads: [makeAiThreadSummary({ id: THREAD_ID })],
+          latest: thread,
+        }),
+      ),
+      aiExcerptsList: vi.fn(async () => excerpts),
+      aiExcerptUpdate,
+      aiExcerptSave,
+      annotationsSnapshot: vi.fn(async () => makeSnapshotWith()),
+    });
+    const user = await openReader(backend);
+    harness.selection = {
+      pageIndex: 0,
+      textStart: 3,
+      textEnd: 16,
+      quoteExact: "ention is all",
+      quotePrefix: "Att",
+      quoteSuffix: " you need.",
+      rects: [[0.1, 0.7, 0.6, 0.75]],
+    };
+    await user.click(screen.getByRole("button", { name: "模拟选区" }));
+    await user.click(
+      within(await screen.findByRole("toolbar", { name: "选区工具" })).getByRole(
+        "button",
+        { name: "问 AI" },
+      ),
+    );
+    const drawer = await screen.findByRole("complementary", {
+      name: "AI 解释",
+    });
+    await within(drawer).findByText("新回答");
+    const newMessage = within(drawer).getByTestId(
+      "ai-message-0193b1a0-0000-7000-8000-000000000305",
+    );
+    expect(aiExcerptUpdate).not.toHaveBeenCalled();
+    expect(
+      within(newMessage).queryByRole("button", { name: "保存到 Obsidian" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(newMessage).getByRole("button", { name: "更新已保存摘录" }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(newMessage).getByRole("button", { name: "更新已保存摘录" }),
+    );
+    await waitFor(() => expect(aiExcerptUpdate).toHaveBeenCalledTimes(1));
+    expect(aiExcerptUpdate).toHaveBeenCalledWith({
+      paperId: PAPER_ID,
+      excerptId: "0193b1a0-0000-7000-8000-000000000501",
+      assistantMessageId: "0193b1a0-0000-7000-8000-000000000305",
+    });
+    expect(aiExcerptSave).not.toHaveBeenCalled();
+    await within(drawer).findByText("新回答（已更新摘录）");
   });
 });
 

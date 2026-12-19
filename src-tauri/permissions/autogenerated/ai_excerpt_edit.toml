@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-excerpt-edit"
+description = "Enables the ai_excerpt_edit command without any pre-configured scope."
+commands.allow = ["ai_excerpt_edit"]
+
+[[permission]]
+identifier = "deny-ai-excerpt-edit"
+description = "Denies the ai_excerpt_edit command without any pre-configured scope."
+commands.deny = ["ai_excerpt_edit"]

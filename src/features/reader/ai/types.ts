@@ -35,6 +35,12 @@ export interface AiAnchorSnapshot {
   rects?: Array<[number, number, number, number]> | null;
 }
 
+export interface AiContextOptions {
+  includeAdjacentBlocks?: boolean;
+  includeCurrentPage?: boolean;
+  includeFullPaper?: boolean;
+}
+
 export interface AiContextMetadata {
   anchorKind: AiAnchorKind;
   anchorKey: string;
@@ -53,6 +59,7 @@ export interface AiContextMetadata {
   estimatedInputTokens: number;
   promptVersion: string;
   scope: string;
+  contextOptions?: AiContextOptions;
 }
 
 export interface AiPreviewMessage {
@@ -170,6 +177,67 @@ export interface AiAskRequest {
   question: string;
   providerId?: string | null;
   model?: string | null;
+  contextOptions?: AiContextOptions | null;
+  currentPageIndex?: number | null;
+}
+
+export interface AiPreviewRequest {
+  paperId: string;
+  threadId?: string | null;
+  anchor?: AiAnchorInput | null;
+  question?: string;
+  contextOptions?: AiContextOptions | null;
+  currentPageIndex?: number | null;
+  providerId?: string | null;
+  model?: string | null;
+}
+
+export interface AiExcerptView {
+  id: string;
+  paperId: string;
+  highlightId: string | null;
+  anchorKind: AiAnchorKind;
+  pageIndex: number | null;
+  anchor: AiAnchorSnapshot;
+  questionMarkdown: string;
+  answerMarkdown: string;
+  providerId: string;
+  modelId: string;
+  promptVersion: string;
+  sourceThreadId: string | null;
+  sourceMessageId: string | null;
+  sourceQuestionMessageId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveAiExcerptRequest {
+  paperId: string;
+  assistantMessageId: string;
+  pageIndex?: number | null;
+}
+
+export interface SaveAiExcerptResult {
+  excerpt: AiExcerptView;
+  created: boolean;
+}
+
+export interface UpdateAiExcerptRequest {
+  paperId: string;
+  excerptId: string;
+  assistantMessageId: string;
+}
+
+export interface EditAiExcerptRequest {
+  paperId: string;
+  excerptId: string;
+  questionMarkdown?: string | null;
+  answerMarkdown?: string | null;
+}
+
+export interface DeleteAiExcerptRequest {
+  paperId: string;
+  excerptId: string;
 }
 
 export interface AiRegenerateRequest {

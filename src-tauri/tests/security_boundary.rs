@@ -145,6 +145,12 @@ fn capability_is_narrow_and_grants_only_core_dialog_and_allowlisted_commands() {
             "allow-ai-regenerate",
             "allow-ai-cancel",
             "allow-ai-set-thread-model",
+            "allow-ai-preview-context",
+            "allow-ai-excerpts-list",
+            "allow-ai-excerpt-save",
+            "allow-ai-excerpt-update",
+            "allow-ai-excerpt-edit",
+            "allow-ai-excerpt-delete",
         ]
     );
     let forbidden = [
@@ -237,6 +243,12 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
         "ai_regenerate",
         "ai_cancel",
         "ai_set_thread_model",
+        "ai_preview_context",
+        "ai_excerpts_list",
+        "ai_excerpt_save",
+        "ai_excerpt_update",
+        "ai_excerpt_edit",
+        "ai_excerpt_delete",
     ] {
         assert!(
             build_rs.contains(&format!("\"{command}\"")),
@@ -308,6 +320,12 @@ fn only_dialog_and_log_plugins_are_registered_and_custom_commands_are_allowliste
     assert!(lib_rs.contains("commands::ai::ai_regenerate"));
     assert!(lib_rs.contains("commands::ai::ai_cancel"));
     assert!(lib_rs.contains("commands::ai::ai_set_thread_model"));
+    assert!(lib_rs.contains("commands::ai::ai_preview_context"));
+    assert!(lib_rs.contains("commands::ai::ai_excerpts_list"));
+    assert!(lib_rs.contains("commands::ai::ai_excerpt_save"));
+    assert!(lib_rs.contains("commands::ai::ai_excerpt_update"));
+    assert!(lib_rs.contains("commands::ai::ai_excerpt_edit"));
+    assert!(lib_rs.contains("commands::ai::ai_excerpt_delete"));
     for forbidden in [
         "tauri_plugin_fs",
         "tauri_plugin_http",

@@ -7,15 +7,21 @@
 //! stores request metadata (never full paper text or secrets).
 
 pub mod context;
+pub mod excerpts;
 pub mod service;
 
 pub use context::{
-    AiAnchorInput, AiAnchorKind, AiAnchorSnapshot, AiContextMetadata, AiPayloadPreview,
-    AiPreviewMessage,
+    AiAnchorInput, AiAnchorKind, AiAnchorSnapshot, AiContextMetadata, AiContextOptions,
+    AiPayloadPreview, AiPreviewMessage,
+};
+pub use excerpts::{
+    AiExcerptView, DeleteAiExcerptRequest, EditAiExcerptRequest, SaveAiExcerptRequest,
+    SaveAiExcerptResult, UpdateAiExcerptFromMessageRequest,
 };
 pub use service::{
-    AiAnchorThreads, AiAskRequest, AiCreateThreadRequest, AiEvent, AiMessageView, AiRegenerateRequest,
-    AiRouteInfo, AiRunResult, AiSetThreadModelRequest, AiStreamExecutor, AiThreadDetail,
-    AiThreadRoute, AiThreadSummary, AiTokenUsage, PreparedAiRun, RegistryAiExecutor,
-    execute_ai_run, prepare_ask, prepare_regenerate,
+    execute_ai_run, prepare_ask, prepare_ask_with_options, prepare_regenerate, preview_context,
+    AiAnchorThreads, AiAskCommandRequest, AiAskRequest, AiCreateThreadRequest, AiEvent,
+    AiMessageView, AiPreviewRequest, AiRegenerateRequest, AiRouteInfo, AiRunResult,
+    AiSetThreadModelRequest, AiStreamExecutor, AiThreadDetail, AiThreadRoute, AiThreadSummary,
+    AiTokenUsage, PreparedAiRun, RegistryAiExecutor,
 };

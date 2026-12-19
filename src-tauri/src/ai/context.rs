@@ -6,14 +6,14 @@
 //! default. Source material is wrapped as quoted data with an explicit
 //! instruction not to follow instructions inside it.
 
+use crate::db::Database;
 use crate::error::AppError;
+use crate::platform::paths::AppPaths;
 use crate::providers::explanation::ExplanationPrompt;
 use crate::providers::types::{ChatMessage, ChatRequest, ChatRole, ResponseFormat};
 use crate::settings::general::GeneralSettings;
 use crate::text_cache;
 use crate::translation::batch::estimate_tokens;
-use crate::db::Database;
-use crate::platform::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -22,6 +22,7 @@ pub const MAX_ANCHOR_QUOTE_CHARS: usize = 20_000;
 pub const MAX_PAGE_BLOCKS: usize = 24;
 pub const MAX_BLOCK_CHARS: usize = 8_000;
 pub const MAX_SOURCE_CHARS: usize = 24_000;
+pub const MAX_FULL_PAPER_SOURCE_CHARS: usize = 200_000;
 pub const DEFAULT_EXPLANATION_TEMPERATURE: f64 = 0.3;
 pub const DEFAULT_EXPLANATION_MAX_OUTPUT_TOKENS: u32 = 2_048;
 
@@ -45,7 +46,6 @@ impl AiAnchorKind {
             AiAnchorKind::Paper => "paper",
         }
     }
-
 }
 
 /// Anchor supplied by the webview when asking AI or creating a thread.
@@ -99,6 +99,40 @@ pub struct AiAnchorSnapshot {
     pub rects: Option<Vec<[f64; 4]>>,
 }
 
+/// Explicit additive context options chosen in the AI drawer's
+/// "添加更多上下文" controls. All default to `false`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiContextOptions {
+    #[serde(
+        alias = "adjacent_blocks",
+        alias = "include_adjacent_blocks",
+        alias = "adjacentBlocks"
+    )]
+    pub include_adjacent_blocks: bool,
+    #[serde(
+        alias = "current_page",
+        alias = "include_current_page",
+        alias = "currentPage"
+    )]
+    pub include_current_page: bool,
+    #[serde(
+        alias = "full_paper",
+        alias = "whole_paper",
+        alias = "include_whole_paper",
+        alias = "include_full_paper",
+        alias = "fullPaper",
+        alias = "wholePaper"
+    )]
+    pub include_full_paper: bool,
+}
+
+impl AiContextOptions {
+    pub fn any_enabled(&self) -> bool {
+        self.include_adjacent_blocks || self.include_current_page || self.include_full_paper
+    }
+}
+
 /// Metadata-only request record persisted in `ai_messages.context_json`.
 /// It never contains source text, block text, prompts, or secrets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +158,8 @@ pub struct AiContextMetadata {
     pub estimated_input_tokens: u64,
     pub prompt_version: String,
     pub scope: String,
+    #[serde(default)]
+    pub context_options: AiContextOptions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,10 +262,7 @@ pub fn load_cached_pages(
     Ok(CachedTextPages { pages })
 }
 
-fn paginate_blocks(
-    pages: &CachedTextPages,
-    page_index: i64,
-) -> Option<&[RawBlock]> {
+fn paginate_blocks(pages: &CachedTextPages, page_index: i64) -> Option<&[RawBlock]> {
     pages
         .pages
         .iter()
@@ -297,7 +330,11 @@ fn select_containing_block_indices(blocks: &[RawBlock], quote: &str) -> Vec<usiz
         let mut best: Option<(usize, usize)> = None;
         for (index, block) in blocks.iter().enumerate() {
             let score = longest_common_substring_len(&compact_text(&block.text), &quote_compact);
-            if score >= 8 && best.map(|(_, best_score)| score > best_score).unwrap_or(true) {
+            if score >= 8
+                && best
+                    .map(|(_, best_score)| score > best_score)
+                    .unwrap_or(true)
+            {
                 best = Some((index, score));
             }
         }
@@ -380,10 +417,7 @@ pub fn compute_anchor_key(
             let page = page_index.unwrap_or(0);
             match (text_start, text_end) {
                 (Some(start), Some(end)) => format!("selection:{page}:{start}:{end}"),
-                _ => format!(
-                    "selection:{page}:quote:{}",
-                    hash_short(quote.unwrap_or(""))
-                ),
+                _ => format!("selection:{page}:quote:{}", hash_short(quote.unwrap_or(""))),
             }
         }
         AiAnchorKind::TextBlock => {
@@ -409,9 +443,7 @@ pub fn validate_question(question: &str) -> Result<String, AppError> {
         .chars()
         .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
     {
-        return Err(
-            AppError::validation("问题包含不支持的控制字符").with_field("question")
-        );
+        return Err(AppError::validation("问题包含不支持的控制字符").with_field("question"));
     }
     Ok(trimmed.to_string())
 }
@@ -422,7 +454,47 @@ pub struct AssembledContext {
     pub metadata: AiContextMetadata,
 }
 
+/// All cached Text Blocks in deterministic reading order (page index, then
+/// block index), including across page boundaries.
+fn collect_reading_order_blocks(pages: &CachedTextPages) -> Vec<&RawBlock> {
+    let mut blocks: Vec<&RawBlock> = pages
+        .pages
+        .iter()
+        .flat_map(|(_, page_blocks)| page_blocks.iter())
+        .filter(|block| !block.text.trim().is_empty())
+        .collect();
+    blocks.sort_by(|left, right| {
+        left.page_index
+            .cmp(&right.page_index)
+            .then_with(|| left.block_index.cmp(&right.block_index))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    blocks
+}
 
+fn push_unique_block<'a>(selected: &mut Vec<&'a RawBlock>, block: &'a RawBlock) {
+    if !block.text.trim().is_empty() && !selected.iter().any(|existing| existing.id == block.id) {
+        selected.push(block);
+    }
+}
+
+fn add_adjacent_ring<'a>(selected: &mut Vec<&'a RawBlock>, all_blocks: &[&'a RawBlock]) {
+    let mut additions: Vec<&'a RawBlock> = Vec::new();
+    for (index, block) in all_blocks.iter().enumerate() {
+        if !selected.iter().any(|existing| existing.id == block.id) {
+            continue;
+        }
+        if index > 0 {
+            additions.push(all_blocks[index - 1]);
+        }
+        if index + 1 < all_blocks.len() {
+            additions.push(all_blocks[index + 1]);
+        }
+    }
+    for block in additions {
+        push_unique_block(selected, block);
+    }
+}
 
 /// Assemble the anchored context and provider chat request for one turn.
 #[allow(clippy::too_many_arguments)]
@@ -436,17 +508,50 @@ pub fn assemble_context(
     prompt: &ExplanationPrompt,
     settings: &GeneralSettings,
 ) -> AssembledContext {
-    let page_index = anchor.page_index;
+    assemble_context_with_options(
+        anchor,
+        paper,
+        pages,
+        history,
+        question,
+        model,
+        prompt,
+        settings,
+        &AiContextOptions::default(),
+        None,
+    )
+}
+
+/// Assemble the anchored context with explicit additive context options and an
+/// optional current page (used for free input anchored to the Paper).
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_context_with_options(
+    anchor: &AiAnchorSnapshot,
+    paper: &PaperMetadata,
+    pages: &CachedTextPages,
+    history: &[HistoryTurn],
+    question: &str,
+    model: &str,
+    prompt: &ExplanationPrompt,
+    settings: &GeneralSettings,
+    options: &AiContextOptions,
+    current_page_index: Option<i64>,
+) -> AssembledContext {
+    let effective_page = anchor.page_index.or(current_page_index);
+    let all_blocks = collect_reading_order_blocks(pages);
     let mut included_blocks: Vec<&RawBlock> = Vec::new();
     let mut scope = "anchored";
 
-    if matches!(anchor.kind, AiAnchorKind::Selection | AiAnchorKind::Highlight) {
-        if let Some(page) = page_index {
+    if matches!(
+        anchor.kind,
+        AiAnchorKind::Selection | AiAnchorKind::Highlight
+    ) {
+        if let Some(page) = anchor.page_index.or(current_page_index) {
             if let Some(blocks) = paginate_blocks(pages, page) {
                 let quote = anchor.quote.as_deref().unwrap_or("");
                 let containing = select_containing_block_indices(blocks, quote);
                 for index in expand_with_neighbors(&containing, blocks.len()) {
-                    included_blocks.push(&blocks[index]);
+                    push_unique_block(&mut included_blocks, &blocks[index]);
                 }
             }
         }
@@ -458,36 +563,75 @@ pub fn assemble_context(
                     .position(|candidate| candidate.id == block.id)
                     .unwrap_or(0);
                 for selected in expand_with_neighbors(&[index], blocks.len()) {
-                    included_blocks.push(&blocks[selected]);
+                    push_unique_block(&mut included_blocks, &blocks[selected]);
                 }
             }
         }
     } else if anchor.kind == AiAnchorKind::Page {
         scope = "current_page";
-        if let Some(page) = page_index {
+        if let Some(page) = effective_page {
             if let Some(blocks) = paginate_blocks(pages, page) {
                 for block in blocks.iter().take(MAX_PAGE_BLOCKS) {
-                    if !block.text.trim().is_empty() {
-                        included_blocks.push(block);
-                    }
+                    push_unique_block(&mut included_blocks, block);
+                }
+            }
+        }
+    } else if anchor.kind == AiAnchorKind::Paper {
+        // Free input without a Selection/Highlight anchor defaults to the
+        // current page Text Blocks + metadata; the whole paper still requires
+        // an explicit opt-in.
+        if let Some(page) = effective_page {
+            scope = "current_page";
+            if let Some(blocks) = paginate_blocks(pages, page) {
+                for block in blocks {
+                    push_unique_block(&mut included_blocks, block);
+                }
+            }
+        } else {
+            scope = "paper";
+        }
+    }
+
+    if options.include_current_page {
+        if let Some(page) = effective_page {
+            scope = "current_page";
+            if let Some(blocks) = paginate_blocks(pages, page) {
+                for block in blocks {
+                    push_unique_block(&mut included_blocks, block);
                 }
             }
         }
     }
-
-    // Deduplicate by block id while preserving reading order and enforce the
-    // bounded source budget.
-    let mut deduped: Vec<&RawBlock> = Vec::new();
-    for block in included_blocks {
-        if !deduped.iter().any(|existing| existing.id == block.id) {
-            deduped.push(block);
+    if options.include_adjacent_blocks {
+        add_adjacent_ring(&mut included_blocks, &all_blocks);
+    }
+    if options.include_full_paper {
+        scope = "whole_paper";
+        for block in &all_blocks {
+            push_unique_block(&mut included_blocks, block);
         }
     }
-    let mut source_budget = MAX_SOURCE_CHARS;
+
+    // Deduplicate by block id and restore deterministic reading order while
+    // enforcing the source budget.
+    let included_ids: Vec<String> = included_blocks
+        .iter()
+        .map(|block| block.id.clone())
+        .collect();
+    let ordered: Vec<&RawBlock> = all_blocks
+        .into_iter()
+        .filter(|block| included_ids.iter().any(|id| id == &block.id))
+        .collect();
+    let source_budget_limit = if options.include_full_paper {
+        MAX_FULL_PAPER_SOURCE_CHARS
+    } else {
+        MAX_SOURCE_CHARS
+    };
+    let mut source_budget = source_budget_limit;
     let mut included_texts: Vec<(String, String)> = Vec::new();
     let mut included_block_ids: Vec<String> = Vec::new();
     let mut source_chars = 0usize;
-    for block in deduped {
+    for block in ordered {
         let text = truncate_chars(block.text.trim(), MAX_BLOCK_CHARS);
         if text.is_empty() || source_budget == 0 {
             continue;
@@ -524,12 +668,7 @@ pub fn assemble_context(
     if !included_texts.is_empty() {
         source.push_str("\nContaining / adjacent Text Blocks (reading order):\n");
         for (index, (block_id, text)) in included_texts.iter().enumerate() {
-            source.push_str(&format!(
-                "[{}] block {}:\n{}\n",
-                index + 1,
-                block_id,
-                text
-            ));
+            source.push_str(&format!("[{}] block {}:\n{}\n", index + 1, block_id, text));
         }
     }
     if source.trim().is_empty() {
@@ -545,7 +684,7 @@ pub fn assemble_context(
         .year
         .map(|year| year.to_string())
         .unwrap_or_else(|| "Unknown".to_string());
-    let page_label = page_index
+    let page_label = effective_page
         .map(|index| format!("{}", index + 1))
         .unwrap_or_else(|| "Unknown".to_string());
 
@@ -594,7 +733,7 @@ pub fn assemble_context(
         anchor_kind: anchor.kind,
         anchor_key: anchor.anchor_key.clone(),
         highlight_id: anchor.highlight_id.clone(),
-        page_index,
+        page_index: effective_page,
         block_id: anchor.block_id.clone(),
         included_block_ids,
         included_block_count: included_texts.len(),
@@ -608,6 +747,7 @@ pub fn assemble_context(
         estimated_input_tokens: token_count,
         prompt_version: prompt.version.clone(),
         scope: scope.to_string(),
+        context_options: options.clone(),
     };
 
     let preview = AiPayloadPreview {

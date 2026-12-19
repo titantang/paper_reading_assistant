@@ -56,6 +56,12 @@
     "allow-ai-ask",
     "allow-ai-regenerate",
     "allow-ai-cancel",
-    "allow-ai-set-thread-model"
+    "allow-ai-set-thread-model",
+    "allow-ai-preview-context",
+    "allow-ai-excerpts-list",
+    "allow-ai-excerpt-save",
+    "allow-ai-excerpt-update",
+    "allow-ai-excerpt-edit",
+    "allow-ai-excerpt-delete"
   ]
 }

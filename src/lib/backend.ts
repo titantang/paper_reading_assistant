@@ -25,11 +25,19 @@ import type {
   AiAskRequest,
   AiCreateThreadRequest,
   AiEvent,
+  AiExcerptView,
+  AiPayloadPreview,
+  AiPreviewRequest,
   AiRegenerateRequest,
   AiRouteInfo,
   AiRunResult,
   AiSetThreadModelRequest,
   AiThreadDetail,
+  DeleteAiExcerptRequest,
+  EditAiExcerptRequest,
+  SaveAiExcerptRequest,
+  SaveAiExcerptResult,
+  UpdateAiExcerptRequest,
 } from "../features/reader/ai/types";
 import type { DocumentTextModel } from "../features/reader/text/types";
 import type {
@@ -148,6 +156,12 @@ export interface Backend {
   ): Promise<AiRunResult>;
   aiCancel(jobId: string): Promise<boolean>;
   aiSetThreadModel(request: AiSetThreadModelRequest): Promise<AiThreadDetail>;
+  aiPreviewContext(request: AiPreviewRequest): Promise<AiPayloadPreview>;
+  aiExcerptsList(paperId: string): Promise<AiExcerptView[]>;
+  aiExcerptSave(request: SaveAiExcerptRequest): Promise<SaveAiExcerptResult>;
+  aiExcerptUpdate(request: UpdateAiExcerptRequest): Promise<AiExcerptView>;
+  aiExcerptEdit(request: EditAiExcerptRequest): Promise<AiExcerptView>;
+  aiExcerptDelete(request: DeleteAiExcerptRequest): Promise<boolean>;
 }
 
 export const tauriBackend: Backend = {
@@ -281,4 +295,16 @@ export const tauriBackend: Backend = {
   aiCancel: (jobId) => invoke<boolean>("ai_cancel", { jobId }),
   aiSetThreadModel: (request) =>
     invoke<AiThreadDetail>("ai_set_thread_model", { request }),
+  aiPreviewContext: (request) =>
+    invoke<AiPayloadPreview>("ai_preview_context", { request }),
+  aiExcerptsList: (paperId) =>
+    invoke<AiExcerptView[]>("ai_excerpts_list", { paperId }),
+  aiExcerptSave: (request) =>
+    invoke<SaveAiExcerptResult>("ai_excerpt_save", { request }),
+  aiExcerptUpdate: (request) =>
+    invoke<AiExcerptView>("ai_excerpt_update", { request }),
+  aiExcerptEdit: (request) =>
+    invoke<AiExcerptView>("ai_excerpt_edit", { request }),
+  aiExcerptDelete: (request) =>
+    invoke<boolean>("ai_excerpt_delete", { request }),
 };

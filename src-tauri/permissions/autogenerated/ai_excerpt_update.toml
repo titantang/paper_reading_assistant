@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-excerpt-update"
+description = "Enables the ai_excerpt_update command without any pre-configured scope."
+commands.allow = ["ai_excerpt_update"]
+
+[[permission]]
+identifier = "deny-ai-excerpt-update"
+description = "Denies the ai_excerpt_update command without any pre-configured scope."
+commands.deny = ["ai_excerpt_update"]

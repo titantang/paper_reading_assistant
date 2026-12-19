@@ -1929,6 +1929,140 @@ button:disabled {
   color: #0f172a;
 }
 
+.ai-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-suggestions button {
+  padding: 4px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ai-context-options {
+  padding: 8px 10px;
+  border: 1px solid #e2d9c8;
+  border-radius: 8px;
+  background: #fffdf8;
+}
+
+.ai-context-options h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.ai-context-option-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.ai-context-option-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ai-context-warning {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-context-warning-strong {
+  border-left: 3px solid #b45309;
+  font-weight: 600;
+}
+
+.ai-excerpt-card {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border: 1px solid #c7d2fe;
+  border-radius: 8px;
+  background: #eef2ff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-excerpt-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #312e81;
+}
+
+.ai-excerpt-model {
+  color: #475569;
+  font-size: 11px;
+}
+
+.ai-excerpt-question {
+  margin: 0;
+  font-size: 12px;
+  color: #475569;
+}
+
+.ai-excerpt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-excerpt-actions button {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.ai-excerpt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-excerpt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ai-excerpt-field textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 400;
+}
+
+.ai-excerpts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-excerpts-section h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
 .sidebar-ask-ai {
   padding: 2px 7px;
   border: 1px solid #cbd5e1;

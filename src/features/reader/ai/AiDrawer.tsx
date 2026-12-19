@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppErrorEnvelope } from "../../../lib/errors";
 import { isSettingsAction } from "../../../lib/errors";
 import type { ProviderSummary } from "../../settings/types";
 import { AiMarkdown } from "./AiMarkdown";
 import type {
   AiAnchorSnapshot,
+  AiContextOptions,
+  AiExcerptView,
   AiMessageView,
   AiPayloadPreview,
   AiRouteInfo,
@@ -19,6 +21,18 @@ const ANCHOR_LABELS: Record<AiAnchorSnapshot["kind"], string> = {
   page: "页面",
   paper: "整篇论文",
 };
+
+const DEFAULT_CONTEXT_OPTIONS: AiContextOptions = {
+  includeAdjacentBlocks: false,
+  includeCurrentPage: false,
+  includeFullPaper: false,
+};
+
+const SUGGESTION_PROMPTS: Array<{ label: string; prompt: string }> = [
+  { label: "用三句话解释方法", prompt: "用三句话解释这篇论文的方法" },
+  { label: "论文局限性", prompt: "这篇论文的局限性是什么？" },
+  { label: "解释当前内容", prompt: "请解释这段内容。" },
+];
 
 export interface AiPendingModel {
   providerId: string;
@@ -38,15 +52,131 @@ export interface AiDrawerProps {
   streamingJobId: string | null;
   error: AppErrorEnvelope | null;
   preview: AiPayloadPreview | null;
+  excerpts: AiExcerptView[];
+  excerptBusy: boolean;
+  excerptError: AppErrorEnvelope | null;
+  onPreviewContext: (
+    question: string,
+    options: AiContextOptions,
+  ) => Promise<AiPayloadPreview | null>;
   onClose: () => void;
   onNewQuestion: () => void;
   onSelectThread: (threadId: string) => void;
-  onAsk: (question: string) => void;
+  onAsk: (question: string, options?: AiContextOptions) => void;
   onStop: () => void;
   onRegenerate: (assistantMessageId: string) => void;
+  onSaveExcerpt: (assistantMessageId: string) => Promise<void> | void;
+  onUpdateExcerpt: (
+    excerptId: string,
+    assistantMessageId: string,
+  ) => Promise<void> | void;
+  onEditExcerpt: (
+    excerptId: string,
+    input: { questionMarkdown?: string; answerMarkdown?: string },
+  ) => Promise<void> | void;
+  onDeleteExcerpt: (excerptId: string) => Promise<void> | void;
   onSwitchModel: (providerId: string, model: string) => Promise<void> | void;
   onOpenSettings?: () => void;
   onOpenModelSwitcher?: () => void;
+}
+
+interface AiExcerptCardProps {
+  excerpt: AiExcerptView;
+  editing: boolean;
+  editQuestion: string;
+  editAnswer: string;
+  busy: boolean;
+  onStartEdit: (excerpt: AiExcerptView) => void;
+  onEditQuestionChange: (value: string) => void;
+  onEditAnswerChange: (value: string) => void;
+  onSaveEdit: (excerpt: AiExcerptView) => void;
+  onCancelEdit: () => void;
+  onDelete: (excerpt: AiExcerptView) => void;
+}
+
+function AiExcerptCard({
+  excerpt,
+  editing,
+  editQuestion,
+  editAnswer,
+  busy,
+  onStartEdit,
+  onEditQuestionChange,
+  onEditAnswerChange,
+  onSaveEdit,
+  onCancelEdit,
+  onDelete,
+}: AiExcerptCardProps) {
+  return (
+    <div
+      className="ai-excerpt-card"
+      data-testid={`ai-excerpt-${excerpt.id}`}
+    >
+      <div className="ai-excerpt-header">
+        <strong>AI Excerpt</strong>
+        <span className="ai-excerpt-model">
+          {excerpt.modelId} · prompt {excerpt.promptVersion}
+        </span>
+      </div>
+      {editing ? (
+        <div className="ai-excerpt-editor">
+          <label className="ai-excerpt-field">
+            <span>编辑摘录问题</span>
+            <textarea
+              aria-label="编辑摘录问题"
+              value={editQuestion}
+              rows={2}
+              onChange={(event) => onEditQuestionChange(event.target.value)}
+            />
+          </label>
+          <label className="ai-excerpt-field">
+            <span>编辑摘录回答</span>
+            <textarea
+              aria-label="编辑摘录回答"
+              value={editAnswer}
+              rows={5}
+              onChange={(event) => onEditAnswerChange(event.target.value)}
+            />
+          </label>
+          <div className="ai-excerpt-actions">
+            <button
+              type="button"
+              className="primary-button"
+              disabled={busy || !editAnswer.trim()}
+              onClick={() => onSaveEdit(excerpt)}
+            >
+              保存编辑
+            </button>
+            <button type="button" disabled={busy} onClick={onCancelEdit}>
+              取消编辑
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="ai-excerpt-question">问：{excerpt.questionMarkdown}</p>
+          <AiMarkdown content={excerpt.answerMarkdown} />
+          <div className="ai-excerpt-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onStartEdit(excerpt)}
+            >
+              编辑摘录
+            </button>
+            <button
+              type="button"
+              className="danger-button"
+              disabled={busy}
+              onClick={() => onDelete(excerpt)}
+            >
+              删除摘录
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function formatTimestamp(raw: string): string {
@@ -191,12 +321,20 @@ export function AiDrawer({
   streamingJobId,
   error,
   preview,
+  excerpts,
+  excerptBusy,
+  excerptError,
+  onPreviewContext,
   onClose,
   onNewQuestion,
   onSelectThread,
   onAsk,
   onStop,
   onRegenerate,
+  onSaveExcerpt,
+  onUpdateExcerpt,
+  onEditExcerpt,
+  onDeleteExcerpt,
   onSwitchModel,
   onOpenSettings,
   onOpenModelSwitcher,
@@ -207,6 +345,18 @@ export function AiDrawer({
   const [modelDraft, setModelDraft] = useState("");
   const [modelSaving, setModelSaving] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [contextOptions, setContextOptions] = useState<AiContextOptions>(
+    DEFAULT_CONTEXT_OPTIONS,
+  );
+  const [draftPreview, setDraftPreview] = useState<AiPayloadPreview | null>(
+    null,
+  );
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [editingExcerptId, setEditingExcerptId] = useState<string | null>(null);
+  const [editQuestion, setEditQuestion] = useState("");
+  const [editAnswer, setEditAnswer] = useState("");
+  const suppressPreviewRef = useRef(false);
+  const previewSeqRef = useRef(0);
 
   const header = useMemo(
     () => resolveHeaderModel(thread, routeInfo, pendingModel, providers),
@@ -218,6 +368,45 @@ export function AiDrawer({
   );
   const chipText = `${header.providerLabel ?? "未配置解释模型"} · ${header.model ?? "未选择模型"}`;
   const threadAnchor = thread?.anchor ?? anchor;
+  const anchorKey = threadAnchor?.anchorKey ?? "";
+
+  useEffect(() => {
+    setDraft("");
+    setContextOptions(DEFAULT_CONTEXT_OPTIONS);
+    setDraftPreview(null);
+    setEditingExcerptId(null);
+  }, [thread?.id, anchorKey]);
+
+  useEffect(() => {
+    if (!threadAnchor) {
+      setDraftPreview(null);
+      setPreviewLoading(false);
+      return;
+    }
+    if (busy || streaming) return;
+    if (suppressPreviewRef.current) {
+      suppressPreviewRef.current = false;
+      return;
+    }
+    const seq = ++previewSeqRef.current;
+    const timer = setTimeout(() => {
+      setPreviewLoading(true);
+      Promise.resolve(onPreviewContext(draft.trim(), contextOptions))
+        .then((result) => {
+          if (seq !== previewSeqRef.current) return;
+          setDraftPreview(result);
+          setPreviewLoading(false);
+        })
+        .catch(() => {
+          if (seq !== previewSeqRef.current) return;
+          setDraftPreview(null);
+          setPreviewLoading(false);
+        });
+    }, 80);
+    return () => clearTimeout(timer);
+    // Recompute the pre-send preview when the draft/options/thread change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchorKey, contextOptions, draft, onPreviewContext, thread?.id, threadAnchor]);
 
   useEffect(() => {
     if (!modelSwitcherOpen) return;
@@ -276,16 +465,88 @@ export function AiDrawer({
     }
   };
 
+  const optionsSnapshot = (): AiContextOptions => ({
+    includeAdjacentBlocks: Boolean(contextOptions.includeAdjacentBlocks),
+    includeCurrentPage: Boolean(contextOptions.includeCurrentPage),
+    includeFullPaper: Boolean(contextOptions.includeFullPaper),
+  });
+
+  const resetAfterAsk = () => {
+    suppressPreviewRef.current = true;
+    setDraft("");
+    setContextOptions(DEFAULT_CONTEXT_OPTIONS);
+    setDraftPreview(null);
+    setPreviewLoading(false);
+  };
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     const question = draft.trim();
     if (!question || !header.configured || busy || streaming) return;
-    setDraft("");
-    onAsk(question);
+    const options = optionsSnapshot();
+    resetAfterAsk();
+    onAsk(question, options);
+  };
+
+  const handleSuggestion = (prompt: string) => {
+    if (!header.configured || busy || streaming) return;
+    const options = optionsSnapshot();
+    resetAfterAsk();
+    onAsk(prompt, options);
+  };
+
+  const handleToggleContextOption = (
+    key: keyof AiContextOptions,
+    checked: boolean,
+  ) => {
+    setDraftPreview(null);
+    setContextOptions((previous) => ({
+      ...previous,
+      [key]: checked,
+    }));
+  };
+
+  const startEditExcerpt = (excerpt: AiExcerptView) => {
+    setEditingExcerptId(excerpt.id);
+    setEditQuestion(excerpt.questionMarkdown);
+    setEditAnswer(excerpt.answerMarkdown);
+  };
+
+  const saveEditExcerpt = (excerpt: AiExcerptView) => {
+    void Promise.resolve(
+      onEditExcerpt(excerpt.id, {
+        questionMarkdown: editQuestion,
+        answerMarkdown: editAnswer,
+      }),
+    )
+      .then(() => {
+        setEditingExcerptId((current) =>
+          current === excerpt.id ? null : current,
+        );
+      })
+      .catch(() => {});
   };
 
   const hasMessages = Boolean(thread && thread.messages.length > 0);
   const routeMessage = header.configured ? null : header.message;
+  const shownPreview = draftPreview ?? preview;
+  const previewMetadata = shownPreview?.metadata;
+  const fullPaperSelected = Boolean(contextOptions.includeFullPaper);
+  const contextBonusSelected = Boolean(
+    contextOptions.includeAdjacentBlocks || contextOptions.includeCurrentPage,
+  );
+  const inlineExcerptIds = new Set(
+    (thread?.messages ?? [])
+      .filter((message) => message.role === "assistant")
+      .map((message) =>
+        excerpts.find((excerpt) => excerpt.sourceMessageId === message.id),
+      )
+      .filter((excerpt): excerpt is AiExcerptView => Boolean(excerpt))
+      .map((excerpt) => excerpt.id),
+  );
+  const otherExcerpts = excerpts.filter(
+    (excerpt) => !inlineExcerptIds.has(excerpt.id),
+  );
 
   return (
     <aside className="ai-drawer" aria-label="AI 解释">
@@ -478,6 +739,15 @@ export function AiDrawer({
         </div>
       ) : null}
 
+      {excerptError ? (
+        <div className="ai-error-banner" role="alert">
+          <span>
+            AI 摘录操作失败：{excerptError.message}
+            <span className="error-kind-inline">（{excerptError.kind}）</span>
+          </span>
+        </div>
+      ) : null}
+
       <div className="ai-messages" aria-live="polite">
         {!hasMessages ? (
           <div className="ai-empty">
@@ -504,6 +774,17 @@ export function AiDrawer({
             streaming &&
             streamingAssistantId === message.id &&
             message.status !== "superseded";
+          const directExcerpt = excerpts.find(
+            (excerpt) => excerpt.sourceMessageId === message.id,
+          );
+          const turnExcerpt =
+            directExcerpt || !message.inReplyToId || !thread
+              ? undefined
+              : excerpts.find(
+                  (excerpt) =>
+                    excerpt.sourceThreadId === thread.id &&
+                    excerpt.sourceQuestionMessageId === message.inReplyToId,
+                );
           return (
             <div
               key={message.id}
@@ -570,7 +851,52 @@ export function AiDrawer({
                   >
                     重新生成
                   </button>
+                  {message.status === "complete" ? (
+                    directExcerpt ? (
+                      <button type="button" disabled>
+                        已保存到 Obsidian
+                      </button>
+                    ) : turnExcerpt ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateExcerpt(turnExcerpt.id, message.id)
+                        }
+                        disabled={busy || streaming || excerptBusy}
+                      >
+                        更新已保存摘录
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void onSaveExcerpt(message.id)}
+                        disabled={busy || streaming || excerptBusy}
+                      >
+                        保存到 Obsidian
+                      </button>
+                    )
+                  ) : null}
                 </div>
+              ) : null}
+              {directExcerpt ? (
+                <AiExcerptCard
+                  excerpt={directExcerpt}
+                  editing={editingExcerptId === directExcerpt.id}
+                  editQuestion={editQuestion}
+                  editAnswer={editAnswer}
+                  busy={excerptBusy}
+                  onStartEdit={startEditExcerpt}
+                  onEditQuestionChange={setEditQuestion}
+                  onEditAnswerChange={setEditAnswer}
+                  onSaveEdit={saveEditExcerpt}
+                  onCancelEdit={() => setEditingExcerptId(null)}
+                  onDelete={(excerpt) => {
+                    if (editingExcerptId === excerpt.id) {
+                      setEditingExcerptId(null);
+                    }
+                    void onDeleteExcerpt(excerpt.id);
+                  }}
+                />
               ) : null}
             </div>
           );
@@ -582,31 +908,136 @@ export function AiDrawer({
         ) : null}
       </div>
 
+      {otherExcerpts.length > 0 ? (
+        <section className="ai-excerpts-section" aria-label="已保存 AI 摘录">
+          <h3>已保存 AI 摘录</h3>
+          {otherExcerpts.map((excerpt) => (
+            <AiExcerptCard
+              key={excerpt.id}
+              excerpt={excerpt}
+              editing={editingExcerptId === excerpt.id}
+              editQuestion={editQuestion}
+              editAnswer={editAnswer}
+              busy={excerptBusy}
+              onStartEdit={startEditExcerpt}
+              onEditQuestionChange={setEditQuestion}
+              onEditAnswerChange={setEditAnswer}
+              onSaveEdit={saveEditExcerpt}
+              onCancelEdit={() => setEditingExcerptId(null)}
+              onDelete={(item) => {
+                if (editingExcerptId === item.id) {
+                  setEditingExcerptId(null);
+                }
+                void onDeleteExcerpt(item.id);
+              }}
+            />
+          ))}
+        </section>
+      ) : null}
+
+      <div className="ai-suggestions" role="group" aria-label="建议词">
+        {SUGGESTION_PROMPTS.map((suggestion) => (
+          <button
+            key={suggestion.label}
+            type="button"
+            onClick={() => handleSuggestion(suggestion.prompt)}
+            disabled={!header.configured || busy || streaming}
+          >
+            {suggestion.label}
+          </button>
+        ))}
+      </div>
+
+      <section className="ai-context-options" aria-label="添加更多上下文">
+        <h3>添加更多上下文</h3>
+        <div className="ai-context-option-row">
+          <label>
+            <input
+              type="checkbox"
+              checked={Boolean(contextOptions.includeAdjacentBlocks)}
+              disabled={busy || streaming}
+              onChange={(event) =>
+                handleToggleContextOption(
+                  "includeAdjacentBlocks",
+                  event.target.checked,
+                )
+              }
+            />
+            相邻块
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={Boolean(contextOptions.includeCurrentPage)}
+              disabled={busy || streaming}
+              onChange={(event) =>
+                handleToggleContextOption(
+                  "includeCurrentPage",
+                  event.target.checked,
+                )
+              }
+            />
+            当前页
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={fullPaperSelected}
+              disabled={busy || streaming}
+              onChange={(event) =>
+                handleToggleContextOption(
+                  "includeFullPaper",
+                  event.target.checked,
+                )
+              }
+            />
+            整篇文本
+          </label>
+        </div>
+        {contextBonusSelected ? (
+          <p className="ai-context-warning" role="status">
+            已选更多上下文：将发送约{" "}
+            {previewMetadata?.sourceChars ?? "若干"} 字符 / 约{" "}
+            {shownPreview?.estimatedInputTokens ?? "?"} tokens。
+          </p>
+        ) : null}
+        {fullPaperSelected ? (
+          <p className="ai-context-warning ai-context-warning-strong" role="alert">
+            {previewMetadata
+              ? `整篇文本约 ${previewMetadata.sourceChars} 字符 / 约 ${shownPreview?.estimatedInputTokens ?? previewMetadata.estimatedInputTokens} tokens，将发送整篇论文内容，请确认模型上下文窗口足够。`
+              : "将发送整篇论文文本，可能较大；请确认模型上下文窗口足够。"}
+          </p>
+        ) : null}
+      </section>
+
       <details className="ai-context-preview">
         <summary>发送的内容</summary>
-        {preview ? (
+        {shownPreview ? (
           <div className="ai-context-preview-body">
             <p className="ai-context-meta">
-              锚点：{preview.metadata.anchorKind}
-              {typeof preview.metadata.pageIndex === "number"
-                ? ` · 第 ${preview.metadata.pageIndex + 1} 页`
+              锚点：{shownPreview.metadata.anchorKind}
+              {typeof shownPreview.metadata.pageIndex === "number"
+                ? ` · 第 ${shownPreview.metadata.pageIndex + 1} 页`
                 : ""}{" "}
-              · 包含 Text Block {preview.metadata.includedBlockCount} · 历史{" "}
-              {preview.metadata.historyMessageCount} 条 · 约{" "}
-              {preview.estimatedInputTokens} tokens · prompt{" "}
-              {preview.metadata.promptVersion}
+              · 范围：{shownPreview.metadata.scope} · 包含 Text Block{" "}
+              {shownPreview.metadata.includedBlockCount} · 历史{" "}
+              {shownPreview.metadata.historyMessageCount} 条 · 约{" "}
+              {shownPreview.estimatedInputTokens} tokens · prompt{" "}
+              {shownPreview.metadata.promptVersion}
             </p>
             <div className="ai-preview-block">
               <strong>System prompt</strong>
-              <pre>{preview.systemPrompt}</pre>
+              <pre>{shownPreview.systemPrompt}</pre>
             </div>
-            {preview.messages.map((message, index) => (
+            {shownPreview.messages.map((message, index) => (
               <div key={`${message.role}-${index}`} className="ai-preview-block">
                 <strong>{message.role === "user" ? "User" : "Assistant"}</strong>
                 <pre>{message.content}</pre>
               </div>
             ))}
           </div>
+        ) : previewLoading ? (
+          <p className="field-hint">正在准备发送内容预览…</p>
         ) : (
           <p className="field-hint">发送问题后可查看当轮实际发送内容。</p>
         )}

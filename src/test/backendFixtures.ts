@@ -35,13 +35,21 @@ import type {
   AiAskRequest,
   AiCreateThreadRequest,
   AiEvent,
+  AiExcerptView,
   AiMessageView,
+  AiPayloadPreview,
+  AiPreviewRequest,
   AiRegenerateRequest,
   AiRouteInfo,
   AiRunResult,
   AiSetThreadModelRequest,
   AiThreadDetail,
   AiThreadSummary,
+  DeleteAiExcerptRequest,
+  EditAiExcerptRequest,
+  SaveAiExcerptRequest,
+  SaveAiExcerptResult,
+  UpdateAiExcerptRequest,
 } from "../features/reader/ai/types";
 import type {
   CachedPageTranslations,
@@ -410,6 +418,36 @@ export function makeAiThreadSummary(
   };
 }
 
+export function makeAiExcerpt(
+  overrides: Partial<AiExcerptView> = {},
+): AiExcerptView {
+  return {
+    id: "0193b1a0-0000-7000-8000-000000000501",
+    paperId: "0193b1a0-0000-7000-8000-000000000001",
+    highlightId: null,
+    anchorKind: "selection",
+    pageIndex: 0,
+    anchor: makeAiAnchorSnapshot({
+      kind: "selection",
+      pageIndex: 0,
+      quote: "ention is all",
+      textStart: 3,
+      textEnd: 16,
+    }),
+    questionMarkdown: "请解释这段内容。",
+    answerMarkdown: "已保存的回答",
+    providerId: "mock",
+    modelId: "mock-explain",
+    promptVersion: "explanation-v1",
+    sourceThreadId: "0193b1a0-0000-7000-8000-000000000201",
+    sourceMessageId: "0193b1a0-0000-7000-8000-000000000302",
+    sourceQuestionMessageId: "0193b1a0-0000-7000-8000-000000000301",
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
 export function makeTranslationRoute(
   overrides: Partial<TranslationRouteInfo> = {},
 ): TranslationRouteInfo {
@@ -541,6 +579,7 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
   let annotationCounter = 100;
   let canUndo = false;
   let canRedo = false;
+  let aiExcerpts: AiExcerptView[] = [];
   const annotationSnapshot = (): AnnotationSnapshot => ({
     paperId: "0193b1a0-0000-7000-8000-000000000001",
     highlights: annotationHighlights,
@@ -1039,6 +1078,113 @@ export function makeBackend(overrides: Partial<Backend> = {}): Backend {
         modelId: request.model,
         route,
       });
+    },
+    aiPreviewContext: async (
+      request: AiPreviewRequest,
+    ): Promise<AiPayloadPreview> => {
+      const anchor = request.anchor
+        ? makeAiAnchorSnapshot(request.anchor)
+        : request.threadId
+          ? makeAiThread({ id: request.threadId }).anchor
+          : makeAiAnchorSnapshot({ kind: "page", pageIndex: 0 });
+      const contextOptions = request.contextOptions ?? {};
+      const scope = contextOptions.includeFullPaper
+        ? "whole_paper"
+        : contextOptions.includeCurrentPage || anchor.kind === "page"
+          ? "current_page"
+          : "anchored";
+      const includedBlockIds = contextOptions.includeFullPaper
+        ? ["p0-b0-0000000000000000", "p1-b0-0000000000000000"]
+        : anchor.kind === "page" || contextOptions.includeCurrentPage
+          ? ["p0-b0-0000000000000000", "p0-b1-0000000000000001"]
+          : ["p0-b1-0000000000000001"];
+      return {
+        systemPrompt: "mock system prompt with grounding rules",
+        messages: [
+          {
+            role: "user",
+            content: `<source_text>mock source</source_text>\nQuestion: ${
+              request.question?.trim() || "请解释这段内容。"
+            }`,
+          },
+        ],
+        metadata: {
+          anchorKind: anchor.kind,
+          anchorKey: anchor.anchorKey,
+          highlightId: anchor.highlightId ?? null,
+          pageIndex: anchor.pageIndex ?? null,
+          blockId: anchor.blockId ?? null,
+          includedBlockIds,
+          includedBlockCount: includedBlockIds.length,
+          quoteChars: anchor.quote?.length ?? 0,
+          sourceChars: contextOptions.includeFullPaper ? 12000 : 320,
+          historyMessageCount: 0,
+          language: "zh-CN",
+          paperTitle: "Attention Is All You Need",
+          paperAuthors: ["Vaswani"],
+          paperYear: 2017,
+          estimatedInputTokens: contextOptions.includeFullPaper ? 3000 : 120,
+          promptVersion: "explanation-v1",
+          scope,
+          contextOptions,
+        },
+        estimatedInputTokens: contextOptions.includeFullPaper ? 3000 : 120,
+      };
+    },
+    aiExcerptsList: async (): Promise<AiExcerptView[]> => aiExcerpts,
+    aiExcerptSave: async (
+      request: SaveAiExcerptRequest,
+    ): Promise<SaveAiExcerptResult> => {
+      const existing = aiExcerpts.find(
+        (item) => item.sourceMessageId === request.assistantMessageId,
+      );
+      if (existing) return { excerpt: existing, created: false };
+      const excerpt = makeAiExcerpt({
+        id: `0193b1a0-0000-7000-8000-${String(500 + aiExcerpts.length).padStart(12, "0")}`,
+        sourceMessageId: request.assistantMessageId,
+        sourceThreadId: "0193b1a0-0000-7000-8000-000000000201",
+        sourceQuestionMessageId: "0193b1a0-0000-7000-8000-000000000301",
+        pageIndex: request.pageIndex ?? 0,
+      });
+      aiExcerpts = [...aiExcerpts, excerpt];
+      return { excerpt, created: true };
+    },
+    aiExcerptUpdate: async (
+      request: UpdateAiExcerptRequest,
+    ): Promise<AiExcerptView> => {
+      const index = aiExcerpts.findIndex((item) => item.id === request.excerptId);
+      if (index < 0) throw { kind: "not_found", message: "找不到指定的 AI 摘录" };
+      const updated = {
+        ...aiExcerpts[index],
+        sourceMessageId: request.assistantMessageId,
+        answerMarkdown: "更新后的回答",
+        updatedAt: "2026-12-19T00:05:00.000Z",
+      };
+      aiExcerpts = aiExcerpts.map((item, i) => (i === index ? updated : item));
+      return updated;
+    },
+    aiExcerptEdit: async (
+      request: EditAiExcerptRequest,
+    ): Promise<AiExcerptView> => {
+      const index = aiExcerpts.findIndex((item) => item.id === request.excerptId);
+      if (index < 0) throw { kind: "not_found", message: "找不到指定的 AI 摘录" };
+      const updated = {
+        ...aiExcerpts[index],
+        questionMarkdown:
+          request.questionMarkdown ?? aiExcerpts[index].questionMarkdown,
+        answerMarkdown:
+          request.answerMarkdown ?? aiExcerpts[index].answerMarkdown,
+        updatedAt: "2026-12-19T00:06:00.000Z",
+      };
+      aiExcerpts = aiExcerpts.map((item, i) => (i === index ? updated : item));
+      return updated;
+    },
+    aiExcerptDelete: async (
+      request: DeleteAiExcerptRequest,
+    ): Promise<boolean> => {
+      const before = aiExcerpts.length;
+      aiExcerpts = aiExcerpts.filter((item) => item.id !== request.excerptId);
+      return aiExcerpts.length < before;
     },
     ...overrides,
   };

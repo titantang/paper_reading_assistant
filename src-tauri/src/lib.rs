@@ -102,6 +102,12 @@ pub fn run() {
             commands::ai::ai_regenerate,
             commands::ai::ai_cancel,
             commands::ai::ai_set_thread_model,
+            commands::ai::ai_preview_context,
+            commands::ai::ai_excerpts_list,
+            commands::ai::ai_excerpt_save,
+            commands::ai::ai_excerpt_update,
+            commands::ai::ai_excerpt_edit,
+            commands::ai::ai_excerpt_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Paper Reading Assistant");

@@ -54,6 +54,12 @@ fn main() {
             "ai_regenerate",
             "ai_cancel",
             "ai_set_thread_model",
+            "ai_preview_context",
+            "ai_excerpts_list",
+            "ai_excerpt_save",
+            "ai_excerpt_update",
+            "ai_excerpt_edit",
+            "ai_excerpt_delete",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }
